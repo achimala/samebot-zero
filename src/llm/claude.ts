@@ -44,20 +44,22 @@ export type Effort = "low" | "medium" | "high";
 
 /**
  * Latency settings per tier. Sonnet skips up-front thinking (it still writes
- * short notes between tool calls); Haiku doesn't think by default. Opus is
- * used for offline creative work and keeps its default thinking.
+ * short notes between tool calls); Haiku doesn't think by default. Opus does
+ * the same as Sonnet when given an effort (live chat replies), and otherwise
+ * keeps its default thinking for offline creative work.
  */
-function speedParams(tier: ModelTier, effort: Effort = "low") {
+function speedParams(tier: ModelTier, effort?: Effort) {
+  const betweenToolsParams = {
+    thinking: { type: "between_tools" as const },
+    output_config: { effort: effort ?? "low" },
+  };
   switch (tier) {
     case "opus":
-      return {};
+      return effort === undefined ? {} : betweenToolsParams;
     case "haiku":
-      return { output_config: { effort } };
+      return { output_config: { effort: effort ?? "low" } };
     case "sonnet":
-      return {
-        thinking: { type: "between_tools" as const },
-        output_config: { effort },
-      };
+      return betweenToolsParams;
   }
 }
 

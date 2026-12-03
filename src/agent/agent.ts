@@ -109,6 +109,7 @@ export class Agent {
         ...this.buildTools(context, triggerMessageId, postedMessages),
         WEB_SEARCH_TOOL,
       ],
+      model: "opus",
       // Medium effort: replies range from banter to real answers, and the
       // latter need care. Up-front thinking stays off for latency.
       effort: "medium",
