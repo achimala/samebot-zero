@@ -26,6 +26,7 @@ import {
   buildGifPrompt,
 } from "../utils/image-processing";
 import { fetchImageAsBase64 } from "../utils/fetch-image";
+import { fetchUrlText } from "../utils/fetch-url";
 import { DEFAULT_GIF_OPTIONS } from "../utils/emoji-generator";
 import {
   GENERATE_IMAGE_TOOL_GUIDANCE,
@@ -53,7 +54,9 @@ when someone asks you to do something, do it with your tools straight away. don'
 
 const TOOL_INSTRUCTIONS = `Respond in lowercase only.
 
-You can react to messages, generate images or GIFs, search your memory, search the web, and use the scrapbook of memorable quotes. If the user shares an image you can use it as a reference for generation/modification (reference images are used as references, not pasted into the output).
+You can react to messages, generate images or GIFs, search your memory, search the web, open links, and use the scrapbook of memorable quotes. If the user shares an image you can use it as a reference for generation/modification (reference images are used as references, not pasted into the output).
+
+Links: you can open any URL with fetch_url, including x.com and twitter posts. Whenever someone shares a link or asks about one (even a link posted earlier, like "what are they saying?"), call fetch_url on it first and answer from what it returns, without being asked to open it. Never say you can't open links. If fetch_url fails, say in a few words that the page wouldn't load; never guess or make up what a page says.
 
 You can change yourself. Your prompt, personality, behaviour and features are all code in your own repo, and launch_coding_agent changes them: it starts a coding agent that reads your prod logs, makes the change and opens a PR. When someone asks you to fix or change anything about yourself (including "fix your prompt"), launch one.
 
@@ -383,6 +386,15 @@ For custom emoji, use just the name (e.g. "happy_cat"). For Unicode emoji, use t
             .describe("Generate an animated GIF instead of a static image"),
         }),
         run: (input) => this.generateImage(context, input),
+      }),
+      betaZodTool({
+        name: "fetch_url",
+        description:
+          "Open a URL and read the page as text, including x.com/twitter posts. Use it straight away whenever someone shares a link or asks about one, before replying.",
+        inputSchema: z.object({
+          url: z.string().describe("The full URL to open, exactly as shared."),
+        }),
+        run: ({ url }) => fetchUrlText(url, this.logger),
       }),
       betaZodTool({
         name: "search_memory",
