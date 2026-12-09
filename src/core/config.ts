@@ -9,7 +9,6 @@ const ConfigSchema = z.object({
   ANTHROPIC_API_KEY: z.string().min(1, "ANTHROPIC_API_KEY is required"),
   OPENROUTER_API_KEY: z.string().min(1, "OPENROUTER_API_KEY is required"),
   GOOGLE_API_KEY: z.string().min(1, "GOOGLE_API_KEY is required"),
-  CURSOR_API_KEY: z.string().min(1, "CURSOR_API_KEY is required"),
   SUPABASE_URL: z.string().min(1, "SUPABASE_URL is required"),
   SUPABASE_SERVICE_ROLE_KEY: z
     .string()
@@ -29,6 +28,10 @@ const ConfigSchema = z.object({
   IMAGE_OF_DAY_CHANNEL_ID: z.string().optional(),
   EMOJI_GUILD_ID: z.string().min(1, "EMOJI_GUILD_ID is required"),
   MAIN_GUILD_ID: z.string().min(1, "MAIN_GUILD_ID is required"),
+  /** Lets samebot push branches and open PRs on its own repo. */
+  GITHUB_TOKEN: z.string().optional(),
+  /** Lets samebot read its own prod logs. */
+  RENDER_API_KEY: z.string().optional(),
   LOG_LEVEL: z
     .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
     .optional(),
@@ -40,7 +43,6 @@ export type AppConfig = {
   anthropicApiKey: string;
   openRouterApiKey: string;
   googleApiKey: string;
-  cursorApiKey: string;
   supabaseUrl: string;
   supabaseServiceRoleKey: string;
   supabaseDbConnectionUri: string;
@@ -52,6 +54,8 @@ export type AppConfig = {
   imageOfDayChannelId: string;
   emojiGuildId: string;
   mainGuildId: string;
+  githubToken?: string;
+  renderApiKey?: string;
   logLevel: "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "silent";
 };
 
@@ -71,7 +75,6 @@ export function loadConfig(): AppConfig {
     anthropicApiKey: env.ANTHROPIC_API_KEY,
     openRouterApiKey: env.OPENROUTER_API_KEY,
     googleApiKey: env.GOOGLE_API_KEY,
-    cursorApiKey: env.CURSOR_API_KEY,
     supabaseUrl: env.SUPABASE_URL,
     supabaseServiceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
     supabaseDbConnectionUri: env.SUPABASE_DB_CONNECTION_URI,
@@ -83,6 +86,8 @@ export function loadConfig(): AppConfig {
     imageOfDayChannelId: env.IMAGE_OF_DAY_CHANNEL_ID ?? env.MAIN_CHANNEL_ID,
     emojiGuildId: env.EMOJI_GUILD_ID,
     mainGuildId: env.MAIN_GUILD_ID,
+    ...(env.GITHUB_TOKEN && { githubToken: env.GITHUB_TOKEN }),
+    ...(env.RENDER_API_KEY && { renderApiKey: env.RENDER_API_KEY }),
     logLevel: env.LOG_LEVEL ?? "info",
   };
 }

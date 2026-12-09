@@ -12,8 +12,6 @@ import type { Feature } from "./core/runtime";
 import { ConversationFeature } from "./features/conversation";
 import { ImageCommandFeature } from "./features/image-command";
 import { ImageOfDayFeature } from "./features/image-of-day";
-import { AgentLaunchFeature } from "./features/agent-launch";
-import { TaskFeature } from "./features/tasks";
 import { DankResponseFeature } from "./features/dank-response";
 import { UsaCowboyFeature } from "./features/usa-cowboy";
 import { SamebotEmojiFeature } from "./features/samebot-emoji";
@@ -24,6 +22,8 @@ import { RobotEmojiReactFeature } from "./features/robot-emoji-react";
 import { RememberImageFeature } from "./features/remember-image";
 import { ScrapbookFeature } from "./features/scrapbook";
 import { HonchoMemoryService } from "./memory/service";
+import { Brain } from "./brain/brain";
+import { PostgresSessionStore } from "./brain/session-store";
 import { SupabaseScrapbookStore } from "./scrapbook/supabase-store";
 import { ScrapbookService } from "./scrapbook/service";
 
@@ -55,8 +55,15 @@ async function main() {
   const scrapbookService = new ScrapbookService(scrapbookStore, decisions, logger);
 
   const conversationFeature = new ConversationFeature();
-  const agentLaunchFeature = new AgentLaunchFeature();
-  const taskFeature = new TaskFeature();
+  const brain = new Brain(
+    config.anthropicApiKey,
+    new PostgresSessionStore(config.supabaseDbConnectionUri),
+    {
+      ...(config.githubToken && { githubToken: config.githubToken }),
+      ...(config.renderApiKey && { renderApiKey: config.renderApiKey }),
+    },
+    logger,
+  );
 
   const runtime = {
     config,
@@ -70,8 +77,7 @@ async function main() {
     memory: memoryService,
     scrapbook: scrapbookService,
     conversation: conversationFeature,
-    agentLauncher: agentLaunchFeature,
-    tasks: taskFeature,
+    brain,
     customEmoji: gateway.getCustomEmoji(),
   };
 
@@ -79,8 +85,6 @@ async function main() {
     conversationFeature,
     new ImageCommandFeature(),
     new ImageOfDayFeature(),
-    agentLaunchFeature,
-    taskFeature,
     new DankResponseFeature(),
     new UsaCowboyFeature(),
     new SamebotEmojiFeature(),

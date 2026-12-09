@@ -1,4 +1,8 @@
-import type { Message, ChatInputCommandInteraction } from "discord.js";
+import {
+  AttachmentBuilder,
+  type ChatInputCommandInteraction,
+  type Message,
+} from "discord.js";
 import { DateTime } from "luxon";
 import { type Feature, type RuntimeContext } from "../core/runtime";
 import { Agent } from "../agent/agent";
@@ -9,6 +13,9 @@ import type {
   IncomingMessage,
 } from "../agent/types";
 import { DiscordAdapter } from "../adapters/discord";
+import type { ChannelIO } from "../brain/brain";
+import { DiscordTools } from "../brain/discord-tools";
+import { formatBrainInput } from "../brain/input";
 import { EntityResolver } from "../utils/entity-resolver";
 import {
   shouldConvertToAphorism,
@@ -17,8 +24,9 @@ import {
 import type { ModelTier } from "../llm/claude";
 
 const AUTO_REACT_PROBABILITY = 0.15;
-const SAY_SAME_PROBABILITY = 0.2;
 const HISTORY_LIMIT = 50;
+/** At most this many unseen messages go to the brain in one go. */
+const MAX_BRAIN_BACKLOG = 30;
 
 interface ConversationState {
   history: AgentMessage[];
@@ -27,6 +35,12 @@ interface ConversationState {
   lastResponseAt?: number;
   /** Whether history has been backfilled from Discord since startup. */
   initialized: boolean;
+  /** Timestamp of the newest message already passed to the brain. */
+  brainCursor?: number;
+  /** Ids of messages the brain itself posted, which it doesn't need to see again. */
+  brainPosted: Set<string>;
+  label: string;
+  io?: ChannelIO;
 }
 
 export class ConversationFeature implements Feature {
@@ -37,6 +51,7 @@ export class ConversationFeature implements Feature {
   private adapter!: DiscordAdapter;
   private responseDecision!: ResponseDecision;
   private entityResolver!: EntityResolver;
+  private tools!: DiscordTools;
   /** Only announce a restart when the previous run crashed, not on deploys. */
   private announceStartup = false;
   /** Per-channel promise chains so messages in a channel are handled in order. */
@@ -108,19 +123,16 @@ export class ConversationFeature implements Feature {
       context.logger,
     );
 
-    this.agent = new Agent(
-      context.llm,
-      context.gemini,
-      context.memory,
-      context.scrapbook,
-      this.entityResolver,
-      context.supabase,
-      context.logger,
-      context.customEmoji,
-      this.adapter,
-      context.agentLauncher,
-      context.tasks,
-    );
+    this.agent = new Agent(context.llm, context.logger, context.customEmoji);
+    this.tools = new DiscordTools({
+      adapter: this.adapter,
+      gemini: context.gemini,
+      llm: context.llm,
+      memory: context.memory,
+      scrapbook: context.scrapbook,
+      entityResolver: this.entityResolver,
+      logger: context.logger,
+    });
 
     this.responseDecision = new ResponseDecision({
       decisions: context.decisions,
@@ -172,23 +184,17 @@ export class ConversationFeature implements Feature {
     if (message.author.bot || message.system) {
       return;
     }
-    // Task threads belong to the task agent; replies there steer it.
-    if (this.ctx.tasks?.isTaskThread(message.channelId)) {
-      return;
-    }
     if (!message.inGuild() && !message.channel.isDMBased()) {
       return;
     }
 
     const key = message.channelId || message.author.id;
     const isDm = !message.inGuild();
-    const context = this.contexts.get(key) ?? {
-      history: [],
-      isDm,
-      channelId: key,
-      initialized: false,
-    };
+    const context = this.contexts.get(key) ?? this.newState(key, isDm);
     context.isDm = isDm;
+    context.label = isDm
+      ? `dm with ${message.author.username}`
+      : `#${"name" in message.channel ? message.channel.name : key}`;
     this.contexts.set(key, context);
 
     if (!context.initialized) {
@@ -241,25 +247,61 @@ export class ConversationFeature implements Feature {
       return;
     }
 
-    await this.adapter.sendTyping(message.channelId);
+    await this.askBrain(context, message.id);
+  }
 
-    const latestContent = incomingMessage.content || "(silent)";
-    const replyBriefly =
-      Math.random() < SAY_SAME_PROBABILITY &&
-      (await this.responseDecision.shouldReplyBriefly(
-        agentContext,
-        latestContent,
-      ));
-    const response = replyBriefly
-      ? await this.agent.generateBriefReply(agentContext)
-      : await this.agent.generateResponse(agentContext, message.id);
+  /** Passes the messages the brain hasn't seen yet to the channel's session. */
+  private async askBrain(context: ConversationState, triggerId: string) {
+    const unseen = context.history
+      .filter(
+        (entry) =>
+          (context.brainCursor === undefined || entry.timestamp > context.brainCursor) &&
+          !context.brainPosted.has(entry.id),
+      )
+      .slice(-MAX_BRAIN_BACKLOG);
+    let text = formatBrainInput(context.label, unseen, triggerId);
+    if (context.brainCursor === undefined) {
+      const emoji = this.agent.buildEmojiList();
+      text = `(samebot restarted; some of these you may have seen already.${emoji ? ` custom emoji here: ${emoji}` : ""})\n${text}`;
+    }
+    context.brainCursor = context.history.at(-1)?.timestamp ?? Date.now();
+    try {
+      await this.ctx.brain.send(context.channelId, context.label, text, this.brainIO(context));
+    } catch (error) {
+      this.ctx.logger.error({ err: error, channelId: context.channelId }, "Failed to reach the brain");
+      await this.adapter.react(context.channelId, triggerId, "⚠️");
+    }
+  }
 
-    for (const postedMessage of response.postedMessages) {
-      this.appendHistory(context, postedMessage);
-    }
-    if (response.text && response.text.length > 0) {
-      await this.sendReply(message.channelId, context, response.text);
-    }
+  private brainIO(context: ConversationState): ChannelIO {
+    context.io ??= {
+      say: async (text) => {
+        const { messageId } = await this.adapter.sendMessage(context.channelId, text);
+        if (messageId) {
+          context.brainPosted.add(messageId);
+          this.appendHistory(context, {
+            id: messageId,
+            role: "assistant",
+            content: text,
+            timestamp: Date.now(),
+          });
+        }
+        context.lastResponseAt = Date.now();
+      },
+      sendFiles: async (files) => {
+        const channel = await this.ctx.discord.channels.fetch(context.channelId);
+        if (channel?.isSendable()) {
+          await channel.send({
+            files: files.map((file) => new AttachmentBuilder(file.data, { name: file.name })),
+          });
+        }
+      },
+      typing: () => {
+        void this.adapter.sendTyping(context.channelId).catch(() => undefined);
+      },
+      runTool: (name, input) => this.tools.run(name, input, this.toAgentContext(context)),
+    };
+    return context.io;
   }
 
   private async sendReply(
@@ -352,6 +394,17 @@ export class ConversationFeature implements Feature {
     }
   }
 
+  private newState(channelId: string, isDm: boolean): ConversationState {
+    return {
+      history: [],
+      isDm,
+      channelId,
+      initialized: false,
+      brainPosted: new Set(),
+      label: channelId,
+    };
+  }
+
   private toAgentMessage(incoming: IncomingMessage): AgentMessage {
     const message: AgentMessage = {
       id: incoming.id,
@@ -379,12 +432,8 @@ export class ConversationFeature implements Feature {
     const mainChannelId = this.ctx.config.mainChannelId;
 
     try {
-      const context = this.contexts.get(mainChannelId) ?? {
-        history: [],
-        isDm: false,
-        channelId: mainChannelId,
-        initialized: false,
-      };
+      const context =
+        this.contexts.get(mainChannelId) ?? this.newState(mainChannelId, false);
       this.contexts.set(mainChannelId, context);
       await this.backfillMessages(mainChannelId, context, undefined, 10);
 

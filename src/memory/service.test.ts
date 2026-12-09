@@ -32,7 +32,6 @@ const testConfig: AppConfig = {
   anthropicApiKey: "",
   openRouterApiKey: "",
   googleApiKey: "",
-  cursorApiKey: "",
   supabaseUrl: "",
   supabaseServiceRoleKey: "",
   supabaseDbConnectionUri: "",

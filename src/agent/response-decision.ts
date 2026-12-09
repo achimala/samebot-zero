@@ -4,7 +4,6 @@ import type { AgentContext, IncomingMessage } from "./types";
 
 const RESPOND_THRESHOLD = 0.6;
 const FOLLOW_UP_WINDOW_MS = 3 * 60 * 1000;
-const BRIEF_REPLY_THRESHOLD = 0.7;
 const REACT_THRESHOLD = 0.6;
 const CONTEXT_MESSAGES = 15;
 
@@ -94,34 +93,6 @@ export class ResponseDecision {
         );
         return probability >= RESPOND_THRESHOLD;
       },
-      () => false,
-    );
-  }
-
-  /** Whether a quick "same"-style agreement fits better than a full reply. */
-  async shouldReplyBriefly(
-    context: AgentContext,
-    latestMessageContent: string,
-  ): Promise<boolean> {
-    const result = await this.options.decisions.decide(
-      this.buildDecisionState(context, latestMessageContent),
-      {
-        brief_reply_fits: {
-          type: "noul",
-          instructions:
-            "Would samebot replying with just a casual 'same' (or a similar one-to-three word agreement) be a natural reply to the latest message?",
-          criteria: {
-            true: "The latest message states a feeling, take or experience that a friend could just agree with.",
-            false:
-              "The message asks a question, needs a substantive answer, or samebot already said 'same' recently.",
-          },
-        },
-      },
-    );
-
-    return result.match(
-      (answers) =>
-        (answers.probability("brief_reply_fits") ?? 0) >= BRIEF_REPLY_THRESHOLD,
       () => false,
     );
   }
