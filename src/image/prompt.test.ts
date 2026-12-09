@@ -66,3 +66,11 @@ describe("imageRangeLabel", () => {
     expect(imageRangeLabel(2, 3)).toBe("Images 2-4");
   });
 });
+
+describe("edit base wording", () => {
+  it("says to animate the starting image for GIFs and video", () => {
+    const text = buildPromptText({ ...base, kind: "gif", editOf: image("base") });
+    expect(text).toContain("Image 1 is the starting image");
+    expect(text).not.toContain("is the image to edit");
+  });
+});

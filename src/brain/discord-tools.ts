@@ -30,7 +30,7 @@ export class DiscordTools {
         return this.react(context.channelId, text("message_id"), text("emoji"));
       case "generate_image": {
         const ratio = ASPECT_RATIOS.find((value) => value === input.aspect_ratio);
-        return this.generateImage(context, text("prompt"), ratio, input.gif === true);
+        return this.generateImage(context, text("prompt"), ratio, input.gif === true, text("edit_message_id"));
       }
       case "search_memory":
         return this.searchMemory(text("query"), context);
@@ -63,10 +63,18 @@ export class DiscordTools {
     prompt: string,
     aspectRatio: AspectRatio | undefined,
     isGif: boolean,
+    editMessageId: string,
   ): Promise<string> {
     const { adapter, image, logger } = this.deps;
     const channelId = context.channelId;
-    const references = await this.recentChatImages(context);
+
+    // Editing reads the image straight from the Discord message, so it works
+    // on anything in the channel, including images posted before a deploy.
+    const editOf = editMessageId ? await adapter.getMessageImage(channelId, editMessageId) : null;
+    if (editMessageId && !editOf) {
+      return `couldn't find an image on message ${editMessageId}`;
+    }
+    const references = editOf ? [] : await this.recentChatImages(context);
 
     const placeholder = await adapter.sendPlaceholderMessage(channelId, prompt);
     const fail = async (message: string) => {
@@ -80,6 +88,7 @@ export class DiscordTools {
       kind: isGif ? "gif" : "image",
       prompt,
       ...(references.length > 0 && { references }),
+      ...(editOf && { editOf }),
       ...(aspectRatio && { aspectRatio }),
     });
     if (generated.isErr()) {

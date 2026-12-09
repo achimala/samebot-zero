@@ -6,6 +6,8 @@ import { GIF_KEY_COLOR } from "./finish";
 export const EDIT_INSTRUCTION =
   "is the image to edit. Change it as the prompt below says and keep everything else the same.";
 
+export const ANIMATE_INSTRUCTION = "is the starting image. Animate it as the prompt below says.";
+
 export const LIKENESS_INSTRUCTION =
   "Use reference images only to guide subject likeness, facial features and appearance. Generate a completely new original image. Never paste, composite, collage, overlay or include the reference photos themselves in the output. Do not copy their exact pose, expression, framing, background or composition.";
 
@@ -54,7 +56,8 @@ export function buildPromptText(inputs: PromptInputs): string {
   let next = 1;
 
   if (inputs.editOf) {
-    lines.push(`Image 1 ${EDIT_INSTRUCTION}`);
+    const isStill = inputs.kind === "image" || inputs.kind === "emoji";
+    lines.push(`Image 1 ${isStill ? EDIT_INSTRUCTION : ANIMATE_INSTRUCTION}`);
     next = 2;
   }
   if (inputs.references.length > 0) {

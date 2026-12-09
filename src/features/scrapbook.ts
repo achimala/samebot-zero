@@ -1,19 +1,8 @@
-import type {
-  Message,
-  ButtonInteraction,
-  ModalSubmitInteraction,
-} from "discord.js";
-import {
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  ModalBuilder,
-  TextInputBuilder,
-  TextInputStyle,
-} from "discord.js";
+import type { Message } from "discord.js";
 import { type Feature, type RuntimeContext } from "../core/runtime";
 import type { ScrapbookMemory } from "../scrapbook/store";
 import { writeScrapbookImagePrompt } from "../scrapbook/image-prompt";
+import { EditableImage, formatPromptChain } from "./message-image";
 
 const INACTIVITY_TIMEOUT_MS = 90 * 60 * 1000;
 const SCRAPBOOK_EXTRACTION_INTERVAL = 6;
@@ -24,17 +13,11 @@ interface ChannelState {
   hasSentConversationStarter: boolean;
 }
 
-interface ScrapbookImageData {
-  prompt: string;
-  buffer: Buffer;
-  promptChain: string[];
-}
-
 export class ScrapbookFeature implements Feature {
   private ctx!: RuntimeContext;
   private channelStates = new Map<string, ChannelState>();
   private inactivityTimer: NodeJS.Timeout | null = null;
-  private imageDataMap = new Map<string, ScrapbookImageData>();
+  private editable!: EditableImage;
 
   register(context: RuntimeContext): void {
     this.ctx = context;
@@ -43,19 +26,14 @@ export class ScrapbookFeature implements Feature {
       void this.handleMessage(message);
     });
 
+    this.editable = new EditableImage(context, {
+      prefix: "scrapbook",
+      title: "Edit Scrapbook Image",
+      fileName: "scrapbook-memory.png",
+      aspectRatio: "16:9",
+    });
     context.discord.on("interactionCreate", (interaction) => {
-      if (interaction.isButton()) {
-        if (interaction.customId.startsWith("scrapbook-edit-")) {
-          void this.handleEditButton(interaction);
-        }
-        return;
-      }
-      if (interaction.isModalSubmit()) {
-        if (interaction.customId.startsWith("scrapbook-edit-modal-")) {
-          void this.handleEditModal(interaction);
-        }
-        return;
-      }
+      this.editable.handle(interaction);
     });
 
     context.discord.once("clientReady", () => {
@@ -179,185 +157,42 @@ export class ScrapbookFeature implements Feature {
 
     const formattedMemory = this.formatScrapbookMemory(memory);
 
+    // Make the picture first, so the quote and its image land together.
     const imagePrompt = await writeScrapbookImagePrompt(this.ctx.llm, memory, this.ctx.logger);
-    if (imagePrompt) {
-      const imageResult = await this.ctx.image.create({
-        kind: "image",
-        prompt: imagePrompt,
-        aspectRatio: "16:9",
-        priority: "quality",
-      });
+    const image = imagePrompt
+      ? await this.ctx.image.create({
+          kind: "image",
+          prompt: imagePrompt,
+          aspectRatio: "16:9",
+          priority: "quality",
+        })
+      : null;
 
-      await imageResult.match(
-        async ({ buffer }) => {
-          await this.ctx.messenger.sendToChannel(channelId, formattedMemory);
-          const sendResult = await this.ctx.messenger.sendBuffer(
-            channelId,
-            buffer,
-            "scrapbook-memory.png",
-            imagePrompt,
-          );
-          await sendResult.match(
-            async ({ messageId }) => {
-              const channel = await this.ctx.discord.channels.fetch(channelId);
-              if (channel && channel.isTextBased()) {
-                const message = await channel.messages.fetch(messageId);
-                const promptChain = [imagePrompt];
-                await message.edit({
-                  components: [this.createEditButtonRow(messageId)],
-                });
-                this.imageDataMap.set(messageId, {
-                  prompt: imagePrompt,
-                  buffer,
-                  promptChain,
-                });
-              }
-            },
-            async () => {
-              this.ctx.logger.warn(
-                "Failed to add edit button to scrapbook image",
-              );
-            },
-          );
-        },
-        async (error) => {
-          this.ctx.logger.warn(
-            { err: error },
-            "Failed to generate scrapbook image, sending text only",
-          );
-          await this.ctx.messenger.sendToChannel(channelId, formattedMemory);
-        },
-      );
-    } else {
-      await this.ctx.messenger.sendToChannel(channelId, formattedMemory);
+    await this.ctx.messenger.sendToChannel(channelId, formattedMemory);
+    if (!imagePrompt || !image || image.isErr()) {
+      return;
+    }
+
+    const sent = await this.ctx.messenger.sendBuffer(
+      channelId,
+      image.value.buffer,
+      "scrapbook-memory.png",
+      formatPromptChain([imagePrompt]),
+    );
+    if (sent.isErr()) {
+      return;
+    }
+    try {
+      const channel = await this.ctx.discord.channels.fetch(channelId);
+      if (channel?.isTextBased()) {
+        await this.editable.attachButton(await channel.messages.fetch(sent.value.messageId));
+      }
+    } catch (error) {
+      this.ctx.logger.warn({ err: error }, "Failed to add edit button to scrapbook image");
     }
   }
 
   private formatScrapbookMemory(memory: ScrapbookMemory): string {
     return `> ${memory.keyMessage}\n— ${memory.author}`;
-  }
-
-  private createEditButtonRow(messageId: string): ActionRowBuilder<ButtonBuilder> {
-    const editButton = new ButtonBuilder()
-      .setCustomId(`scrapbook-edit-${messageId}`)
-      .setLabel("Edit")
-      .setStyle(ButtonStyle.Primary);
-
-    return new ActionRowBuilder<ButtonBuilder>().addComponents(editButton);
-  }
-
-  private async handleEditButton(interaction: ButtonInteraction): Promise<void> {
-    const messageId = interaction.customId.replace("scrapbook-edit-", "");
-    const imageData = this.imageDataMap.get(messageId);
-
-    if (!imageData) {
-      await interaction.reply({
-        content: "This image has expired or cannot be edited.",
-        ephemeral: true,
-      });
-      return;
-    }
-
-    const modal = new ModalBuilder()
-      .setCustomId(`scrapbook-edit-modal-${messageId}`)
-      .setTitle("Edit Scrapbook Image");
-
-    const promptInput = new TextInputBuilder()
-      .setCustomId("edit-prompt")
-      .setLabel("Edit Prompt")
-      .setStyle(TextInputStyle.Paragraph)
-      .setPlaceholder("Describe how to modify the image...")
-      .setRequired(true)
-      .setMaxLength(1000)
-      .setValue(imageData.prompt);
-
-    const actionRow = new ActionRowBuilder<TextInputBuilder>().addComponents(
-      promptInput,
-    );
-
-    modal.addComponents(actionRow);
-
-    await interaction.showModal(modal);
-  }
-
-  private async handleEditModal(interaction: ModalSubmitInteraction): Promise<void> {
-    const messageId = interaction.customId.replace("scrapbook-edit-modal-", "");
-    const imageData = this.imageDataMap.get(messageId);
-
-    if (!imageData) {
-      await interaction.reply({
-        content: "This image has expired or cannot be edited.",
-        ephemeral: true,
-      });
-      return;
-    }
-
-    if (!interaction.channel) {
-      await interaction.reply({
-        content: "Unable to access the channel.",
-        ephemeral: true,
-      });
-      return;
-    }
-
-    await interaction.deferReply({ ephemeral: true });
-
-    const newPrompt = interaction.fields.getTextInputValue("edit-prompt");
-
-    const message = await interaction.channel.messages.fetch(messageId);
-    if (!message) {
-      await interaction.followUp({
-        content: "Unable to find the original message.",
-        ephemeral: true,
-      });
-      return;
-    }
-
-    await message.edit({
-      content: "Editing...",
-      components: [],
-    });
-
-    const result = await this.ctx.image.create({
-      kind: "image",
-      prompt: newPrompt,
-      aspectRatio: "16:9",
-      editOf: { data: imageData.buffer.toString("base64"), mimeType: "image/png" },
-    });
-    await result.match(
-      async ({ buffer }) => {
-        const promptChain = [...imageData.promptChain, newPrompt];
-        await message.edit({
-          content: "",
-          files: [
-            {
-              attachment: buffer,
-              name: "scrapbook-memory.png",
-              description: promptChain.join(" → "),
-            },
-          ],
-          components: [this.createEditButtonRow(messageId)],
-        });
-
-        this.imageDataMap.set(messageId, {
-          prompt: newPrompt,
-          buffer,
-          promptChain,
-        });
-
-        await interaction.deleteReply();
-      },
-      async (error) => {
-        this.ctx.logger.error({ err: error }, "Scrapbook image editing failed");
-        await message.edit({
-          content: "Failed to edit image. Please try again.",
-          components: [this.createEditButtonRow(messageId)],
-        });
-        await interaction.followUp({
-          content: "Failed to edit image. Please try again.",
-          ephemeral: true,
-        });
-      },
-    );
   }
 }

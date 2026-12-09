@@ -3,7 +3,9 @@ import { ResultAsync } from "neverthrow";
 import type { Logger } from "pino";
 import type { ToolResult, IncomingMessage } from "../agent/types";
 import { Errors } from "../core/errors";
+import { readAttachedImage } from "../discord/attachments";
 import type { DiscordMessenger } from "../discord/messenger";
+import type { InlineImage } from "../image";
 
 export class DiscordAdapter {
   constructor(
@@ -195,6 +197,12 @@ export class DiscordAdapter {
     )
       ? trimmed
       : null;
+  }
+
+  /** The image attached to a message, for editing it. */
+  async getMessageImage(channelId: string, messageId: string): Promise<InlineImage | null> {
+    const message = await this.fetchMessage(channelId, messageId);
+    return message ? readAttachedImage(message, this.logger) : null;
   }
 
   async getMessageById(

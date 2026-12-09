@@ -8,7 +8,7 @@ import type {
 } from "discord.js";
 import { type Feature, type RuntimeContext } from "../core/runtime";
 import { fetchImageAsBase64, type InlineImage } from "../image";
-import { EmojiGenerator } from "../utils/emoji-generator";
+import { EmojiPreviews } from "./emoji-previews";
 
 const ROBOT_EMOJI = "🤖";
 const PROGRESS_EMOJI = "⏳";
@@ -20,12 +20,12 @@ interface MessageContext {
 
 export class RobotEmojiReactFeature implements Feature {
   private ctx!: RuntimeContext;
-  private emojiGenerator!: EmojiGenerator;
+  private previews!: EmojiPreviews;
   private inProgress = new Set<string>();
 
   register(context: RuntimeContext): void {
     this.ctx = context;
-    this.emojiGenerator = new EmojiGenerator(context);
+    this.previews = new EmojiPreviews(context);
     context.discord.on("messageReactionAdd", (reaction, user) => {
       void this.handleReactionAdd(reaction, user);
     });
@@ -111,7 +111,7 @@ export class RobotEmojiReactFeature implements Feature {
         "Generated emoji prompt",
       );
 
-      const preview = await this.emojiGenerator.generatePreview(prompt, {
+      const preview = await this.previews.generatePreview(prompt, {
         references: context.images,
       });
 
@@ -125,10 +125,7 @@ export class RobotEmojiReactFeature implements Feature {
         return;
       }
 
-      const previewId =
-        await this.emojiGenerator.postPreviewWithButtons(preview);
-
-      if (!previewId) {
+      if (!(await this.previews.postPreview(preview))) {
         this.ctx.logger.error(
           { messageId: message.id },
           "Failed to post emoji preview",
@@ -137,7 +134,7 @@ export class RobotEmojiReactFeature implements Feature {
       }
 
       this.ctx.logger.info(
-        { messageId: message.id, previewId, emojiName: preview.name },
+        { messageId: message.id, emojiName: preview.name },
         "Posted emoji preview with buttons",
       );
     } catch (error) {
