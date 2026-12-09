@@ -48,8 +48,8 @@ importers:
         specifier: ^0.34.5
         version: 0.34.5
       undici:
-        specifier: ^8.14.1
-        version: 8.14.1
+        specifier: ^6.21.3
+        version: 6.21.3
       zod:
         specifier: ^4.1.12
         version: 4.1.13
@@ -1873,10 +1873,6 @@ packages:
     resolution: {integrity: sha512-gBLkYIlEnSp8pFbT64yFgGE6UIB9tAkhukC23PmMDCe5Nd+cRqKxSjw5y54MK2AZMgZfJWMaNE4nYUHgi1XEOw==}
     engines: {node: '>=18.17'}
 
-  undici@8.14.1:
-    resolution: {integrity: sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==}
-    engines: {node: '>=22.19.0'}
-
   uri-js@4.4.1:
     resolution: {integrity: sha512-7rKUyy33Q1yc98pQ1DAmLtwX109F7TIfWlW1Ydo8Wl1ii1SeHieeh0HHfPeL2fMXK6z0s8ecKs9frCuLJvndBg==}
 
@@ -3695,8 +3691,6 @@ snapshots:
   undici-types@7.16.0: {}
 
   undici@6.21.3: {}
-
-  undici@8.14.1: {}
 
   uri-js@4.4.1:
     dependencies:
