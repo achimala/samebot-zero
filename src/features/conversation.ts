@@ -292,9 +292,7 @@ export class ConversationFeature implements Feature {
           });
         }
       },
-      typing: () => {
-        void this.adapter.sendTyping(context.channelId).catch(() => undefined);
-      },
+      typing: () => this.adapter.sendTyping(context.channelId),
       runTool: (name, input) => this.tools.run(name, input, this.toAgentContext(context)),
     };
     return context.io;

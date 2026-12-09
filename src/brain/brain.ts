@@ -32,7 +32,7 @@ export interface OutputFile {
 export interface ChannelIO {
   say(text: string): Promise<void>;
   sendFiles(files: OutputFile[]): Promise<void>;
-  typing(): void;
+  typing(): Promise<void>;
   runTool(name: string, input: Record<string, unknown>): Promise<string>;
   /** Called when the agent finishes a turn and goes idle. */
   turnEnded?(): void;
@@ -295,6 +295,7 @@ class ChannelSession {
   private lastEventAt: string | null = null;
   private typingTimer: NodeJS.Timeout | undefined;
   private typingSince = 0;
+  private typingRequest: Promise<void> = Promise.resolve();
   /** Separate from the brain's client so the open stream can't block sends. */
   private readonly streamClient: Anthropic;
 
@@ -406,8 +407,11 @@ class ChannelSession {
           .join("")
           .trim();
         if (text) {
-          await this.io.say(text);
+          // Stop first and let any typing request in flight land, or Discord
+          // shows "typing" for another 10s after the message.
           this.stopTyping();
+          await this.typingRequest;
+          await this.io.say(text);
         }
         return false;
       }
@@ -522,14 +526,18 @@ class ChannelSession {
     if (this.typingTimer) {
       return;
     }
-    this.io.typing();
+    this.ping();
     this.typingTimer = setInterval(() => {
       if (Date.now() - this.typingSince > TYPING_TIMEOUT_MS) {
         this.stopTyping();
         return;
       }
-      this.io.typing();
+      this.ping();
     }, TYPING_INTERVAL_MS);
+  }
+
+  private ping() {
+    this.typingRequest = this.io.typing().catch(() => undefined);
   }
 
   private stopTyping() {
