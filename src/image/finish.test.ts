@@ -116,14 +116,15 @@ describe("subject cropping", () => {
     expect(subjectBounds([frame(4, 4, [])])).toBeNull();
   });
 
-  it("makes a centred square with a small margin", () => {
+  it("makes a centred square, flush by default, with an optional margin", () => {
     expect(squareAround({ left: 100, top: 50, width: 50, height: 25 }, 0)).toEqual({
       left: 100,
       top: 38,
       width: 50,
       height: 50,
     });
-    expect(squareAround({ left: 0, top: 0, width: 100, height: 100 }).width).toBe(108);
+    expect(squareAround({ left: 0, top: 0, width: 100, height: 100 })).toEqual({ left: 0, top: 0, width: 100, height: 100 });
+    expect(squareAround({ left: 0, top: 0, width: 100, height: 100 }, 0.04).width).toBe(108);
   });
 });
 
@@ -179,9 +180,8 @@ describe.skipIf(!hasFfmpeg)("videoToGif", () => {
     const { data, info } = await sharp(gif).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     const visible = Array.from({ length: info.width * info.height }, (_, n) => data[n * 4 + 3]! >= 128);
     const share = visible.filter(Boolean).length / visible.length;
-    // The box fills most of the frame (about 1/1.08²), not 1/30 of it as when padded.
-    expect(share).toBeGreaterThan(0.7);
-    expect(share).toBeLessThan(1);
+    // The box fills the frame (less its compression-blurred edges), not 1/30 of it as when padded.
+    expect(share).toBeGreaterThan(0.9);
   });
 
   it("crops a subject that runs off the frame's edge without failing", async () => {

@@ -189,8 +189,8 @@ export function subjectBounds(frames: RgbaFrame[]): Box | null {
   return right < 0 ? null : { left, top, width: right - left + 1, height: bottom - top + 1 };
 }
 
-/** A square centred on the box, a little bigger so the subject isn't touching the edges. */
-export function squareAround(box: Box, margin = 0.04): Box {
+/** A square centred on the box, flush with its longer side (like a trimmed still emoji). */
+export function squareAround(box: Box, margin = 0): Box {
   const side = Math.ceil(Math.max(box.width, box.height) * (1 + 2 * margin));
   return {
     left: Math.round(box.left + box.width / 2 - side / 2),
