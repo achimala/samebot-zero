@@ -1,28 +1,21 @@
 import type { Logger } from "pino";
 import type { DiscordAdapter } from "../adapters/discord";
 import type { AgentContext } from "../agent/types";
-import type { GeminiClient } from "../gemini/client";
 import type { ClaudeClient } from "../llm/claude";
 import type { HonchoMemoryService } from "../memory/service";
 import type { ScrapbookService } from "../scrapbook/service";
 import type { ScrapbookMemory } from "../scrapbook/store";
-import { DEFAULT_GIF_OPTIONS } from "../utils/emoji-generator";
-import type { EntityResolver } from "../utils/entity-resolver";
-import { fetchImageAsBase64 } from "../utils/fetch-image";
-import { buildGifPrompt, processVideoToGif } from "../utils/image-processing";
-import { generateScrapbookImagePrompt } from "../utils/scrapbook-image-prompt";
+import { ASPECT_RATIOS, fetchImageAsBase64, type AspectRatio, type ImageService } from "../image";
+import { writeScrapbookImagePrompt } from "../scrapbook/image-prompt";
 
 const MAX_REFERENCE_IMAGE_MESSAGES = 4;
-const ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"] as const;
-type AspectRatio = (typeof ASPECT_RATIOS)[number];
 
 export interface DiscordToolDeps {
   adapter: DiscordAdapter;
-  gemini: GeminiClient;
+  image: ImageService;
   llm: ClaudeClient;
   memory: HonchoMemoryService;
   scrapbook: ScrapbookService;
-  entityResolver: EntityResolver;
   logger: Logger;
 }
 
@@ -71,19 +64,9 @@ export class DiscordTools {
     aspectRatio: AspectRatio | undefined,
     isGif: boolean,
   ): Promise<string> {
-    const { adapter, gemini, entityResolver, logger } = this.deps;
+    const { adapter, image, logger } = this.deps;
     const channelId = context.channelId;
-
-    let effectivePrompt = prompt;
-    const referenceImages = await this.recentChatImages(context);
-    const resolution = await entityResolver.resolve(prompt);
-    if (resolution) {
-      const built = entityResolver.buildPromptWithReferences(resolution);
-      effectivePrompt = built.textPrompt;
-      if (built.referenceImages) {
-        referenceImages.push(...built.referenceImages);
-      }
-    }
+    const references = await this.recentChatImages(context);
 
     const placeholder = await adapter.sendPlaceholderMessage(channelId, prompt);
     const fail = async (message: string) => {
@@ -93,37 +76,17 @@ export class DiscordTools {
       return message;
     };
 
-    let buffer: Buffer;
-    let fileName: string;
-    if (isGif) {
-      const video = await gemini.generateVideo({
-        prompt: buildGifPrompt(effectivePrompt, false),
-        ...(referenceImages.length > 0 && { referenceImages }),
-      });
-      if (video.isErr()) {
-        logger.error({ err: video.error }, "GIF video generation failed");
-        return fail(`failed to generate GIF: ${video.error.message}`);
-      }
-      try {
-        buffer = await processVideoToGif(video.value.buffer, DEFAULT_GIF_OPTIONS, 512);
-      } catch (error) {
-        logger.error({ err: error }, "Failed to process GIF");
-        return fail("failed to turn the video into a GIF");
-      }
-      fileName = "samebot-image.gif";
-    } else {
-      const image = await gemini.generateImage({
-        prompt: effectivePrompt,
-        ...(referenceImages.length > 0 && { referenceImages }),
-        ...(aspectRatio && { aspectRatio }),
-      });
-      if (image.isErr()) {
-        logger.error({ err: image.error }, "Image generation failed");
-        return fail(`failed to generate image: ${image.error.message}`);
-      }
-      buffer = image.value.buffer;
-      fileName = "samebot-image.png";
+    const generated = await image.create({
+      kind: isGif ? "gif" : "image",
+      prompt,
+      ...(references.length > 0 && { references }),
+      ...(aspectRatio && { aspectRatio }),
+    });
+    if (generated.isErr()) {
+      logger.error({ err: generated.error }, "generate_image failed");
+      return fail(`failed to generate ${isGif ? "GIF" : "image"}: ${generated.error.message}`);
     }
+    const { buffer, fileName } = generated.value;
 
     const result = placeholder
       ? await adapter.editMessageWithImage(channelId, placeholder.messageId, buffer, fileName, prompt)
@@ -196,24 +159,15 @@ export class DiscordTools {
   }
 
   private async scrapbookImage(memory: ScrapbookMemory) {
-    const prompt = await generateScrapbookImagePrompt(
-      this.deps.llm,
-      this.deps.entityResolver,
-      memory,
-      this.deps.logger,
-    );
+    const prompt = await writeScrapbookImagePrompt(this.deps.llm, memory, this.deps.logger);
     if (!prompt) {
       return null;
     }
-    const image = await this.deps.gemini.generateImage({
-      prompt: prompt.textPrompt,
-      aspectRatio: "16:9",
-      ...(prompt.referenceImages && { referenceImages: prompt.referenceImages }),
-    });
+    const image = await this.deps.image.create({ kind: "image", prompt, aspectRatio: "16:9" });
     if (image.isErr()) {
       this.deps.logger.warn({ err: image.error, memoryId: memory.id }, "Failed to generate scrapbook image");
       return null;
     }
-    return { buffer: image.value.buffer, prompt: prompt.textPrompt };
+    return { buffer: image.value.buffer, prompt };
   }
 }

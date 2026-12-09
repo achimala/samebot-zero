@@ -7,14 +7,15 @@ import type {
   PartialUser,
 } from "discord.js";
 import { type Feature, type RuntimeContext } from "../core/runtime";
-import { EmojiGenerator, type ReferenceImage } from "../utils/emoji-generator";
+import { fetchImageAsBase64, type InlineImage } from "../image";
+import { EmojiGenerator } from "../utils/emoji-generator";
 
 const ROBOT_EMOJI = "🤖";
 const PROGRESS_EMOJI = "⏳";
 
 interface MessageContext {
   text: string;
-  images: ReferenceImage[];
+  images: InlineImage[];
 }
 
 export class RobotEmojiReactFeature implements Feature {
@@ -110,12 +111,9 @@ export class RobotEmojiReactFeature implements Feature {
         "Generated emoji prompt",
       );
 
-      const referenceImages =
-        context.images.length > 0 ? context.images : undefined;
-      const preview = await this.emojiGenerator.generatePreview(
-        prompt,
-        referenceImages,
-      );
+      const preview = await this.emojiGenerator.generatePreview(prompt, {
+        references: context.images,
+      });
 
       await this.removeProgressEmoji(message, progressReaction);
 
@@ -166,7 +164,7 @@ export class RobotEmojiReactFeature implements Feature {
 
   private async buildMessageContext(message: Message): Promise<MessageContext> {
     const lines: string[] = [];
-    const images: ReferenceImage[] = [];
+    const images: InlineImage[] = [];
 
     try {
       const channel = message.channel;
@@ -198,21 +196,14 @@ export class RobotEmojiReactFeature implements Feature {
     return { text: lines.join("\n"), images };
   }
 
-  private async collectImages(message: Message, images: ReferenceImage[]) {
+  private async collectImages(message: Message, images: InlineImage[]) {
     for (const attachment of message.attachments.values()) {
       if (!attachment.contentType?.startsWith("image/")) {
         continue;
       }
-      try {
-        const response = await fetch(attachment.url);
-        const arrayBuffer = await response.arrayBuffer();
-        const data = Buffer.from(arrayBuffer).toString("base64");
-        images.push({ data, mimeType: attachment.contentType });
-      } catch (error) {
-        this.ctx.logger.warn(
-          { err: error, url: attachment.url },
-          "Failed to fetch image attachment",
-        );
+      const image = await fetchImageAsBase64(attachment.url, this.ctx.logger);
+      if (image) {
+        images.push(image);
       }
     }
   }

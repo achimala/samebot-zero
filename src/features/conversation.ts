@@ -16,7 +16,6 @@ import { DiscordAdapter } from "../adapters/discord";
 import type { ChannelIO } from "../brain/brain";
 import { DiscordTools } from "../brain/discord-tools";
 import { formatBrainInput } from "../brain/input";
-import { EntityResolver } from "../utils/entity-resolver";
 import {
   shouldConvertToAphorism,
   convertToAphorism,
@@ -50,7 +49,6 @@ export class ConversationFeature implements Feature {
   private agent!: Agent;
   private adapter!: DiscordAdapter;
   private responseDecision!: ResponseDecision;
-  private entityResolver!: EntityResolver;
   private tools!: DiscordTools;
   /** Only announce a restart when the previous run crashed, not on deploys. */
   private announceStartup = false;
@@ -114,7 +112,6 @@ export class ConversationFeature implements Feature {
 
   register(context: RuntimeContext): void {
     this.ctx = context;
-    this.entityResolver = new EntityResolver(context.supabase, context.logger);
 
     this.adapter = new DiscordAdapter(
       context.discord,
@@ -126,11 +123,10 @@ export class ConversationFeature implements Feature {
     this.agent = new Agent(context.llm, context.logger, context.customEmoji);
     this.tools = new DiscordTools({
       adapter: this.adapter,
-      gemini: context.gemini,
+      image: context.image,
       llm: context.llm,
       memory: context.memory,
       scrapbook: context.scrapbook,
-      entityResolver: this.entityResolver,
       logger: context.logger,
     });
 

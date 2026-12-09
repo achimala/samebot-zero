@@ -12,24 +12,20 @@ import {
   TextInputStyle,
 } from "discord.js";
 import { type Feature, type RuntimeContext } from "../core/runtime";
-import { EntityResolver } from "../utils/entity-resolver";
+import type { InlineImage } from "../image";
 
 interface ImageGenerationData {
   prompt: string;
-  effectivePrompt: string;
-  referenceImages: Array<{ data: string; mimeType: string }> | undefined;
   buffer: Buffer;
   promptChain: string[];
 }
 
 export class ImageCommandFeature implements Feature {
   private ctx!: RuntimeContext;
-  private entityResolver!: EntityResolver;
   private imageDataMap = new Map<string, ImageGenerationData>();
 
   register(context: RuntimeContext): void {
     this.ctx = context;
-    this.entityResolver = new EntityResolver(context.supabase, context.logger);
     context.discord.on("interactionCreate", (interaction) => {
       if (interaction.isChatInputCommand()) {
         if (interaction.commandName === "img") {
@@ -56,23 +52,7 @@ export class ImageCommandFeature implements Feature {
     const prompt = interaction.options.getString("prompt", true);
     await interaction.deferReply();
 
-    let effectivePrompt = prompt;
-    let referenceImages: Array<{ data: string; mimeType: string }> | undefined;
-
-    const resolution = await this.entityResolver.resolve(prompt);
-    if (resolution) {
-      const built = this.entityResolver.buildPromptWithReferences(resolution);
-      effectivePrompt = built.textPrompt;
-      referenceImages = built.referenceImages;
-    }
-
-    const imageOptions: Parameters<typeof this.ctx.gemini.generateImage>[0] = {
-      prompt: effectivePrompt,
-    };
-    if (referenceImages) {
-      imageOptions.referenceImages = referenceImages;
-    }
-    const result = await this.ctx.gemini.generateImage(imageOptions);
+    const result = await this.ctx.image.create({ kind: "image", prompt });
     await result.match(
       async ({ buffer }) => {
         const promptChain = [prompt];
@@ -91,13 +71,7 @@ export class ImageCommandFeature implements Feature {
           components: [this.createEditButtonRow(messageId)],
         });
 
-        this.imageDataMap.set(messageId, {
-          prompt,
-          effectivePrompt,
-          referenceImages,
-          buffer,
-          promptChain,
-        });
+        this.imageDataMap.set(messageId, { prompt, buffer, promptChain });
       },
       async (error) => {
         this.ctx.logger.error({ err: error }, "Image generation failed");
@@ -187,34 +161,11 @@ export class ImageCommandFeature implements Feature {
       components: [],
     });
 
-    let effectivePrompt = newPrompt;
-    let referenceImages = imageData.referenceImages;
-
-    const previousImageAsReference = {
+    const editOf: InlineImage = {
       data: imageData.buffer.toString("base64"),
       mimeType: "image/png",
     };
-
-    const resolution = await this.entityResolver.resolve(newPrompt);
-    if (resolution) {
-      const built = this.entityResolver.buildPromptWithReferences(resolution, 2);
-      effectivePrompt = built.textPrompt;
-      referenceImages = built.referenceImages
-        ? [previousImageAsReference, ...built.referenceImages]
-        : [previousImageAsReference];
-    } else {
-      referenceImages = imageData.referenceImages
-        ? [previousImageAsReference, ...imageData.referenceImages]
-        : [previousImageAsReference];
-    }
-
-    const imageOptions: Parameters<typeof this.ctx.gemini.generateImage>[0] = {
-      prompt: effectivePrompt,
-      referenceImages,
-      baseImageCount: 1,
-    };
-
-    const result = await this.ctx.gemini.generateImage(imageOptions);
+    const result = await this.ctx.image.create({ kind: "image", prompt: newPrompt, editOf });
     await result.match(
       async ({ buffer }) => {
         const promptChain = [...imageData.promptChain, newPrompt];
@@ -230,13 +181,7 @@ export class ImageCommandFeature implements Feature {
           components: [this.createEditButtonRow(messageId)],
         });
 
-        this.imageDataMap.set(messageId, {
-          prompt: newPrompt,
-          effectivePrompt,
-          referenceImages,
-          buffer,
-          promptChain,
-        });
+        this.imageDataMap.set(messageId, { prompt: newPrompt, buffer, promptChain });
 
         await interaction.deleteReply();
       },

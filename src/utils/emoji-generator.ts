@@ -11,13 +11,11 @@ import {
 } from "discord.js";
 import type { RuntimeContext } from "../core/runtime";
 import {
-  processEmojiImage,
-  processVideoToGif,
-  buildGifPrompt,
-  buildVideoPrompt,
+  DEFAULT_GIF_OPTIONS,
   type GifOptions,
-} from "./image-processing";
-import { EntityResolver } from "./entity-resolver";
+  type ImageRequest,
+  type InlineImage,
+} from "../image";
 
 const MAX_EMOJI_SLOTS = 50;
 
@@ -26,230 +24,77 @@ export interface GeneratedEmoji {
   name: string;
 }
 
-export type { GifOptions };
-
-export const DEFAULT_GIF_OPTIONS: GifOptions = {
-  frames: 25,
-  fps: 12,
-  loopDelay: 0,
-};
+export { DEFAULT_GIF_OPTIONS, type GifOptions };
+export type ReferenceImage = InlineImage;
 
 export interface EmojiPreview {
   name: string;
   buffer: Buffer;
   prompt: string;
-  referenceImages: ReferenceImage[] | undefined;
+  references: InlineImage[] | undefined;
   isGif?: boolean;
   gifOptions?: GifOptions;
 }
 
-export interface ReferenceImage {
-  data: string;
-  mimeType: string;
+export interface EmojiGenerationOptions {
+  references?: InlineImage[] | undefined;
+  /** The current emoji, when editing rather than starting fresh. */
+  editOf?: InlineImage | undefined;
+  name?: string | undefined;
 }
 
 export class EmojiGenerator {
-  private readonly entityResolver: EntityResolver;
   private pendingPreviews = new Map<string, EmojiPreview>();
 
-  constructor(private readonly ctx: RuntimeContext) {
-    this.entityResolver = new EntityResolver(ctx.supabase, ctx.logger);
+  constructor(private readonly ctx: RuntimeContext) {}
+
+  generatePreview(prompt: string, options: EmojiGenerationOptions = {}) {
+    return this.generate({ kind: "emoji", prompt }, options);
   }
 
-  async generatePreview(
+  generateGifPreview(
     prompt: string,
-    referenceImages?: ReferenceImage[],
-    customName?: string,
-    baseImageCount: number = 0,
-  ): Promise<EmojiPreview | null> {
-    let effectivePrompt = prompt;
-    let effectiveReferenceImages = referenceImages;
-
-    if (!referenceImages || referenceImages.length === 0) {
-      const resolution = await this.entityResolver.resolve(prompt);
-      if (resolution) {
-        const built = this.entityResolver.buildPromptWithReferences(resolution);
-        effectivePrompt = built.textPrompt;
-        effectiveReferenceImages = built.referenceImages;
-      }
-    }
-
-    // Run name generation and image generation in parallel
-    const namePromise: Promise<string | null> = customName
-      ? Promise.resolve(this.sanitizeEmojiName(customName))
-      : (async () => {
-          const result = await this.generateEmojiName(prompt);
-          if (result.isErr()) {
-            this.ctx.logger.error(
-              { err: result.error },
-              "Failed to generate emoji name",
-            );
-            return null;
-          }
-          return result.value;
-        })();
-
-    const imageOptions: Parameters<typeof this.ctx.gemini.generateImage>[0] = {
-      prompt: `${effectivePrompt}, solid bright magenta background (#FF00FF), suitable as a Discord emoji. Will be displayed very small, so make things clear and avoid fine details or small text`,
-      aspectRatio: "1:1",
-      imageSize: "1K",
-    };
-    if (effectiveReferenceImages && effectiveReferenceImages.length > 0) {
-      imageOptions.referenceImages = effectiveReferenceImages;
-      imageOptions.baseImageCount = baseImageCount;
-    }
-    const imagePromise = this.ctx.gemini.generateImage(imageOptions);
-
-    const [emojiName, imageResult] = await Promise.all([
-      namePromise,
-      imagePromise,
-    ]);
-
-    if (!emojiName) {
-      return null;
-    }
-
-    if (imageResult.isErr()) {
-      this.ctx.logger.error(
-        { err: imageResult.error },
-        "Image generation failed",
-      );
-      return null;
-    }
-
-    const { buffer } = imageResult.value;
-
-    try {
-      const processedBuffer = await processEmojiImage(buffer);
-      return {
-        name: emojiName,
-        buffer: processedBuffer,
-        prompt,
-        referenceImages: effectiveReferenceImages,
-      };
-    } catch (error) {
-      this.ctx.logger.error({ err: error }, "Failed to process emoji image");
-      return null;
-    }
-  }
-
-  async generateVideo(
-    prompt: string,
-    referenceImages?: ReferenceImage[],
-    aspectRatio: "16:9" | "9:16" = "16:9",
-  ): Promise<Buffer | null> {
-    let effectivePrompt = prompt;
-    let effectiveReferenceImages = referenceImages;
-
-    if (!referenceImages || referenceImages.length === 0) {
-      const resolution = await this.entityResolver.resolve(prompt);
-      if (resolution) {
-        const built = this.entityResolver.buildPromptWithReferences(resolution);
-        effectivePrompt = built.textPrompt;
-        effectiveReferenceImages = built.referenceImages;
-      }
-    }
-
-    const videoPrompt = buildVideoPrompt(effectivePrompt);
-    const videoOptions: Parameters<typeof this.ctx.gemini.generateVideo>[0] = {
-      prompt: videoPrompt,
-      aspectRatio,
-    };
-    if (effectiveReferenceImages && effectiveReferenceImages.length > 0) {
-      videoOptions.referenceImages = effectiveReferenceImages;
-    }
-
-    const videoResult = await this.ctx.gemini.generateVideo(videoOptions);
-
-    if (videoResult.isErr()) {
-      this.ctx.logger.error(
-        { err: videoResult.error },
-        "Video generation failed",
-      );
-      return null;
-    }
-
-    return videoResult.value.buffer;
-  }
-
-  async generateGifPreview(
-    prompt: string,
-    referenceImages?: ReferenceImage[],
-    customName?: string,
+    options: EmojiGenerationOptions = {},
     gifOptions: GifOptions = DEFAULT_GIF_OPTIONS,
-    baseImageCount: number = 0,
-    targetSize: number = 128,
-  ): Promise<EmojiPreview | null> {
-    let effectivePrompt = prompt;
-    let effectiveReferenceImages = referenceImages;
-
-    if (!referenceImages || referenceImages.length === 0) {
-      const resolution = await this.entityResolver.resolve(prompt);
-      if (resolution) {
-        const built = this.entityResolver.buildPromptWithReferences(resolution);
-        effectivePrompt = built.textPrompt;
-        effectiveReferenceImages = built.referenceImages;
-      }
-    }
-
-    const namePromise: Promise<string | null> = customName
-      ? Promise.resolve(this.sanitizeEmojiName(customName))
-      : (async () => {
-          const result = await this.generateEmojiName(prompt);
-          if (result.isErr()) {
-            this.ctx.logger.error(
-              { err: result.error },
-              "Failed to generate emoji name",
-            );
-            return null;
-          }
-          return result.value;
-        })();
-
-    const gifPrompt = buildGifPrompt(effectivePrompt, true);
-    const videoOptions: Parameters<typeof this.ctx.gemini.generateVideo>[0] = {
-      prompt: gifPrompt,
-    };
-    if (effectiveReferenceImages && effectiveReferenceImages.length > 0) {
-      videoOptions.referenceImages = effectiveReferenceImages;
-    }
-    const videoPromise = this.ctx.gemini.generateVideo(videoOptions);
-
-    const [emojiName, videoResult] = await Promise.all([
-      namePromise,
-      videoPromise,
-    ]);
-
-    if (!emojiName) {
-      return null;
-    }
-
-    if (videoResult.isErr()) {
-      this.ctx.logger.error(
-        { err: videoResult.error },
-        "GIF video generation failed",
-      );
-      return null;
-    }
-
-    const { buffer } = videoResult.value;
-
-    try {
-      const gifBuffer = await processVideoToGif(buffer, gifOptions, targetSize);
-      return {
-        name: emojiName,
-        buffer: gifBuffer,
-        prompt,
-        referenceImages: effectiveReferenceImages,
-        isGif: true,
-        gifOptions,
-      };
-    } catch (error) {
-      this.ctx.logger.error({ err: error }, "Failed to process GIF emoji");
-      return null;
-    }
+  ) {
+    return this.generate({ kind: "gif-emoji", prompt, gif: gifOptions }, options);
   }
 
+  private async generate(
+    request: ImageRequest,
+    options: EmojiGenerationOptions,
+  ): Promise<EmojiPreview | null> {
+    const namePromise: Promise<string | null> = options.name
+      ? Promise.resolve(this.sanitizeEmojiName(options.name))
+      : this.generateEmojiName(request.prompt).match(
+          (name) => name,
+          (error) => {
+            this.ctx.logger.error({ err: error }, "Failed to generate emoji name");
+            return null;
+          },
+        );
+
+    const [name, image] = await Promise.all([
+      namePromise,
+      this.ctx.image.create({
+        ...request,
+        ...(options.references && options.references.length > 0 && { references: options.references }),
+        ...(options.editOf && { editOf: options.editOf }),
+      }),
+    ]);
+
+    if (!name || image.isErr()) {
+      return null;
+    }
+
+    return {
+      name,
+      buffer: image.value.buffer,
+      prompt: request.prompt,
+      references: options.references,
+      ...(request.gif && { isGif: true, gifOptions: request.gif }),
+    };
+  }
 
   async postPreviewWithButtons(preview: EmojiPreview): Promise<string | null> {
     const emojiGuild = this.ctx.discord.guilds.cache.get(

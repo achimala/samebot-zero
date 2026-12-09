@@ -4,7 +4,8 @@ import type {
   ModalSubmitInteraction,
 } from "discord.js";
 import { type Feature, type RuntimeContext } from "../core/runtime";
-import { EmojiGenerator, type ReferenceImage } from "../utils/emoji-generator";
+import { fetchImageAsBase64 } from "../image";
+import { EmojiGenerator } from "../utils/emoji-generator";
 
 export class SamebotEmojiFeature implements Feature {
   private ctx!: RuntimeContext;
@@ -53,23 +54,14 @@ export class SamebotEmojiFeature implements Feature {
     const prompt = interaction.options.getString("prompt", true);
     const referenceAttachment = interaction.options.getAttachment("reference");
 
-    let referenceImages: ReferenceImage[] | undefined;
-    if (
-      referenceAttachment &&
-      referenceAttachment.contentType?.startsWith("image/")
-    ) {
-      const imageData = await this.fetchImageAsBase64(referenceAttachment.url);
-      if (imageData) {
-        referenceImages = [
-          { data: imageData, mimeType: referenceAttachment.contentType },
-        ];
-      }
-    }
+    const reference = referenceAttachment?.contentType?.startsWith("image/")
+      ? await fetchImageAsBase64(referenceAttachment.url, this.ctx.logger)
+      : null;
+    const references = reference ? [reference] : undefined;
 
-    const preview = await this.emojiGenerator.generatePreview(
-      prompt,
-      referenceImages,
-    );
+    const preview = await this.emojiGenerator.generatePreview(prompt, {
+      references,
+    });
 
     if (!preview) {
       await interaction.editReply({
@@ -204,21 +196,13 @@ export class SamebotEmojiFeature implements Feature {
 
     this.emojiGenerator.deletePendingPreview(previewId);
 
-    let referenceImages = preview.referenceImages ?? [];
-    if (isEditMode) {
-      const previousImageAsReference: ReferenceImage = {
-        data: preview.buffer.toString("base64"),
-        mimeType: "image/png",
-      };
-      referenceImages = [previousImageAsReference, ...referenceImages];
-    }
-
-    const newPreview = await this.emojiGenerator.generatePreview(
-      promptInput,
-      referenceImages.length > 0 ? referenceImages : undefined,
-      nameInput,
-      isEditMode ? 1 : 0,
-    );
+    const newPreview = await this.emojiGenerator.generatePreview(promptInput, {
+      references: preview.references,
+      name: nameInput,
+      ...(isEditMode && {
+        editOf: { data: preview.buffer.toString("base64"), mimeType: "image/png" },
+      }),
+    });
 
     if (!newPreview) {
       await message.edit({
@@ -266,17 +250,4 @@ export class SamebotEmojiFeature implements Feature {
     }
   }
 
-  private async fetchImageAsBase64(url: string): Promise<string | null> {
-    try {
-      const response = await fetch(url);
-      const arrayBuffer = await response.arrayBuffer();
-      return Buffer.from(arrayBuffer).toString("base64");
-    } catch (error) {
-      this.ctx.logger.warn(
-        { err: error, url },
-        "Failed to fetch reference image",
-      );
-      return null;
-    }
-  }
 }

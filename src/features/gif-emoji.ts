@@ -4,9 +4,9 @@ import type {
   ModalSubmitInteraction,
 } from "discord.js";
 import { type Feature, type RuntimeContext } from "../core/runtime";
+import { fetchImageAsBase64 } from "../image";
 import {
   EmojiGenerator,
-  type ReferenceImage,
   type GifOptions,
   DEFAULT_GIF_OPTIONS,
 } from "../utils/emoji-generator";
@@ -63,23 +63,14 @@ export class GifEmojiFeature implements Feature {
 
     const gifOptions: GifOptions = { frames, fps, loopDelay };
 
-    let referenceImages: ReferenceImage[] | undefined;
-    if (
-      referenceAttachment &&
-      referenceAttachment.contentType?.startsWith("image/")
-    ) {
-      const imageData = await this.fetchImageAsBase64(referenceAttachment.url);
-      if (imageData) {
-        referenceImages = [
-          { data: imageData, mimeType: referenceAttachment.contentType },
-        ];
-      }
-    }
+    const reference = referenceAttachment?.contentType?.startsWith("image/")
+      ? await fetchImageAsBase64(referenceAttachment.url, this.ctx.logger)
+      : null;
+    const references = reference ? [reference] : undefined;
 
     const preview = await this.emojiGenerator.generateGifPreview(
       prompt,
-      referenceImages,
-      undefined,
+      { references },
       gifOptions,
     );
 
@@ -221,21 +212,16 @@ export class GifEmojiFeature implements Feature {
 
     this.emojiGenerator.deletePendingPreview(previewId);
 
-    let referenceImages = preview.referenceImages ?? [];
-    if (isEditMode) {
-      const previousImageAsReference: ReferenceImage = {
-        data: preview.buffer.toString("base64"),
-        mimeType: "image/gif",
-      };
-      referenceImages = [previousImageAsReference, ...referenceImages];
-    }
-
     const newPreview = await this.emojiGenerator.generateGifPreview(
       promptInput,
-      referenceImages.length > 0 ? referenceImages : undefined,
-      nameInput,
+      {
+        references: preview.references,
+        name: nameInput,
+        ...(isEditMode && {
+          editOf: { data: preview.buffer.toString("base64"), mimeType: "image/gif" },
+        }),
+      },
       gifOptions,
-      isEditMode ? 1 : 0,
     );
 
     if (!newPreview) {
@@ -269,10 +255,8 @@ export class GifEmojiFeature implements Feature {
     const fps = parseInt(parts[1] ?? "", 10);
     const loopDelay = parseInt(parts[2] ?? "", 10);
 
-    const validFrames = [4, 9, 16, 25];
-
     return {
-      frames: validFrames.includes(frames) ? frames : defaults.frames,
+      frames: frames >= 2 && frames <= 60 ? frames : defaults.frames,
       fps: fps >= 1 && fps <= 20 ? fps : defaults.fps,
       loopDelay: loopDelay >= 0 && loopDelay <= 30 ? loopDelay : defaults.loopDelay,
     };
@@ -304,17 +288,4 @@ export class GifEmojiFeature implements Feature {
     }
   }
 
-  private async fetchImageAsBase64(url: string): Promise<string | null> {
-    try {
-      const response = await fetch(url);
-      const arrayBuffer = await response.arrayBuffer();
-      return Buffer.from(arrayBuffer).toString("base64");
-    } catch (error) {
-      this.ctx.logger.warn(
-        { err: error, url },
-        "Failed to fetch reference image",
-      );
-      return null;
-    }
-  }
 }

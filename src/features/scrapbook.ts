@@ -13,8 +13,7 @@ import {
 } from "discord.js";
 import { type Feature, type RuntimeContext } from "../core/runtime";
 import type { ScrapbookMemory } from "../scrapbook/store";
-import { EntityResolver } from "../utils/entity-resolver";
-import { generateScrapbookImagePrompt } from "../utils/scrapbook-image-prompt";
+import { writeScrapbookImagePrompt } from "../scrapbook/image-prompt";
 
 const INACTIVITY_TIMEOUT_MS = 90 * 60 * 1000;
 const SCRAPBOOK_EXTRACTION_INTERVAL = 6;
@@ -27,22 +26,18 @@ interface ChannelState {
 
 interface ScrapbookImageData {
   prompt: string;
-  effectivePrompt: string;
-  referenceImages: Array<{ data: string; mimeType: string }> | undefined;
   buffer: Buffer;
   promptChain: string[];
 }
 
 export class ScrapbookFeature implements Feature {
   private ctx!: RuntimeContext;
-  private entityResolver!: EntityResolver;
   private channelStates = new Map<string, ChannelState>();
   private inactivityTimer: NodeJS.Timeout | null = null;
   private imageDataMap = new Map<string, ScrapbookImageData>();
 
   register(context: RuntimeContext): void {
     this.ctx = context;
-    this.entityResolver = new EntityResolver(context.supabase, context.logger);
 
     context.discord.on("messageCreate", (message) => {
       void this.handleMessage(message);
@@ -184,17 +179,14 @@ export class ScrapbookFeature implements Feature {
 
     const formattedMemory = this.formatScrapbookMemory(memory);
 
-    const imagePromptResult = await this.generateImagePromptForMemory(memory);
-    if (imagePromptResult) {
-      const imageOptions: Parameters<typeof this.ctx.gemini.generateImage>[0] = {
-        prompt: imagePromptResult.textPrompt,
+    const imagePrompt = await writeScrapbookImagePrompt(this.ctx.llm, memory, this.ctx.logger);
+    if (imagePrompt) {
+      const imageResult = await this.ctx.image.create({
+        kind: "image",
+        prompt: imagePrompt,
         aspectRatio: "16:9",
-        quality: "best",
-      };
-      if (imagePromptResult.referenceImages) {
-        imageOptions.referenceImages = imagePromptResult.referenceImages;
-      }
-      const imageResult = await this.ctx.gemini.generateImage(imageOptions);
+        priority: "quality",
+      });
 
       await imageResult.match(
         async ({ buffer }) => {
@@ -203,21 +195,19 @@ export class ScrapbookFeature implements Feature {
             channelId,
             buffer,
             "scrapbook-memory.png",
-            imagePromptResult.textPrompt,
+            imagePrompt,
           );
           await sendResult.match(
             async ({ messageId }) => {
               const channel = await this.ctx.discord.channels.fetch(channelId);
               if (channel && channel.isTextBased()) {
                 const message = await channel.messages.fetch(messageId);
-                const promptChain = [imagePromptResult.textPrompt];
+                const promptChain = [imagePrompt];
                 await message.edit({
                   components: [this.createEditButtonRow(messageId)],
                 });
                 this.imageDataMap.set(messageId, {
-                  prompt: imagePromptResult.textPrompt,
-                  effectivePrompt: imagePromptResult.textPrompt,
-                  referenceImages: imagePromptResult.referenceImages,
+                  prompt: imagePrompt,
                   buffer,
                   promptChain,
                 });
@@ -245,17 +235,6 @@ export class ScrapbookFeature implements Feature {
 
   private formatScrapbookMemory(memory: ScrapbookMemory): string {
     return `> ${memory.keyMessage}\n— ${memory.author}`;
-  }
-
-  private async generateImagePromptForMemory(
-    memory: ScrapbookMemory,
-  ): Promise<{ textPrompt: string; referenceImages?: Array<{ data: string; mimeType: string }> } | null> {
-    return generateScrapbookImagePrompt(
-      this.ctx.llm,
-      this.entityResolver,
-      memory,
-      this.ctx.logger,
-    );
   }
 
   private createEditButtonRow(messageId: string): ActionRowBuilder<ButtonBuilder> {
@@ -339,35 +318,12 @@ export class ScrapbookFeature implements Feature {
       components: [],
     });
 
-    let effectivePrompt = newPrompt;
-    let referenceImages = imageData.referenceImages;
-
-    const previousImageAsReference = {
-      data: imageData.buffer.toString("base64"),
-      mimeType: "image/png",
-    };
-
-    const resolution = await this.entityResolver.resolve(newPrompt);
-    if (resolution) {
-      const built = this.entityResolver.buildPromptWithReferences(resolution, 2);
-      effectivePrompt = built.textPrompt;
-      referenceImages = built.referenceImages
-        ? [previousImageAsReference, ...built.referenceImages]
-        : [previousImageAsReference];
-    } else {
-      referenceImages = imageData.referenceImages
-        ? [previousImageAsReference, ...imageData.referenceImages]
-        : [previousImageAsReference];
-    }
-
-    const imageOptions: Parameters<typeof this.ctx.gemini.generateImage>[0] = {
-      prompt: effectivePrompt,
-      referenceImages,
-      baseImageCount: 1,
+    const result = await this.ctx.image.create({
+      kind: "image",
+      prompt: newPrompt,
       aspectRatio: "16:9",
-    };
-
-    const result = await this.ctx.gemini.generateImage(imageOptions);
+      editOf: { data: imageData.buffer.toString("base64"), mimeType: "image/png" },
+    });
     await result.match(
       async ({ buffer }) => {
         const promptChain = [...imageData.promptChain, newPrompt];
@@ -385,8 +341,6 @@ export class ScrapbookFeature implements Feature {
 
         this.imageDataMap.set(messageId, {
           prompt: newPrompt,
-          effectivePrompt,
-          referenceImages,
           buffer,
           promptChain,
         });

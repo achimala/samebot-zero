@@ -1,27 +1,17 @@
 import type { ChatInputCommandInteraction } from "discord.js";
 import { type Feature, type RuntimeContext } from "../core/runtime";
-import {
-  EmojiGenerator,
-  type ReferenceImage,
-  type GifOptions,
-  DEFAULT_GIF_OPTIONS,
-} from "../utils/emoji-generator";
+import { DEFAULT_GIF_OPTIONS, fetchImageAsBase64, type GifOptions } from "../image";
 
 export class GifCommandFeature implements Feature {
   private ctx!: RuntimeContext;
-  private emojiGenerator!: EmojiGenerator;
 
   register(context: RuntimeContext): void {
     this.ctx = context;
-    this.emojiGenerator = new EmojiGenerator(context);
     context.discord.on("interactionCreate", (interaction) => {
-      if (interaction.isChatInputCommand()) {
-        if (interaction.commandName === "gif") {
-          void this.handleGif(interaction).catch((error) => {
-            this.ctx.logger.error({ err: error }, "GIF command failed");
-          });
-        }
-        return;
+      if (interaction.isChatInputCommand() && interaction.commandName === "gif") {
+        void this.handleGif(interaction).catch((error) => {
+          this.ctx.logger.error({ err: error }, "GIF command failed");
+        });
       }
     });
   }
@@ -29,65 +19,32 @@ export class GifCommandFeature implements Feature {
   private async handleGif(interaction: ChatInputCommandInteraction) {
     const prompt = interaction.options.getString("prompt", true);
     const referenceAttachment = interaction.options.getAttachment("reference");
-    const frames = interaction.options.getInteger("frames") ?? DEFAULT_GIF_OPTIONS.frames;
-    const fps = interaction.options.getInteger("fps") ?? DEFAULT_GIF_OPTIONS.fps;
-    const loopDelay = interaction.options.getInteger("loop_delay") ?? DEFAULT_GIF_OPTIONS.loopDelay;
-
-    const gifOptions: GifOptions = { frames, fps, loopDelay };
+    const gif: GifOptions = {
+      frames: interaction.options.getInteger("frames") ?? DEFAULT_GIF_OPTIONS.frames,
+      fps: interaction.options.getInteger("fps") ?? DEFAULT_GIF_OPTIONS.fps,
+      loopDelay: interaction.options.getInteger("loop_delay") ?? DEFAULT_GIF_OPTIONS.loopDelay,
+    };
 
     await interaction.deferReply();
 
-    let referenceImages: ReferenceImage[] | undefined;
-    if (
-      referenceAttachment &&
-      referenceAttachment.contentType?.startsWith("image/")
-    ) {
-      const imageData = await this.fetchImageAsBase64(referenceAttachment.url);
-      if (imageData) {
-        referenceImages = [
-          { data: imageData, mimeType: referenceAttachment.contentType },
-        ];
-      }
-    }
+    const reference = referenceAttachment?.contentType?.startsWith("image/")
+      ? await fetchImageAsBase64(referenceAttachment.url, this.ctx.logger)
+      : null;
 
-    const preview = await this.emojiGenerator.generateGifPreview(
+    const result = await this.ctx.image.create({
+      kind: "gif",
       prompt,
-      referenceImages,
-      undefined,
-      gifOptions,
-      0,
-      512,
-    );
+      gif,
+      ...(reference && { references: [reference] }),
+    });
 
-    if (!preview) {
-      await interaction.editReply({
-        content: "Failed to generate GIF",
-      });
+    if (result.isErr()) {
+      await interaction.editReply({ content: "Failed to generate GIF" });
       return;
     }
 
     await interaction.editReply({
-      files: [
-        {
-          attachment: preview.buffer,
-          name: "samebot-gif.gif",
-          description: prompt,
-        },
-      ],
+      files: [{ attachment: result.value.buffer, name: result.value.fileName, description: prompt }],
     });
-  }
-
-  private async fetchImageAsBase64(url: string): Promise<string | null> {
-    try {
-      const response = await fetch(url);
-      const arrayBuffer = await response.arrayBuffer();
-      return Buffer.from(arrayBuffer).toString("base64");
-    } catch (error) {
-      this.ctx.logger.warn(
-        { err: error, url },
-        "Failed to fetch reference image",
-      );
-      return null;
-    }
   }
 }
