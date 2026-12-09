@@ -59,13 +59,17 @@ export const CUSTOM_TOOLS: BetaManagedAgentsCustomToolParams[] = [
     type: "custom",
     name: "generate_image",
     description:
-      "Generate an image or short GIF with the image model and post it to the channel. Recent chat images, and reference photos of people in the group named in the prompt, are used automatically. For charts or diagrams, make them with code in your sandbox instead.",
+      "Generate an image or short GIF with the image model and post it to the channel. Recent chat images, and reference photos of people in the group named in the prompt, are used automatically. To change an image that's already in the chat, pass its message id as edit_message_id and say what to change in the prompt. For charts or diagrams, make them with code in your sandbox instead.",
     input_schema: {
       type: "object",
       properties: {
         prompt: { type: "string", description: "One focused scene: subject, style, setting. Name people by their chat name." },
         aspect_ratio: { type: "string", enum: ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"] },
         gif: { type: "boolean", description: "Make an animated GIF instead of a still." },
+        edit_message_id: {
+          type: "string",
+          description: "The [msg …] id of a message with an image to edit (or animate, with gif). The prompt then says what to change.",
+        },
       },
       required: ["prompt"],
     },

@@ -22,6 +22,8 @@ const testConfig: AppConfig = {
   imageOfDayChannelId: "",
   emojiGuildId: "",
   mainGuildId: "",
+  imageModel: "",
+  videoModel: "",
   logLevel: "silent",
 };
 

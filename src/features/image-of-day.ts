@@ -1,13 +1,14 @@
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { type Feature, type RuntimeContext } from "../core/runtime";
-import { EntityResolver } from "../utils/entity-resolver";
-import {
-  IMAGE_ENTITY_CONTEXT,
-  IMAGE_OF_DAY_SYSTEM_BASE,
-} from "../utils/image-prompt-instructions";
 
 const ZONE = "America/Los_Angeles";
+
+const IMAGE_OF_DAY_SYSTEM_BASE = `Create a JSON object with 'prompt' and 'caption' for a single focused meme image.
+
+Pick one joke or visual idea and commit to it — one scene, one style, not a collage of random elements. The prompt should describe a concrete image, not a list of everything from the conversation.`;
+
+const IMAGE_SUBJECT_CONTEXT = `Available people/entities with reference images: {subjects}. Only include someone by name when they are central to the image. Do not feature everyone just because they are available.`;
 
 const PromptResponseSchema = z.object({
   prompt: z.string().describe("The image generation prompt"),
@@ -17,11 +18,9 @@ const PromptResponseSchema = z.object({
 export class ImageOfDayFeature implements Feature {
   private ctx!: RuntimeContext;
   private timer: NodeJS.Timeout | null = null;
-  private entityResolver!: EntityResolver;
 
   register(context: RuntimeContext): void {
     this.ctx = context;
-    this.entityResolver = new EntityResolver(context.supabase, context.logger);
     if (context.discord.isReady()) {
       this.scheduleNext();
     }
@@ -55,10 +54,10 @@ export class ImageOfDayFeature implements Feature {
       const today = DateTime.now().setZone(ZONE).toFormat("cccc, LLL dd");
       this.ctx.logger.info({ today }, "Running image of the day");
 
-      const availableEntities = await this.ctx.supabase.listEntityFolders();
+      const subjects = await this.ctx.image.listSubjects();
       const entityContext =
-        availableEntities.length > 0
-          ? `\n\n${IMAGE_ENTITY_CONTEXT.replace("{entities}", availableEntities.join(", "))}`
+        subjects.length > 0
+          ? `\n\n${IMAGE_SUBJECT_CONTEXT.replace("{subjects}", subjects.join(", "))}`
           : "";
 
       let conversationContext = "";
@@ -122,29 +121,11 @@ export class ImageOfDayFeature implements Feature {
             return;
           }
 
-          let effectivePrompt = prompt;
-          let referenceImages:
-            | Array<{ data: string; mimeType: string }>
-            | undefined;
-
-          const resolution = await this.entityResolver.resolve(prompt);
-          if (resolution) {
-            const built =
-              this.entityResolver.buildPromptWithReferences(resolution);
-            effectivePrompt = built.textPrompt;
-            referenceImages = built.referenceImages;
-          }
-
-          const imageOptions: Parameters<
-            typeof this.ctx.gemini.generateImage
-          >[0] = {
-            prompt: effectivePrompt,
-            quality: "best",
-          };
-          if (referenceImages) {
-            imageOptions.referenceImages = referenceImages;
-          }
-          const imageResult = await this.ctx.gemini.generateImage(imageOptions);
+          const imageResult = await this.ctx.image.create({
+            kind: "image",
+            prompt,
+            priority: "quality",
+          });
           await imageResult.match(
             async ({ buffer }) => {
               await this.ctx.messenger

@@ -6,7 +6,7 @@ import { DiscordGateway } from "./discord/gateway";
 import { DiscordMessenger } from "./discord/messenger";
 import { ClaudeClient } from "./llm/claude";
 import { DecisionClient } from "./llm/decisions";
-import { GeminiClient } from "./gemini/client";
+import { createImageService } from "./image";
 import { SupabaseClient } from "./supabase/client";
 import type { Feature } from "./core/runtime";
 import { ConversationFeature } from "./features/conversation";
@@ -43,8 +43,8 @@ async function main() {
   const messenger = new DiscordMessenger(gateway.client, logger);
   const llm = new ClaudeClient(config, logger);
   const decisions = new DecisionClient(config, logger);
-  const gemini = new GeminiClient(config, logger);
   const supabase = new SupabaseClient(config, logger);
+  const image = createImageService(config, supabase, logger);
 
   const memoryService = new HonchoMemoryService(config, logger);
 
@@ -72,7 +72,7 @@ async function main() {
     messenger,
     llm,
     decisions,
-    gemini,
+    image,
     supabase,
     memory: memoryService,
     scrapbook: scrapbookService,

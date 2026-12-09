@@ -3,6 +3,11 @@ import { z } from "zod";
 
 dotenv.config();
 
+/** Nano Banana 3: every still image, with native transparent PNG output. */
+export const DEFAULT_IMAGE_MODEL = "gemini-nano-banana-3";
+/** Gemini Omni 1.2 Flash: video, and the source clip for GIFs. */
+export const DEFAULT_VIDEO_MODEL = "gemini-omni-1.2-flash";
+
 const ConfigSchema = z.object({
   DISCORD_TOKEN: z.string().min(1, "DISCORD_TOKEN is required"),
   DISCORD_APP_ID: z.string().min(1, "DISCORD_APP_ID is required"),
@@ -28,6 +33,10 @@ const ConfigSchema = z.object({
   IMAGE_OF_DAY_CHANNEL_ID: z.string().optional(),
   EMOJI_GUILD_ID: z.string().min(1, "EMOJI_GUILD_ID is required"),
   MAIN_GUILD_ID: z.string().min(1, "MAIN_GUILD_ID is required"),
+  /** Still-image model for every image, emoji and edit. */
+  IMAGE_MODEL: z.string().min(1).optional(),
+  /** Video model behind /video, /gif and GIF emoji. */
+  VIDEO_MODEL: z.string().min(1).optional(),
   /** Lets samebot push branches and open PRs on its own repo. */
   GITHUB_TOKEN: z.string().optional(),
   /** Lets samebot read its own prod logs. */
@@ -54,6 +63,8 @@ export type AppConfig = {
   imageOfDayChannelId: string;
   emojiGuildId: string;
   mainGuildId: string;
+  imageModel: string;
+  videoModel: string;
   githubToken?: string;
   renderApiKey?: string;
   logLevel: "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "silent";
@@ -86,6 +97,8 @@ export function loadConfig(): AppConfig {
     imageOfDayChannelId: env.IMAGE_OF_DAY_CHANNEL_ID ?? env.MAIN_CHANNEL_ID,
     emojiGuildId: env.EMOJI_GUILD_ID,
     mainGuildId: env.MAIN_GUILD_ID,
+    imageModel: env.IMAGE_MODEL ?? DEFAULT_IMAGE_MODEL,
+    videoModel: env.VIDEO_MODEL ?? DEFAULT_VIDEO_MODEL,
     ...(env.GITHUB_TOKEN && { githubToken: env.GITHUB_TOKEN }),
     ...(env.RENDER_API_KEY && { renderApiKey: env.RENDER_API_KEY }),
     logLevel: env.LOG_LEVEL ?? "info",

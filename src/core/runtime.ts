@@ -3,7 +3,7 @@ import type { Client, GuildEmoji } from "discord.js";
 import type { AppConfig } from "./config";
 import type { ClaudeClient } from "../llm/claude";
 import type { DecisionClient } from "../llm/decisions";
-import type { GeminiClient } from "../gemini/client";
+import type { ImageService } from "../image";
 import type { DiscordMessenger } from "../discord/messenger";
 import type { SupabaseClient } from "../supabase/client";
 import type { ConversationFeature } from "../features/conversation";
@@ -17,7 +17,7 @@ export interface RuntimeContext {
   discord: Client;
   llm: ClaudeClient;
   decisions: DecisionClient;
-  gemini: GeminiClient;
+  image: ImageService;
   messenger: DiscordMessenger;
   supabase: SupabaseClient;
   memory: HonchoMemoryService;

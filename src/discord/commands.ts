@@ -3,7 +3,7 @@ import { SlashCommandBuilder } from "discord.js";
 export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName("img")
-    .setDescription("Generate an image with Nano Banana 2 Lite")
+    .setDescription("Generate an image with Nano Banana 3")
     .addStringOption((option) =>
       option
         .setName("prompt")
@@ -61,14 +61,10 @@ export const commandDefinitions = [
     .addIntegerOption((option) =>
       option
         .setName("frames")
-        .setDescription("Max frames to sample from the video. Default: 25")
+        .setDescription("Number of frames (2-60). Default: 25")
         .setRequired(false)
-        .addChoices(
-          { name: "4 (2x2)", value: 4 },
-          { name: "9 (3x3)", value: 9 },
-          { name: "16 (4x4)", value: 16 },
-          { name: "25 (5x5)", value: 25 },
-        ),
+        .setMinValue(2)
+        .setMaxValue(60),
     )
     .addIntegerOption((option) =>
       option
@@ -88,7 +84,7 @@ export const commandDefinitions = [
     ),
   new SlashCommandBuilder()
     .setName("video")
-    .setDescription("Generate a video with Gemini Omni")
+    .setDescription("Generate a video with Gemini Omni 1.2 Flash")
     .addStringOption((option) =>
       option
         .setName("prompt")
@@ -129,14 +125,10 @@ export const commandDefinitions = [
     .addIntegerOption((option) =>
       option
         .setName("frames")
-        .setDescription("Max frames to sample from the video. Default: 25")
+        .setDescription("Number of frames (2-60). Default: 25")
         .setRequired(false)
-        .addChoices(
-          { name: "4 (2x2)", value: 4 },
-          { name: "9 (3x3)", value: 9 },
-          { name: "16 (4x4)", value: 16 },
-          { name: "25 (5x5)", value: 25 },
-        ),
+        .setMinValue(2)
+        .setMaxValue(60),
     )
     .addIntegerOption((option) =>
       option
