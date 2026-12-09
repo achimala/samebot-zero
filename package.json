@@ -57,5 +57,8 @@
       "better-sqlite3",
       "esbuild"
     ]
+  },
+  "engines": {
+    "node": ">=22.19.0 <23"
   }
 }
