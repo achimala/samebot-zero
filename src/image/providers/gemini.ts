@@ -65,7 +65,8 @@ export class GeminiProvider implements ImageProvider {
     },
     private readonly logger: Logger,
   ) {
-    this.client = new GoogleGenAI({ apiKey: options.apiKey });
+    // response_format.background and PNG output exist only on v1beta; v1 returns 400.
+    this.client = new GoogleGenAI({ apiKey: options.apiKey, apiVersion: "v1beta" });
   }
 
   async still(request: StillRequest): Promise<StillOutput> {
