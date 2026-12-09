@@ -10,8 +10,9 @@ import {
   gifClipSeconds,
   gifFrameDelaysMs,
   hasTransparency,
-  keyOutBackground,
   planGifFrames,
+  squareAround,
+  subjectBounds,
   toModelImage,
   videoToGif,
 } from "./finish";
@@ -92,21 +93,37 @@ describe("emoji transparency", () => {
     expect(meta.height).toBe(16);
   });
 
-  it("keys out a flat background when the model returns no alpha", async () => {
-    const opaque = await dotOnBackground({ r: 250, g: 250, b: 250, alpha: 1 });
-    const keyed = await keyOutBackground(opaque);
-    expect(await hasTransparency(keyed)).toBe(true);
-    const finished = await finishEmoji(opaque, logger);
-    expect((await sharp(finished).metadata()).width).toBe(16);
+  it("still trims an emoji that comes back without transparency", async () => {
+    const out = await finishEmoji(await dotOnBackground({ r: 250, g: 250, b: 250, alpha: 1 }), logger);
+    expect((await sharp(out).metadata()).width).toBe(16);
+    expect(await hasTransparency(out)).toBe(false);
+  });
+});
+
+describe("subject cropping", () => {
+  const frame = (width: number, height: number, opaque: Array<[number, number]>) => {
+    const pixels = new Uint8Array(width * height * 4);
+    for (const [x, y] of opaque) pixels[(y * width + x) * 4 + 3] = 255;
+    return { pixels, width, height };
+  };
+
+  it("finds one box covering the subject in every frame", () => {
+    const bounds = subjectBounds([frame(20, 10, [[5, 2]]), frame(20, 10, [[12, 7]])]);
+    expect(bounds).toEqual({ left: 5, top: 2, width: 8, height: 6 });
   });
 
-  it("leaves the image alone when the corners disagree", async () => {
-    const left = await solidSquare({ r: 255, g: 0, b: 0 }, 32);
-    const mixed = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 0, g: 255, b: 0, alpha: 1 } } })
-      .composite([{ input: left, left: 0, top: 0 }])
-      .png()
-      .toBuffer();
-    expect(await keyOutBackground(mixed)).toBe(mixed);
+  it("returns null when every frame is empty", () => {
+    expect(subjectBounds([frame(4, 4, [])])).toBeNull();
+  });
+
+  it("makes a centred square with a small margin", () => {
+    expect(squareAround({ left: 100, top: 50, width: 50, height: 25 }, 0)).toEqual({
+      left: 100,
+      top: 38,
+      width: 50,
+      height: 50,
+    });
+    expect(squareAround({ left: 0, top: 0, width: 100, height: 100 }).width).toBe(108);
   });
 });
 
@@ -122,12 +139,12 @@ describe("toModelImage", () => {
 });
 
 describe.skipIf(!hasFfmpeg)("videoToGif", () => {
-  async function testClip(seconds: number, color: string) {
+  async function testClip(seconds: number, color: string, filter?: string) {
     const directory = await mkdtemp(join(tmpdir(), "samebot-test-"));
     const path = join(directory, "clip.mp4");
     spawnSync("ffmpeg", [
       "-y", "-f", "lavfi", "-i", `color=c=${color}:s=320x180:r=24:d=${seconds}`,
-      "-pix_fmt", "yuv420p", path,
+      ...(filter ? ["-vf", filter] : []), "-pix_fmt", "yuv420p", path,
     ]);
     const buffer = await readFile(path);
     await rm(directory, { recursive: true, force: true });
@@ -147,16 +164,24 @@ describe.skipIf(!hasFfmpeg)("videoToGif", () => {
     expect(meta.pageHeight).toBe(72);
   });
 
-  it("pads and keys out magenta for a transparent GIF emoji", async () => {
-    const gif = await videoToGif(await testClip(3, "magenta"), { frames: 4, fps: 4, loopDelay: 2 }, {
-      size: 64,
-      transparent: true,
-    });
+  it("keys out magenta and crops a GIF emoji to fill the square", async () => {
+    // A 32 px blue box in the middle of a 320x180 magenta clip.
+    const gif = await videoToGif(
+      await testClip(3, "magenta", "drawbox=x=144:y=74:w=32:h=32:color=blue:t=fill"),
+      { frames: 4, fps: 4, loopDelay: 2 },
+      { size: 64, transparent: true },
+    );
     const meta = await sharp(gif, { animated: true }).metadata();
     expect(meta.width).toBe(64);
     expect(meta.pageHeight).toBe(64);
     expect(meta.delay).toEqual([250, 250, 250, 750]);
-    expect(await hasTransparency(await sharp(gif).png().toBuffer())).toBe(true);
+
+    const { data, info } = await sharp(gif).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const visible = Array.from({ length: info.width * info.height }, (_, n) => data[n * 4 + 3]! >= 128);
+    const share = visible.filter(Boolean).length / visible.length;
+    // The box fills most of the frame (about 1/1.08²), not 1/30 of it as when padded.
+    expect(share).toBeGreaterThan(0.7);
+    expect(share).toBeLessThan(1);
   });
 
   it("doesn't key out magenta in a plain GIF", async () => {

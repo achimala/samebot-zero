@@ -59,54 +59,16 @@ export async function hasTransparency(buffer: Buffer): Promise<boolean> {
   return alpha !== undefined && alpha.min < TRANSPARENT_ALPHA;
 }
 
-/**
- * Trims and shrinks an emoji. Nano Banana 3 draws on a transparent background;
- * if one comes back opaque anyway, the flat background colour is keyed out.
- */
+/** Trims an emoji to its subject and shrinks it. Nano Banana 3 draws it on a transparent background. */
 export async function finishEmoji(buffer: Buffer, logger: Logger): Promise<Buffer> {
-  let source = buffer;
   if (!(await hasTransparency(buffer))) {
-    logger.warn("Emoji came back without alpha; keying out the background");
-    source = await keyOutBackground(buffer);
+    logger.warn("Emoji came back without transparency");
   }
-  return sharp(source)
+  return sharp(buffer)
     .trim()
     .resize(EMOJI_MAX_SIZE, EMOJI_MAX_SIZE, { fit: "inside", withoutEnlargement: true })
     .png()
     .toBuffer();
-}
-
-/**
- * Fallback transparency: if the four corners share a colour, that colour is
- * the background, so fade out pixels close to it. Leaves the image alone when
- * the corners disagree.
- */
-export async function keyOutBackground(buffer: Buffer): Promise<Buffer> {
-  const { data, info } = await sharp(buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const { width, height, channels } = info;
-  const pixel = (x: number, y: number) => {
-    const offset = (y * width + x) * channels;
-    return [data[offset]!, data[offset + 1]!, data[offset + 2]!] as const;
-  };
-  const corners = [pixel(0, 0), pixel(width - 1, 0), pixel(0, height - 1), pixel(width - 1, height - 1)];
-  const key = corners[0]!;
-  const distance = (a: readonly number[], b: readonly number[]) =>
-    Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
-  if (corners.some((corner) => distance(corner, key) > 30)) {
-    return buffer;
-  }
-
-  const inner = 40;
-  const outer = 90;
-  const pixels = new Uint8Array(data);
-  for (let offset = 0; offset < pixels.length; offset += channels) {
-    const d = distance([pixels[offset]!, pixels[offset + 1]!, pixels[offset + 2]!], key);
-    if (d < outer) {
-      const keep = d <= inner ? 0 : (d - inner) / (outer - inner);
-      pixels[offset + 3] = Math.round(pixels[offset + 3]! * keep);
-    }
-  }
-  return sharp(Buffer.from(pixels), { raw: { width, height, channels } }).png().toBuffer();
 }
 
 export interface GifFramePlan {
@@ -140,9 +102,10 @@ export function gifClipSeconds(options: GifOptions): number {
 }
 
 /**
- * Turns a clip into a looping GIF `size` px wide. With `transparent`, it's
- * padded to a square and the magenta background is keyed out; without, the
- * clip keeps its own aspect ratio and colours.
+ * Turns a clip into a looping GIF. A plain GIF is `size` px wide and keeps the
+ * clip's aspect ratio and background. A transparent one keys out the magenta
+ * background, then crops every frame to one square around wherever the
+ * subject goes, so it fills the `size` px emoji instead of floating in it.
  */
 export async function videoToGif(
   video: Buffer,
@@ -154,15 +117,9 @@ export async function videoToGif(
   try {
     await writeFile(videoPath, video);
     const plan = planGifFrames(await videoDurationSeconds(videoPath), options);
-    const { size } = output;
     const filters = output.transparent
-      ? [
-          `fps=${plan.sampleFps}`,
-          `scale=${size}:${size}:force_original_aspect_ratio=decrease`,
-          `pad=${size}:${size}:(ow-iw)/2:(oh-ih)/2:color=0xFF00FF`,
-          GIF_COLORKEY_FILTER,
-        ]
-      : [`fps=${plan.sampleFps}`, `scale=${size}:-2`];
+      ? [`fps=${plan.sampleFps}`, GIF_COLORKEY_FILTER, "format=rgba"]
+      : [`fps=${plan.sampleFps}`, `scale=${output.size}:-2`];
 
     await runCommand("ffmpeg", [
       "-y",
@@ -183,26 +140,103 @@ export async function videoToGif(
     if (frameNames.length === 0) {
       throw new Error("Video frame extraction produced no frames");
     }
-    const frames = await Promise.all(
-      frameNames.map(async (name) => readGifFrame(await readFile(join(directory, name)), output.transparent)),
-    );
-    return encodeGif(frames, options, output.transparent);
+    const pngs = await Promise.all(frameNames.map((name) => readFile(join(directory, name))));
+    const frames = output.transparent
+      ? await cropToSubject(await Promise.all(pngs.map(readRgba)), output.size)
+      : await Promise.all(pngs.map(readRgba));
+    return encodeGif(frames.map((frame) => toGifPixels(frame, output.transparent)), options, output.transparent);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 }
 
-interface GifFrame {
+export interface RgbaFrame {
   pixels: Uint8Array;
   width: number;
   height: number;
 }
 
-async function readGifFrame(png: Buffer, transparent: boolean): Promise<GifFrame> {
+export interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+async function readRgba(png: Buffer): Promise<RgbaFrame> {
   const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const pixels = new Uint8Array(data);
+  return { pixels: new Uint8Array(data), width: info.width, height: info.height };
+}
+
+/** The smallest box holding every visible pixel of every frame, or null if all are empty. */
+export function subjectBounds(frames: RgbaFrame[]): Box | null {
+  let left = Infinity;
+  let top = Infinity;
+  let right = -1;
+  let bottom = -1;
+  for (const { pixels, width, height } of frames) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (pixels[(y * width + x) * 4 + 3]! >= 128) {
+          left = Math.min(left, x);
+          top = Math.min(top, y);
+          right = Math.max(right, x);
+          bottom = Math.max(bottom, y);
+        }
+      }
+    }
+  }
+  return right < 0 ? null : { left, top, width: right - left + 1, height: bottom - top + 1 };
+}
+
+/** A square centred on the box, a little bigger so the subject isn't touching the edges. */
+export function squareAround(box: Box, margin = 0.04): Box {
+  const side = Math.ceil(Math.max(box.width, box.height) * (1 + 2 * margin));
+  return {
+    left: Math.round(box.left + box.width / 2 - side / 2),
+    top: Math.round(box.top + box.height / 2 - side / 2),
+    width: side,
+    height: side,
+  };
+}
+
+/** Crops every frame to the same square around the subject and scales it to `size`. */
+async function cropToSubject(frames: RgbaFrame[], size: number): Promise<RgbaFrame[]> {
+  const first = frames[0]!;
+  const bounds = subjectBounds(frames) ?? { left: 0, top: 0, width: first.width, height: first.height };
+  const square = squareAround(bounds);
+  return Promise.all(
+    frames.map(async (frame) => {
+      // The square can run past the frame's edges; pad with transparency first.
+      const pad = {
+        top: Math.max(0, -square.top),
+        left: Math.max(0, -square.left),
+        bottom: Math.max(0, square.top + square.height - frame.height),
+        right: Math.max(0, square.left + square.width - frame.width),
+      };
+      const { data } = await sharp(Buffer.from(frame.pixels), {
+        raw: { width: frame.width, height: frame.height, channels: 4 },
+      })
+        .extend({ ...pad, background: { r: 0, g: 0, b: 0, alpha: 0 } })
+        .extract({
+          left: square.left + pad.left,
+          top: square.top + pad.top,
+          width: square.width,
+          height: square.height,
+        })
+        .resize(size, size)
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      return { pixels: new Uint8Array(data), width: size, height: size };
+    }),
+  );
+}
+
+/** GIF has one-bit transparency: see-through pixels become the reserved colour, the rest opaque. */
+function toGifPixels(frame: RgbaFrame, transparent: boolean): RgbaFrame {
+  const pixels = new Uint8Array(frame.pixels);
   for (let offset = 0; offset < pixels.length; offset += 4) {
-    if (transparent && (pixels[offset + 3] ?? 255) < 128) {
+    if (transparent && pixels[offset + 3]! < 128) {
       pixels[offset] = 1;
       pixels[offset + 1] = 1;
       pixels[offset + 2] = 1;
@@ -211,7 +245,7 @@ async function readGifFrame(png: Buffer, transparent: boolean): Promise<GifFrame
       pixels[offset + 3] = 255;
     }
   }
-  return { pixels, width: info.width, height: info.height };
+  return { ...frame, pixels };
 }
 
 /** Each frame shows for 1/fps; the last holds `loopDelay` frames longer. */
@@ -222,7 +256,7 @@ export function gifFrameDelaysMs(frameCount: number, options: GifOptions): numbe
   );
 }
 
-function encodeGif(frames: GifFrame[], options: GifOptions, transparent: boolean): Buffer {
+function encodeGif(frames: RgbaFrame[], options: GifOptions, transparent: boolean): Buffer {
   const { width, height } = frames[0]!;
   const encoder = new GIFEncoder(width, height, "neuquant", true);
   encoder.start();
