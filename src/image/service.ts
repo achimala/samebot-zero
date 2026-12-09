@@ -128,7 +128,8 @@ export class ImageService {
     const video = await this.deps.provider.video({
       parts,
       aspectRatio: request.aspectRatio === "9:16" ? "9:16" : "16:9",
-      ...(isGif && { durationSeconds: gifClipSeconds(gifOptions) }),
+      // GIFs end up 512 px wide at most, so 360p (640x360) is plenty at a third of 720p's price.
+      ...(isGif && { durationSeconds: gifClipSeconds(gifOptions), resolution: "360p" as const }),
       ...(task && { task }),
     });
     if (!isGif) {

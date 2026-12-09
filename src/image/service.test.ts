@@ -137,6 +137,7 @@ describe("ImageService routing", () => {
 
     expect(gifs[0]?.options).toEqual(gif);
     expect(videos[0]?.durationSeconds).toBe(5);
+    expect(videos[0]?.resolution).toBe("360p");
   });
 
   it("returns /video as mp4 without a fixed duration", async () => {
@@ -146,6 +147,7 @@ describe("ImageService routing", () => {
     expect(gifs).toHaveLength(0);
     expect(videos[0]).toMatchObject({ aspectRatio: "9:16" });
     expect(videos[0]?.durationSeconds).toBeUndefined();
+    expect(videos[0]?.resolution).toBeUndefined();
     expect(videos[0]?.task).toBeUndefined();
     expect(result).toMatchObject({ mimeType: "video/mp4", fileName: "samebot-video.mp4" });
   });

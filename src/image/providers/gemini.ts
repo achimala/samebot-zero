@@ -26,6 +26,8 @@ export interface VideoRequest {
   /** Whole seconds; Omni takes 3 to 15. */
   durationSeconds?: number;
   task?: VideoTask;
+  /** Omni renders 720p by default; 360p costs about a third. */
+  resolution?: "360p" | "720p";
 }
 
 export interface StillOutput {
@@ -102,6 +104,7 @@ export class GeminiProvider implements ImageProvider {
       response_format: {
         type: "video",
         aspect_ratio: request.aspectRatio,
+        ...(request.resolution && { resolution: request.resolution }),
         ...(request.durationSeconds !== undefined && {
           duration: `${clampVideoSeconds(request.durationSeconds)}s`,
         }),

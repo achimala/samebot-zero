@@ -214,10 +214,16 @@ async function cropToSubject(frames: RgbaFrame[], size: number): Promise<RgbaFra
         bottom: Math.max(0, square.top + square.height - frame.height),
         right: Math.max(0, square.left + square.width - frame.width),
       };
-      const { data } = await sharp(Buffer.from(frame.pixels), {
+      // Two passes: within one pipeline sharp extracts before it extends.
+      const padded = await sharp(Buffer.from(frame.pixels), {
         raw: { width: frame.width, height: frame.height, channels: 4 },
       })
         .extend({ ...pad, background: { r: 0, g: 0, b: 0, alpha: 0 } })
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const { data } = await sharp(padded.data, {
+        raw: { width: padded.info.width, height: padded.info.height, channels: 4 },
+      })
         .extract({
           left: square.left + pad.left,
           top: square.top + pad.top,

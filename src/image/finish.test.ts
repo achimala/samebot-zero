@@ -184,6 +184,18 @@ describe.skipIf(!hasFfmpeg)("videoToGif", () => {
     expect(share).toBeLessThan(1);
   });
 
+  it("crops a subject that runs off the frame's edge without failing", async () => {
+    // A tall box touching the top and bottom: its square crop overhangs the frame.
+    const gif = await videoToGif(
+      await testClip(3, "magenta", "drawbox=x=150:y=0:w=20:h=180:color=blue:t=fill"),
+      { frames: 2, fps: 2, loopDelay: 0 },
+      { size: 64, transparent: true },
+    );
+    const meta = await sharp(gif, { animated: true }).metadata();
+    expect(meta.width).toBe(64);
+    expect(meta.pageHeight).toBe(64);
+  });
+
   it("doesn't key out magenta in a plain GIF", async () => {
     const gif = await videoToGif(await testClip(3, "magenta"), { frames: 2, fps: 2, loopDelay: 0 }, {
       size: 64,
