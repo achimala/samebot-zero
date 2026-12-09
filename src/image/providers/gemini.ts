@@ -76,8 +76,9 @@ export class GeminiProvider implements ImageProvider {
         type: "image",
         aspect_ratio: request.aspectRatio,
         image_size: request.imageSize,
-        // Transparent output must be PNG; JPEG is rejected with INVALID_ARGUMENT.
-        mime_type: "image/png",
+        // Transparent output must be PNG (JPEG is rejected with INVALID_ARGUMENT).
+        // Opaque images are JPEG to stay well under Discord's upload limit at 2K.
+        mime_type: request.transparent ? "image/png" : "image/jpeg",
         background: request.transparent ? "transparent" : "opaque",
       },
       generation_config: { thinking_level: request.thinkingLevel },
@@ -89,7 +90,7 @@ export class GeminiProvider implements ImageProvider {
     }
     return {
       buffer: Buffer.from(data, "base64"),
-      mimeType: interaction.output_image?.mime_type ?? "image/png",
+      mimeType: interaction.output_image?.mime_type ?? (request.transparent ? "image/png" : "image/jpeg"),
     };
   }
 

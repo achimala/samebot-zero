@@ -160,7 +160,7 @@ export class DiscordTools {
     for (const { memory, image } of withImages) {
       const quote = `> ${memory.keyMessage}\n— ${memory.author}`;
       if (image) {
-        await this.deps.adapter.sendMessageWithImage(channelId, quote, image.buffer, "scrapbook-memory.png", image.prompt);
+        await this.deps.adapter.sendMessageWithImage(channelId, quote, image.buffer, image.fileName, image.prompt);
       } else {
         await this.deps.adapter.sendMessage(channelId, quote);
       }
@@ -177,6 +177,6 @@ export class DiscordTools {
       this.deps.logger.warn({ err: image.error, memoryId: memory.id }, "Failed to generate scrapbook image");
       return null;
     }
-    return { buffer: image.value.buffer, prompt };
+    return { buffer: image.value.buffer, fileName: image.value.fileName, prompt };
   }
 }

@@ -19,6 +19,12 @@ const MAX_ALT_TEXT = 1024;
 const MAX_MODAL_VALUE = 1000;
 const CHAIN_SEPARATOR = " → ";
 
+/** "samebot-image" + image/jpeg → "samebot-image.jpg". */
+export function fileNameFor(base: string, mimeType: string): string {
+  const extension = { "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }[mimeType] ?? "png";
+  return `${base}.${extension}`;
+}
+
 /** The prompts that made an image, kept in its alt text: "a cat → give it a hat". */
 export function readPromptChain(message: Message): string[] {
   const description = imageAttachment(message)?.description ?? "";
@@ -46,7 +52,8 @@ export class EditableImage {
       /** Custom id prefix, e.g. "img" gives "img-edit-<messageId>". */
       prefix: string;
       title: string;
-      fileName: string;
+      /** File name without extension, e.g. "samebot-image". */
+      fileBase: string;
       aspectRatio?: AspectRatio;
     },
   ) {}
@@ -149,7 +156,13 @@ export class EditableImage {
 
     await message.edit({
       content: previousContent,
-      files: [{ attachment: result.value.buffer, name: this.options.fileName, description: formatPromptChain(chain) }],
+      files: [
+        {
+          attachment: result.value.buffer,
+          name: fileNameFor(this.options.fileBase, result.value.mimeType),
+          description: formatPromptChain(chain),
+        },
+      ],
       attachments: [],
       components: [this.buttonRow(messageId)],
     });

@@ -2,7 +2,7 @@ import type { Message } from "discord.js";
 import { type Feature, type RuntimeContext } from "../core/runtime";
 import type { ScrapbookMemory } from "../scrapbook/store";
 import { writeScrapbookImagePrompt } from "../scrapbook/image-prompt";
-import { EditableImage, formatPromptChain } from "./message-image";
+import { EditableImage, fileNameFor, formatPromptChain } from "./message-image";
 
 const INACTIVITY_TIMEOUT_MS = 90 * 60 * 1000;
 const SCRAPBOOK_EXTRACTION_INTERVAL = 6;
@@ -29,7 +29,7 @@ export class ScrapbookFeature implements Feature {
     this.editable = new EditableImage(context, {
       prefix: "scrapbook",
       title: "Edit Scrapbook Image",
-      fileName: "scrapbook-memory.png",
+      fileBase: "scrapbook-memory",
       aspectRatio: "16:9",
     });
     context.discord.on("interactionCreate", (interaction) => {
@@ -176,7 +176,7 @@ export class ScrapbookFeature implements Feature {
     const sent = await this.ctx.messenger.sendBuffer(
       channelId,
       image.value.buffer,
-      "scrapbook-memory.png",
+      fileNameFor("scrapbook-memory", image.value.mimeType),
       formatPromptChain([imagePrompt]),
     );
     if (sent.isErr()) {

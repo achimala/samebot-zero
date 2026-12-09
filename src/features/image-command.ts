@@ -11,7 +11,7 @@ export class ImageCommandFeature implements Feature {
     this.editable = new EditableImage(context, {
       prefix: "img",
       title: "Edit Image",
-      fileName: "samebot-image.png",
+      fileBase: "samebot-image",
     });
     context.discord.on("interactionCreate", (interaction) => {
       if (interaction.isChatInputCommand() && interaction.commandName === "img") {

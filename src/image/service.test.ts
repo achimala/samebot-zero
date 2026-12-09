@@ -72,6 +72,21 @@ describe("ImageService routing", () => {
     expect(result).toMatchObject({ mimeType: "image/png", fileName: "samebot-image.png", subjects: [] });
   });
 
+  it("names the file after the format the model returned", async () => {
+    const { service } = setup();
+    const jpegService = new ImageService({
+      provider: {
+        still: async () => ({ buffer: Buffer.from("x"), mimeType: "image/jpeg" }),
+        video: async () => Buffer.alloc(0),
+      },
+      library: { list: async () => [], resolve: async () => [], photos: async () => [], remember: async () => null },
+      logger,
+    });
+    const result = (await jpegService.create({ kind: "image", prompt: "x" }))._unsafeUnwrap();
+    expect(result).toMatchObject({ mimeType: "image/jpeg", fileName: "samebot-image.jpg" });
+    expect(await service.listSubjects()).toEqual([]);
+  });
+
   it("thinks harder and renders bigger for quality priority", async () => {
     const { create, stills } = setup();
     await create({ kind: "image", prompt: "a cat", priority: "quality" });

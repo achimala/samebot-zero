@@ -102,7 +102,7 @@ export class ImageService {
     const result = (buffer: Buffer, mimeType: string): ImageResult => ({
       buffer,
       mimeType,
-      fileName: FILE_NAMES[kind],
+      fileName: mimeType === "image/jpeg" ? FILE_NAMES[kind].replace(/\.png$/, ".jpg") : FILE_NAMES[kind],
       subjects: used,
     });
 
