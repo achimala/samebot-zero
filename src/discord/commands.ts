@@ -14,15 +14,6 @@ export const commandDefinitions = [
     .setName("debug")
     .setDescription("Dump the active Samebot context for this channel"),
   new SlashCommandBuilder()
-    .setName("agent")
-    .setDescription("Launch a Cursor agent to create a PR for a request")
-    .addStringOption((option) =>
-      option
-        .setName("instructions")
-        .setDescription("What should the agent do?")
-        .setRequired(true),
-    ),
-  new SlashCommandBuilder()
     .setName("emoji")
     .setDescription("Generate a new :samebot: emoji for this server")
     .addStringOption((option) =>

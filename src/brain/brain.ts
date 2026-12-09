@@ -1,0 +1,539 @@
+import Anthropic, { type ClientOptions } from "@anthropic-ai/sdk";
+import type { Logger } from "pino";
+import { Agent as HttpAgent, fetch as undiciFetch } from "undici";
+import {
+  BRAIN_MODEL,
+  BRAIN_NAME,
+  CUSTOM_TOOLS,
+  REPO_PATH,
+  REPO_URL,
+  SESSION_BUDGET_CENTS,
+  SYSTEM_PROMPT,
+} from "./config";
+import type { SessionStore } from "./session-store";
+
+const MAX_STREAM_RECONNECTS = 20;
+const TYPING_INTERVAL_MS = 8000;
+/** Stop showing "typing" if nothing comes back for this long. */
+const TYPING_TIMEOUT_MS = 3 * 60_000;
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
+
+export interface BrainSecrets {
+  githubToken?: string;
+  renderApiKey?: string;
+}
+
+export interface OutputFile {
+  name: string;
+  data: Buffer;
+}
+
+/** How a channel's session talks back to the chat. */
+export interface ChannelIO {
+  say(text: string): Promise<void>;
+  sendFiles(files: OutputFile[]): Promise<void>;
+  typing(): void;
+  runTool(name: string, input: Record<string, unknown>): Promise<string>;
+  /** Called when the agent finishes a turn and goes idle. */
+  turnEnded?(): void;
+}
+
+export type SessionEvent = Awaited<
+  ReturnType<Anthropic["beta"]["sessions"]["events"]["stream"]>
+> extends AsyncIterable<infer E>
+  ? E
+  : never;
+
+interface Setup {
+  agentId: string;
+  environmentId: string;
+  memoryStoreId: string;
+  vaultId: string | null;
+}
+
+/**
+ * samebot's brain: one long-lived Claude Managed Agents session per chat
+ * channel, each with its own persistent sandbox. Messages go in as
+ * user.message events; a stream that stays open for the session's lifetime
+ * posts whatever the agent says, whenever it says it (including results of
+ * background work that finishes later).
+ */
+export class Brain {
+  readonly client: Anthropic;
+  private setup: Promise<Setup> | undefined;
+  private readonly sessions = new Map<string, ChannelSession>();
+
+  constructor(
+    private readonly apiKey: string | undefined,
+    private readonly store: SessionStore,
+    private readonly secrets: BrainSecrets,
+    private readonly logger: Logger,
+  ) {
+    // A short timeout with retries: a connection that hangs is retried
+    // instead of stalling the channel. For streams it only covers getting
+    // the response started, not how long the stream stays open.
+    this.client = this.newClient();
+  }
+
+  /**
+   * A client with its own connection pool. Each event stream gets one: on
+   * Node's shared pool, other requests hang while a stream is open.
+   */
+  newClient() {
+    const dispatcher = new HttpAgent();
+    const options = {
+      timeout: 30_000,
+      maxRetries: 4,
+      fetch: undiciFetch as unknown as typeof fetch,
+      fetchOptions: { dispatcher } as unknown as ClientOptions["fetchOptions"],
+    };
+    return new Anthropic(this.apiKey ? { apiKey: this.apiKey, ...options } : options);
+  }
+
+  /** Sends text to the channel's session, creating the session if needed. */
+  async send(channelKey: string, title: string, text: string, io: ChannelIO) {
+    let session = this.sessions.get(channelKey);
+    if (!session) {
+      session = new ChannelSession(this, channelKey, title, io, this.logger);
+      this.sessions.set(channelKey, session);
+    }
+    await session.send(text);
+  }
+
+  async findSession(channelKey: string): Promise<string | null> {
+    return this.store.get(channelKey);
+  }
+
+  async createSession(channelKey: string, title: string): Promise<string> {
+    const { agentId, environmentId, memoryStoreId, vaultId } = await this.ensureSetup();
+    const session = await this.client.beta.sessions.create({
+      agent: agentId,
+      environment_id: environmentId,
+      title: `${BRAIN_NAME}: ${title}`,
+      budget: {
+        type: "limit",
+        max_list_cost: { amount: SESSION_BUDGET_CENTS, currency: "USD" },
+      },
+      ...(vaultId && { vault_ids: [vaultId] }),
+      resources: [
+        {
+          type: "memory_store",
+          memory_store_id: memoryStoreId,
+          access: "read_write",
+          instructions:
+            "samebot's long-term memory, shared across all channels. Keep notes small, one topic per file.",
+        },
+        ...(this.secrets.githubToken
+          ? [
+              {
+                type: "github_repository" as const,
+                url: REPO_URL,
+                mount_path: REPO_PATH,
+                authorization_token: this.secrets.githubToken,
+              },
+            ]
+          : []),
+      ],
+    });
+    await this.store.set(channelKey, session.id);
+    this.logger.info({ sessionId: session.id, channelKey }, "Created brain session");
+    return session.id;
+  }
+
+  private ensureSetup() {
+    this.setup ??= this.provision().catch((error: unknown) => {
+      this.setup = undefined;
+      throw error;
+    });
+    return this.setup;
+  }
+
+  /** Finds samebot's agent, environment, memory store and vault by name, creating or updating them. */
+  private async provision(): Promise<Setup> {
+    const agentConfig = {
+      name: BRAIN_NAME,
+      model: { id: BRAIN_MODEL, effort: "medium" as const },
+      system: SYSTEM_PROMPT,
+      tools: [
+        {
+          type: "agent_toolset_20260401" as const,
+          // Unattended: nobody is there to approve tool calls, and the
+          // sandbox holds no secrets (vault credentials are injected at egress).
+          default_config: { enabled: true, permission_policy: { type: "always_allow" as const } },
+        },
+        ...CUSTOM_TOOLS,
+      ],
+      multiagent: {
+        type: "multiagent_20261001" as const,
+        workflows: { type: "enabled" as const },
+      },
+    };
+
+    let agent;
+    for await (const candidate of this.client.beta.agents.list()) {
+      if (candidate.name === BRAIN_NAME) {
+        agent = candidate;
+        break;
+      }
+    }
+    if (!agent) {
+      agent = await this.client.beta.agents.create(agentConfig);
+      this.logger.info({ agentId: agent.id }, "Created brain agent");
+    } else {
+      // Updates that change nothing don't create a new version.
+      const updated = await this.client.beta.agents.update(agent.id, {
+        version: agent.version,
+        ...agentConfig,
+      });
+      if (updated.version !== agent.version) {
+        this.logger.info({ agentId: agent.id, version: updated.version }, "Updated brain agent");
+      }
+      agent = updated;
+    }
+
+    let environment;
+    for await (const candidate of this.client.beta.environments.list()) {
+      if (candidate.name === BRAIN_NAME) {
+        environment = candidate;
+        break;
+      }
+    }
+    environment ??= await this.client.beta.environments.create({
+      name: BRAIN_NAME,
+      config: { type: "cloud", networking: { type: "unrestricted" } },
+    });
+
+    let memoryStore;
+    for await (const candidate of this.client.beta.memoryStores.list()) {
+      if (candidate.name === BRAIN_NAME) {
+        memoryStore = candidate;
+        break;
+      }
+    }
+    memoryStore ??= await this.client.beta.memoryStores.create({
+      name: BRAIN_NAME,
+      description:
+        "samebot's own notes about the people in its discord group chat, running jokes, ongoing projects and lessons learned.",
+    });
+
+    return {
+      agentId: agent.id,
+      environmentId: environment.id,
+      memoryStoreId: memoryStore.id,
+      vaultId: await this.provisionVault(),
+    };
+  }
+
+  /** Secrets the sandbox can use without seeing them: substituted into requests at egress. */
+  private async provisionVault(): Promise<string | null> {
+    const wanted = [
+      this.secrets.githubToken && {
+        name: "GH_TOKEN",
+        value: this.secrets.githubToken,
+        hosts: ["api.github.com", "github.com", "uploads.github.com"],
+      },
+      this.secrets.renderApiKey && {
+        name: "RENDER_API_KEY",
+        value: this.secrets.renderApiKey,
+        hosts: ["api.render.com"],
+      },
+    ].filter((secret) => !!secret);
+    if (wanted.length === 0) {
+      return null;
+    }
+
+    let vault;
+    for await (const candidate of this.client.beta.vaults.list()) {
+      if (candidate.display_name === BRAIN_NAME) {
+        vault = candidate;
+        break;
+      }
+    }
+    vault ??= await this.client.beta.vaults.create({ display_name: BRAIN_NAME });
+
+    const existing = new Map<string, string>();
+    for await (const credential of this.client.beta.vaults.credentials.list(vault.id)) {
+      if (credential.auth.type === "environment_variable") {
+        existing.set(credential.auth.secret_name, credential.id);
+      }
+    }
+    for (const secret of wanted) {
+      const auth = {
+        type: "environment_variable" as const,
+        secret_name: secret.name,
+        secret_value: secret.value,
+        networking: { type: "limited" as const, allowed_hosts: secret.hosts },
+        injection_location: { header: true, body: false },
+      };
+      const credentialId = existing.get(secret.name);
+      if (credentialId) {
+        await this.client.beta.vaults.credentials.update(credentialId, {
+          vault_id: vault.id,
+          auth,
+        });
+      } else {
+        await this.client.beta.vaults.credentials.create(vault.id, {
+          display_name: secret.name,
+          auth,
+        });
+      }
+    }
+    return vault.id;
+  }
+}
+
+/**
+ * One channel's session. Keeps an event stream open for as long as the
+ * process runs, so replies to queued messages and results of background
+ * workflow runs reach the chat whenever they arrive.
+ */
+class ChannelSession {
+  private sessionId: string | null = null;
+  private streaming = false;
+  private readonly seenEvents = new Set<string>();
+  private readonly sentFiles = new Set<string>();
+  private lastEventAt: string | null = null;
+  private typingTimer: NodeJS.Timeout | undefined;
+  private typingSince = 0;
+  /** Separate from the brain's client so the open stream can't block sends. */
+  private readonly streamClient: Anthropic;
+
+  constructor(
+    private readonly brain: Brain,
+    private readonly channelKey: string,
+    private readonly title: string,
+    private readonly io: ChannelIO,
+    private readonly logger: Logger,
+  ) {
+    this.streamClient = brain.newClient();
+  }
+
+  async send(text: string) {
+    const sessionId = await this.ensureSession();
+    this.startTyping();
+    await this.brain.client.beta.sessions.events.send(sessionId, {
+      events: [{ type: "user.message", content: [{ type: "text", text }] }],
+    });
+  }
+
+  private async ensureSession(): Promise<string> {
+    if (!this.sessionId) {
+      const existing = await this.brain.findSession(this.channelKey);
+      if (existing) {
+        const session = await this.brain.client.beta.sessions
+          .retrieve(existing)
+          .catch(() => null);
+        if (session && session.status !== "terminated" && !session.archived_at) {
+          this.sessionId = existing;
+          await this.markExistingFilesSent();
+        }
+      }
+      this.sessionId ??= await this.brain.createSession(this.channelKey, this.title);
+    }
+    if (!this.streaming) {
+      this.streaming = true;
+      const sessionId = this.sessionId;
+      // Open the stream before the caller sends, so no events are missed.
+      const opened = new Promise<void>((resolve) => {
+        void this.follow(sessionId, resolve).finally(() => {
+          this.streaming = false;
+        });
+      });
+      await opened;
+    }
+    return this.sessionId;
+  }
+
+  /** Streams the session's events until it ends, reconnecting when the stream drops. */
+  private async follow(sessionId: string, onOpen: () => void) {
+    for (let attempt = 0; attempt <= MAX_STREAM_RECONNECTS; attempt++) {
+      try {
+        const stream = await this.streamClient.beta.sessions.events.stream(sessionId);
+        onOpen();
+        if (attempt > 0) {
+          await this.catchUp(sessionId);
+        }
+        try {
+          for await (const event of stream) {
+            attempt = 0;
+            if (await this.handle(sessionId, event)) {
+              return;
+            }
+          }
+        } finally {
+          stream.controller.abort();
+        }
+      } catch (error) {
+        this.logger.warn({ err: error, sessionId }, "Brain stream failed");
+        onOpen();
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 30_000)));
+    }
+    this.logger.error({ sessionId }, "Gave up on brain stream");
+  }
+
+  /** Handles events that arrived while the stream was down. */
+  private async catchUp(sessionId: string) {
+    if (!this.lastEventAt) {
+      return;
+    }
+    const page = await this.brain.client.beta.sessions.events.list(sessionId, {
+      "created_at[gte]": this.lastEventAt,
+      order: "asc",
+    });
+    for (const event of page.data) {
+      await this.handle(sessionId, event);
+    }
+  }
+
+  /** Returns true when the session is over and the stream should stop. */
+  private async handle(sessionId: string, event: SessionEvent): Promise<boolean> {
+    const eventId = "id" in event && typeof event.id === "string" ? event.id : null;
+    if (eventId) {
+      if (this.seenEvents.has(eventId)) {
+        return false;
+      }
+      this.seenEvents.add(eventId);
+    }
+    if ("processed_at" in event && typeof event.processed_at === "string") {
+      this.lastEventAt = event.processed_at;
+    }
+
+    switch (event.type) {
+      case "agent.message": {
+        const text = event.content
+          .map((block) => (block.type === "text" ? block.text : ""))
+          .join("")
+          .trim();
+        if (text) {
+          await this.io.say(text);
+          this.stopTyping();
+        }
+        return false;
+      }
+      case "agent.custom_tool_use": {
+        this.logger.info({ tool: event.name, input: event.input }, "Brain tool call");
+        let result: string;
+        try {
+          result = await this.io.runTool(event.name, event.input);
+        } catch (error) {
+          this.logger.error({ err: error, tool: event.name }, "Brain tool failed");
+          result = `error: ${error instanceof Error ? error.message : "tool failed"}`;
+        }
+        await this.brain.client.beta.sessions.events.send(sessionId, {
+          events: [
+            {
+              type: "user.custom_tool_result",
+              custom_tool_use_id: event.id,
+              content: [{ type: "text", text: result }],
+            },
+          ],
+        });
+        return false;
+      }
+      case "agent.tool_use":
+        this.logger.info({ tool: event.name }, "Brain sandbox tool call");
+        return false;
+      case "workflow_run.created":
+        this.logger.info({ run: event.workflow_run_id, name: event.name }, "Brain started workflow run");
+        return false;
+      case "workflow_run.status_ended":
+        this.logger.info({ run: event.workflow_run_id, result: event.result.type }, "Brain workflow run ended");
+        return false;
+      case "session.error":
+        this.logger.warn({ error: event.error, sessionId }, "Brain session error");
+        return false;
+      case "session.status_idle":
+        if (event.stop_reason.type === "requires_action") {
+          return false;
+        }
+        this.stopTyping();
+        await this.sendNewFiles(sessionId);
+        this.io.turnEnded?.();
+        if (event.stop_reason.type === "budget_reached") {
+          this.logger.warn({ sessionId }, "Brain session hit its budget; replacing it");
+          await this.io.say("-# hit my spending cap for this channel, starting a fresh session next time");
+          // Replace it now so the stored id never points at the spent session.
+          this.sessionId = null;
+          await this.brain.createSession(this.channelKey, this.title).catch((error: unknown) => {
+            this.logger.error({ err: error }, "Failed to replace brain session");
+          });
+          return true;
+        }
+        if (event.stop_reason.type === "retries_exhausted") {
+          this.logger.error({ sessionId }, "Brain turn failed after retries");
+        }
+        return false;
+      case "session.status_terminated":
+        this.logger.warn({ sessionId }, "Brain session terminated");
+        this.stopTyping();
+        this.sessionId = null;
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private async markExistingFilesSent() {
+    if (!this.sessionId) {
+      return;
+    }
+    for (const file of await this.listFiles(this.sessionId)) {
+      this.sentFiles.add(file.id);
+    }
+  }
+
+  private async listFiles(sessionId: string) {
+    const files: Array<{ id: string; name: string; size: number }> = [];
+    try {
+      for await (const file of this.brain.client.beta.files.list({
+        scope_id: sessionId,
+        betas: ["managed-agents-2026-04-01"],
+      })) {
+        files.push({ id: file.id, name: file.filename, size: file.size_bytes });
+      }
+    } catch (error) {
+      this.logger.warn({ err: error, sessionId }, "Failed to list brain output files");
+    }
+    return files;
+  }
+
+  /** Attaches files the agent saved to its outputs directory since last time. */
+  private async sendNewFiles(sessionId: string) {
+    // Outputs can land a few seconds after the session goes idle.
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const fresh = (await this.listFiles(sessionId)).filter((file) => !this.sentFiles.has(file.id));
+    const files: OutputFile[] = [];
+    for (const file of fresh.slice(0, 10)) {
+      this.sentFiles.add(file.id);
+      if (file.size > MAX_FILE_BYTES) {
+        continue;
+      }
+      const response = await this.brain.client.beta.files.download(file.id);
+      files.push({ name: file.name, data: Buffer.from(await response.arrayBuffer()) });
+    }
+    if (files.length > 0) {
+      await this.io.sendFiles(files);
+    }
+  }
+
+  private startTyping() {
+    this.typingSince = Date.now();
+    if (this.typingTimer) {
+      return;
+    }
+    this.io.typing();
+    this.typingTimer = setInterval(() => {
+      if (Date.now() - this.typingSince > TYPING_TIMEOUT_MS) {
+        this.stopTyping();
+        return;
+      }
+      this.io.typing();
+    }, TYPING_INTERVAL_MS);
+  }
+
+  private stopTyping() {
+    clearInterval(this.typingTimer);
+    this.typingTimer = undefined;
+  }
+}

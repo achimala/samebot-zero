@@ -30,9 +30,3 @@ export interface IncomingMessage {
 export type ToolResult =
   | { success: true; message: string }
   | { success: false; error: string };
-
-export interface AgentResponse {
-  text: string | null;
-  /** Messages tools posted to the channel while generating the response. */
-  postedMessages: AgentMessage[];
-}

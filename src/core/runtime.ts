@@ -7,8 +7,7 @@ import type { GeminiClient } from "../gemini/client";
 import type { DiscordMessenger } from "../discord/messenger";
 import type { SupabaseClient } from "../supabase/client";
 import type { ConversationFeature } from "../features/conversation";
-import type { AgentLaunchFeature } from "../features/agent-launch";
-import type { TaskFeature } from "../features/tasks";
+import type { Brain } from "../brain/brain";
 import type { HonchoMemoryService } from "../memory/service";
 import type { ScrapbookService } from "../scrapbook/service";
 
@@ -24,8 +23,7 @@ export interface RuntimeContext {
   memory: HonchoMemoryService;
   scrapbook: ScrapbookService;
   conversation?: ConversationFeature;
-  agentLauncher?: AgentLaunchFeature;
-  tasks?: TaskFeature;
+  brain: Brain;
   customEmoji: Map<string, GuildEmoji>;
 }
 

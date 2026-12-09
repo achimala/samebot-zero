@@ -7,7 +7,6 @@ import type {
   BetaTextBlockParam,
   BetaToolUnion,
 } from "@anthropic-ai/sdk/resources/beta";
-import type { BetaRunnableTool } from "@anthropic-ai/sdk/lib/tools/BetaRunnableTool";
 import { ResultAsync, err, ok } from "neverthrow";
 import type { Logger } from "pino";
 import type { z } from "zod";
@@ -131,35 +130,6 @@ export class ClaudeClient {
       }
       return ok<z.infer<S>, BotError>(parsed);
     });
-  }
-
-  /**
-   * Runs a full tool-use loop with the SDK tool runner and returns the final
-   * assistant text. Client tools execute via their `run` callbacks.
-   */
-  runAgent(options: {
-    system: BetaTextBlockParam[];
-    messages: BetaMessageParam[];
-    tools: Array<BetaRunnableTool | BetaToolUnion>;
-    model?: ModelTier;
-    effort?: Effort;
-    maxIterations?: number;
-    maxTokens?: number;
-  }): ResultAsync<string, BotError> {
-    const tier = options.model ?? "sonnet";
-    const runner = this.client.beta.messages.toolRunner({
-      model: MODELS[tier],
-      ...speedParams(tier, options.effort),
-      max_tokens: options.maxTokens ?? DEFAULT_MAX_TOKENS,
-      system: options.system,
-      messages: options.messages,
-      tools: options.tools,
-      max_iterations: options.maxIterations ?? 8,
-    });
-
-    return ResultAsync.fromPromise(runner.runUntilDone(), (error) =>
-      this.toError("agent run", error),
-    ).map((message) => extractText(message).trim());
   }
 
   private toError(operation: string, error: unknown): BotError {
