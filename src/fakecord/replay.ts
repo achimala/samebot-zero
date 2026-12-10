@@ -266,7 +266,7 @@ const TEMPLATE = String.raw`<!DOCTYPE html>
   .buttons { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
   .btn { border-radius: 3px; padding: 2px 16px; line-height: 30px; font-size: 14px; font-weight: 500; color: white; background: #4e5058; }
   .btn.s1 { background: var(--blurple); } .btn.s3 { background: var(--green); } .btn.s4 { background: #da373c; }
-  .btn.s5 { background: #4e5058; } .btn.disabled { opacity: .5; }
+  .btn.s5 { background: #4e5058; } .btn.disabled { opacity: .45; filter: grayscale(.5); }
   .reactions { display: flex; gap: 4px; margin-top: 4px; }
   .reaction { background: var(--bg-side); border: 1px solid var(--bg-dark); border-radius: 8px; padding: 0 6px; font-size: 14px; line-height: 22px; }
   .reaction.me { background: rgba(88,101,242,.15); border-color: var(--blurple); }
@@ -330,15 +330,20 @@ const D = Math.max(DATA.durationMs, 1);
 function esc(s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 function markdown(text) {
   const blocks = [];
+  const links = [];
   let s = esc(text).replace(/\x60\x60\x60(?:\w+\n)?([\s\S]*?)\x60\x60\x60/g, (_, code) => { blocks.push(code); return "\u0000" + (blocks.length - 1) + "\u0000"; });
   s = s.replace(/\x60([^\x60\n]+)\x60/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
     .replace(/(^|\s)\*([^*\n]+)\*/g, "$1<i>$2</i>")
     .replace(/(^|\n)-# ([^\n]*)/g, '$1<span class="sub">$2</span>')
     .replace(/(^|\n)&gt; ([^\n]*)/g, "$1<blockquote>$2</blockquote>")
+    // Masked links, [text](url) or [text](<url>), become placeholders so the bare-URL rule skips them.
+    .replace(/\[([^\]\n]+)\]\((?:&lt;)?(https?:\/\/[^\s)]+?)(?:&gt;)?\)/g, (_, label, url) => { links.push('<a href="' + url + '" target="_blank">' + label + "</a>"); return "\u0001" + (links.length - 1) + "\u0001"; })
     .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank">$1</a>')
     .replace(/(^|\s)(@[\w-]+)/g, '$1<span class="mention">$2</span>');
-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => "<pre>" + blocks[Number(i)] + "</pre>");
+  return s
+    .replace(/\u0001(\d+)\u0001/g, (_, i) => links[Number(i)])
+    .replace(/\u0000(\d+)\u0000/g, (_, i) => "<pre>" + blocks[Number(i)] + "</pre>");
 }
 
 function stateAt(message, t) {

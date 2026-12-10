@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="330" viewBox="0 0 980 330" font-family="Inter, Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#4b5563"/></marker>
+  </defs>
+  <rect width="980" height="330" fill="#ffffff"/>
+  <text x="20" y="28" font-size="15" font-weight="600" fill="#111827">Shipping a self-fix from Discord</text>
+  <text x="20" y="48" fill="#6b7280">Blue boxes are the LLM job; grey boxes are plain gateway code with GITHUB_TOKEN; the job never merges.</text>
+
+  <g>
+    <rect x="20" y="80" width="150" height="64" rx="8" fill="#dbeafe" stroke="#3b82f6"/>
+    <text x="95" y="106" text-anchor="middle" fill="#1e3a8a" font-weight="600">self-fix job</text>
+    <text x="95" y="126" text-anchor="middle" fill="#1e3a8a">opens PR, post_fix</text>
+
+    <rect x="215" y="80" width="170" height="64" rx="8" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="300" y="106" text-anchor="middle" fill="#111827" font-weight="600">thread post</text>
+    <text x="300" y="126" text-anchor="middle" fill="#374151">summary, clip, diagram</text>
+
+    <rect x="430" y="80" width="170" height="64" rx="8" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="515" y="100" text-anchor="middle" fill="#111827" font-weight="600">Merge clicked</text>
+    <text x="515" y="118" text-anchor="middle" fill="#374151">approver? (APPROVER_IDS)</text>
+    <text x="515" y="135" text-anchor="middle" fill="#374151">checks passed?</text>
+
+    <rect x="645" y="80" width="140" height="64" rx="8" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="715" y="106" text-anchor="middle" fill="#111827" font-weight="600">squash merge</text>
+    <text x="715" y="126" text-anchor="middle" fill="#374151">at the checked sha</text>
+
+    <rect x="825" y="80" width="135" height="64" rx="8" fill="#ecfdf5" stroke="#10b981"/>
+    <text x="892" y="106" text-anchor="middle" fill="#065f46" font-weight="600">Render deploys</text>
+    <text x="892" y="126" text-anchor="middle" fill="#065f46">main</text>
+
+    <rect x="645" y="220" width="315" height="64" rx="8" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="802" y="244" text-anchor="middle" fill="#111827" font-weight="600">new instance: "back on &lt;sha&gt;" + Revert</text>
+    <text x="802" y="264" text-anchor="middle" fill="#374151">RENDER_GIT_COMMIT includes the merge</text>
+
+    <rect x="330" y="220" width="270" height="64" rx="8" fill="#f3f4f6" stroke="#6b7280"/>
+    <text x="465" y="244" text-anchor="middle" fill="#111827" font-weight="600">Revert clicked (approvers)</text>
+    <text x="465" y="264" text-anchor="middle" fill="#374151">opens + merges a revert PR</text>
+
+    <rect x="20" y="220" width="265" height="64" rx="8" fill="#dbeafe" stroke="#3b82f6"/>
+    <text x="152" y="244" text-anchor="middle" fill="#1e3a8a" font-weight="600">Request changes + a message</text>
+    <text x="152" y="264" text-anchor="middle" fill="#1e3a8a">goes to the same job, same branch</text>
+  </g>
+  <g stroke="#4b5563" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <path d="M170 112H213"/>
+    <path d="M385 112H428"/>
+    <path d="M600 112H643"/>
+    <path d="M785 112H823"/>
+    <path d="M892 144V218"/>
+    <path d="M645 252H602"/>
+    <path d="M300 144C300 190 200 190 160 218"/>
+    <path d="M95 218V146"/>
+  </g>
+  <text x="530" y="168" fill="#b91c1c" font-size="12">no: says why, nothing merged</text>
+  <path d="M515 144V160" stroke="#b91c1c" stroke-width="1.6"/>
+</svg>

@@ -153,6 +153,9 @@ to the scenario file.
   "decisions": { "should_respond": 0.9 },
   "brain": { "replies": [] },
   "renderLogs": [{ "minutesAgo": 5, "level": 50, "msg": "Failed to send message", "err": "Missing Access" }],
+  "github": { "pulls": [{ "number": 101, "title": "Fix typing", "branch": "samebot/fix-typing", "checks": "pending",
+              "files": { "docs/recordings/x/after/replay.gif": "../../../docs/recordings/typing-after-reply/after/replay.gif" } }] },
+  "approvers": ["alice"],
   "channel": "general",
   "as": "alice",
   "steps": [
@@ -160,9 +163,12 @@ to the scenario file.
     { "waitIdle": true },
     { "wait": 12000 },
     { "slash": "img", "options": { "prompt": "a cat" } },
+    { "click": "button-custom-id" },
     { "click": "button-custom-id", "message": "last-bot" },
     { "react": "👍", "message": "last" },
     { "mark": "a label that shows up in the trace" },
+    { "checks": "success", "pr": 101 },
+    { "restart": "deploy" },
     { "expect": { "message": { "from": "samebot", "contains": "4" } } },
     { "expect": { "noMessage": { "contains": "error" } } },
     { "expect": { "botTyping": false } },
@@ -170,6 +176,20 @@ to the scenario file.
   ]
 }
 ```
+
+A `click` without `message` clicks the newest message carrying that button.
+`checks` sets a fake PR's CI result. `restart` stops samebot and starts it again
+the way a deploy does, with `RENDER_GIT_COMMIT` set to the fake GitHub's `main`.
+`approvers` lists the fake users in `APPROVER_IDS`.
+
+`scripts/fakecord/scenarios/ship.json` covers the whole approval flow:
+- a job posts its PR
+- a non-approver's Merge is refused
+- Merge is refused while CI runs
+- Request changes goes to the job, which posts a revision
+- CI passes and the merge goes through
+- the redeploy says "back on <sha>"
+- Revert works
 
 ## What's faked
 
@@ -190,6 +210,10 @@ to the scenario file.
   `reaction.add`, `messages.list`, ...), a prefix (`message`), or `*`.
 - **Render**: `read_logs` reads a fake Render API that serves the scenario's
   `renderLogs`, never prod's.
+- **GitHub**, for the Merge and Revert buttons: the scenario's `github.pulls`
+  with their checks and files, plus squash merges, compare, and the git data
+  calls a revert uses. `main` is a chain of fake commits. samebot gets
+  `GITHUB_API_URL` pointing here, so a test never touches the real repo.
 - **Unknown routes** are answered with a 404, printed in red on stderr, kept in
   `fakecord state` and `result.json`, and recorded in the trace. When samebot
   starts using a new endpoint, that's how you find out.
@@ -204,6 +228,7 @@ with a bad key.
 - `src/fakecord/discord.ts`: the fake world (channels, users, messages, typing).
 - `src/fakecord/rest.ts`, `gateway.ts`: Discord's REST API and gateway.
 - `src/fakecord/brain.ts`: the scripted Managed Agents API.
+- `src/fakecord/github.ts`: the fake GitHub API.
 - `src/fakecord/server.ts`: ties them together, plus the `/_fakecord` control API.
 - `src/fakecord/bot.ts`: starts samebot against it.
 - `src/fakecord/scenario.ts`: scenario runner.

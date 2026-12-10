@@ -77,6 +77,7 @@ const io: ChannelIO = {
       scrapbook: "the scrapbook isn't connected in local tests",
       read_logs: "prod logs aren't available in local tests",
       start_self_fix: "self-fix jobs don't run in local tests; use pnpm fakecord",
+      post_fix: "posting fixes for approval doesn't run in local tests; use pnpm fakecord",
     };
     return Promise.resolve(results[name] ?? `unknown tool: ${name}`);
   },

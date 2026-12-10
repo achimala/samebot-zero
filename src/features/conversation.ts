@@ -18,6 +18,9 @@ import { DiscordTools } from "../brain/discord-tools";
 import { formatBrainInput } from "../brain/input";
 import { SELF_FIX_BUDGET_CENTS } from "../brain/config";
 import { SelfFixJobs } from "../selffix/jobs";
+import { FileFixStore, PostgresFixStore } from "../selffix/fix-store";
+import { GitHub } from "../selffix/github";
+import { FixShipping } from "../selffix/ship";
 import {
   shouldConvertToAphorism,
   convertToAphorism,
@@ -53,6 +56,7 @@ export class ConversationFeature implements Feature {
   private responseDecision!: ResponseDecision;
   private tools!: DiscordTools;
   selfFix!: SelfFixJobs;
+  ship!: FixShipping;
   /** Only announce a restart when the previous run crashed, not on deploys. */
   private announceStartup = false;
   /** Per-channel promise chains so messages in a channel are handled in order. */
@@ -134,9 +138,21 @@ export class ConversationFeature implements Feature {
       budgetCents: SELF_FIX_BUDGET_CENTS,
       canChangeCode: !!context.config.githubToken || context.config.testMode === true,
     });
+    this.ship = new FixShipping({
+      discord: context.discord,
+      github: shippingGitHub(context),
+      store: context.config.testMode
+        ? new FileFixStore(process.env.SELF_FIXES_FILE ?? ".fakecord/self-fixes.json")
+        : new PostgresFixStore(context.config.supabaseDbConnectionUri),
+      jobs: this.selfFix,
+      approverIds: new Set(context.config.approverIds ?? []),
+      ...(process.env.RENDER_GIT_COMMIT && { deployedCommit: process.env.RENDER_GIT_COMMIT }),
+      logger: context.logger,
+    });
     this.tools = new DiscordTools({
       logs: context.renderLogs,
       selfFix: this.selfFix,
+      ship: this.ship,
       adapter: this.adapter,
       image: context.image,
       llm: context.llm,
@@ -158,6 +174,9 @@ export class ConversationFeature implements Feature {
         logger: context.logger,
       });
       this.enqueue(context.config.mainChannelId, () => this.handleStartup());
+      void this.ship.announceDeploy().catch((error: unknown) => {
+        context.logger.warn({ err: error }, "Couldn't announce deployed self-fixes");
+      });
     });
 
     context.discord.on("messageCreate", (message) => {
@@ -167,6 +186,9 @@ export class ConversationFeature implements Feature {
     });
 
     context.discord.on("interactionCreate", (interaction) => {
+      if (this.ship.handle(interaction)) {
+        return;
+      }
       if (!interaction.isChatInputCommand()) {
         return;
       }
@@ -200,6 +222,9 @@ export class ConversationFeature implements Feature {
     }
     // A self-fix job's thread belongs to the job: messages for samebot there go to it.
     if (message.channel.isThread() && (await this.selfFix.isJobThread(message.channelId))) {
+      if (await this.ship.takeFeedback(message)) {
+        return;
+      }
       if (this.isForSamebot(message)) {
         await this.selfFix.forward(message);
       }
@@ -546,4 +571,16 @@ export class ConversationFeature implements Feature {
       }
     }
   }
+}
+
+/**
+ * The GitHub client the Merge and Revert buttons use: samebot's own token in
+ * prod. A test run uses fakecord's fake GitHub, never the real one.
+ */
+function shippingGitHub(context: RuntimeContext): GitHub | null {
+  const { githubToken, testMode } = context.config;
+  if (testMode) {
+    return process.env.GITHUB_API_URL ? new GitHub(githubToken || "fakecord", context.logger) : null;
+  }
+  return githubToken ? new GitHub(githubToken, context.logger) : null;
 }

@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { ScriptedBrain, type BrainScript } from "./brain";
 import { FakeDiscord, type FakeMessage } from "./discord";
 import { FakeGateway } from "./gateway";
+import { FakeGitHub, type FakeGitHubOptions } from "./github";
 import { FakeRest } from "./rest";
 import { snowflake } from "./snowflake";
 import { Trace } from "./trace";
@@ -18,6 +19,8 @@ export interface FakecordOptions {
   decisions?: Record<string, number>;
   /** Lines the fake Render API returns for samebot's prod logs. */
   renderLogs?: FakeRenderLog[];
+  /** PRs the fake GitHub API (for the Merge and Revert buttons) knows. */
+  github?: FakeGitHubOptions;
   botId?: string;
   guildId?: string;
   mainChannelId?: string;
@@ -48,6 +51,7 @@ export class Fakecord {
   gateway!: FakeGateway;
   rest!: FakeRest;
   brain: ScriptedBrain;
+  github: FakeGitHub;
   private server: Server | undefined;
   private lastActivityAt = Date.now();
   private inFlight = 0;
@@ -59,6 +63,7 @@ export class Fakecord {
   constructor(private readonly options: FakecordOptions = {}) {
     this.trace = new Trace(options.tracePath);
     this.brain = new ScriptedBrain(options.brainScript ?? {}, this.trace, () => this.touch());
+    this.github = new FakeGitHub(options.github ?? {}, this.trace);
     this.decisions = options.decisions ?? {};
     this.latency = options.latency ?? {};
   }
@@ -225,6 +230,12 @@ export class Fakecord {
     if (ref === "last") {
       return list.at(-1)?.id ?? "";
     }
+    if (ref.startsWith("button:")) {
+      // The newest message carrying a button with this custom id.
+      const customId = ref.slice("button:".length);
+      const withButton = list.filter((message) => JSON.stringify(message.components).includes(JSON.stringify(customId))).at(-1);
+      return withButton?.id ?? list.filter((message) => message.author.bot).at(-1)?.id ?? "";
+    }
     if (ref === "last-bot") {
       return list.filter((message) => message.author.bot).at(-1)?.id ?? "";
     }
@@ -301,6 +312,18 @@ export class Fakecord {
         if (!handled) {
           this.unknown("anthropic", request.method ?? "GET", path);
           json(response, 404, { type: "error", error: { type: "not_found_error", message: "fakecord: unknown route" } });
+        }
+      } else if (path.startsWith("/github/")) {
+        const method = request.method ?? "GET";
+        const answer = this.github.handle(method, path.slice("/github".length), url.searchParams, body);
+        this.trace.record("github", { method, path: path.slice("/github".length), status: answer?.status ?? 404 });
+        if (!answer) {
+          this.unknown("github", method, path);
+          json(response, 404, { message: "fakecord: unknown GitHub route" });
+        } else if (answer.raw) {
+          response.writeHead(answer.status, { "content-type": "application/octet-stream" }).end(answer.raw);
+        } else {
+          json(response, answer.status, answer.body);
         }
       } else if (path.startsWith("/render/v1/")) {
         this.answerRender(path.slice("/render/v1".length), url.searchParams, response);

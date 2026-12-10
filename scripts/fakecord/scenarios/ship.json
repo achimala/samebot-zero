@@ -1,0 +1,97 @@
+{
+  "name": "ship",
+  "description": "A self-fix job posts its PR for approval. bob isn't an approver; alice is. Merge is refused while CI runs, alice requests changes and the job revises, then CI passes, alice merges, samebot redeploys and says it's back with a Revert button, and alice reverts.",
+  "approvers": ["alice"],
+  "github": {
+    "pulls": [
+      {
+        "number": 101,
+        "title": "Stop typing before replying",
+        "branch": "samebot/fix-typing-after-reply",
+        "checks": "pending",
+        "files": {
+          "docs/recordings/typing-after-reply/after/replay.gif": "../../../docs/recordings/typing-after-reply/after/replay.gif",
+          "docs/self-fix/ship-flow.png": "../../../docs/self-fix/ship-flow.png"
+        }
+      }
+    ]
+  },
+  "brain": {
+    "replies": [
+      {
+        "match": "changes requested on PR #101",
+        "steps": [
+          { "delay": 600 },
+          { "say": "ok, shortening the test's wait and re-recording on the same branch." },
+          { "workflow": "self-fix: revise #101", "ms": 1500 },
+          {
+            "tool": "post_fix",
+            "input": {
+              "pr_number": 101,
+              "summary": "updated: the scenario waits 12s instead of 20s. still 10.0s of typing after a reply before, 0.0s after.",
+              "clip": "docs/recordings/typing-after-reply/after/replay.gif"
+            }
+          }
+        ]
+      },
+      {
+        "match": "you're a self-fix job",
+        "steps": [
+          { "delay": 500 },
+          { "say": "on it. reproducing with slow typing requests." },
+          { "workflow": "self-fix: typing lingers after replies", "ms": 2000 },
+          {
+            "tool": "post_fix",
+            "input": {
+              "pr_number": 101,
+              "summary": "typing kept showing for 10s after replies: a typing refresh still in flight landed after the message. now typing stops and the refresh is awaited before posting. before 10.0s of typing after a reply, after 0.0s.",
+              "clip": "docs/recordings/typing-after-reply/after/replay.gif",
+              "diagram": "docs/self-fix/ship-flow.png"
+            }
+          }
+        ]
+      },
+      {
+        "match": "fix",
+        "steps": [
+          { "delay": 300 },
+          { "tool": "start_self_fix", "input": { "request": "typing indicator lingers after replies", "message_id": "$trigger" } },
+          { "say": "on it, see the thread." }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    { "say": "samebot you keep showing typing after you reply, can you fix that", "as": "alice" },
+    { "waitIdle": { "quiet": 3000 } },
+    { "mark": "the job posts PR #101 for approval" },
+    { "expect": { "message": { "from": "samebot", "contains": "#101", "channel": "fix: typing indicator lingers after replies" } } },
+
+    { "click": "selffix:merge:101", "as": "bob", "channel": "fix: typing indicator lingers after replies" },
+    { "waitIdle": { "quiet": 1000 } },
+    { "click": "selffix:merge:101", "as": "alice", "channel": "fix: typing indicator lingers after replies" },
+    { "waitIdle": { "quiet": 1000 } },
+    { "expect": { "message": { "from": "samebot", "contains": "checks are still running", "channel": "fix: typing indicator lingers after replies" } } },
+
+    { "click": "selffix:changes:101", "as": "alice", "channel": "fix: typing indicator lingers after replies" },
+    { "waitIdle": { "quiet": 1000 } },
+    { "say": "the test waits 20s, make it shorter", "as": "alice", "channel": "fix: typing indicator lingers after replies" },
+    { "waitIdle": { "quiet": 3000 } },
+    { "expect": { "message": { "from": "samebot", "contains": "updated:", "channel": "fix: typing indicator lingers after replies" } } },
+
+    { "checks": "success", "pr": 101 },
+    { "click": "selffix:merge:101", "as": "alice", "channel": "fix: typing indicator lingers after replies" },
+    { "waitIdle": { "quiet": 1500 } },
+    { "expect": { "message": { "from": "samebot", "contains": "merged #101", "channel": "fix: typing indicator lingers after replies" } } },
+
+    { "restart": "deploy" },
+    { "waitIdle": { "quiet": 1500 } },
+    { "expect": { "message": { "from": "samebot", "contains": "back on", "channel": "fix: typing indicator lingers after replies" } } },
+
+    { "click": "selffix:revert:101", "as": "bob", "channel": "fix: typing indicator lingers after replies" },
+    { "waitIdle": { "quiet": 1000 } },
+    { "click": "selffix:revert:101", "as": "alice", "channel": "fix: typing indicator lingers after replies" },
+    { "waitIdle": { "quiet": 1500 } },
+    { "expect": { "message": { "from": "samebot", "contains": "reverted #101", "channel": "fix: typing indicator lingers after replies" } } }
+  ]
+}
