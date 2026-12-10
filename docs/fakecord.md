@@ -6,7 +6,7 @@ try a change, reproduce a bug, or record what samebot does, without a Discord
 server, a bot token or prod.
 
 ```bash
-pnpm fakecord run scripts/fakecord/scenarios/hello.json --record fakecord-out/hello
+pnpm fakecord run fakecord-out/hello/scenario.json --record fakecord-out/hello
 ```
 
 That starts fakecord, starts samebot against it, plays the scenario, and
@@ -56,6 +56,11 @@ same every time) and encodes with ffmpeg, or `gif-encoder-2` if there's no
 ffmpeg (GIF only). It needs Playwright with Chromium; the project's, or a
 global install (`npm i -g playwright && npx playwright install chromium`).
 Long recordings are sped up to fit 30s unless you pass `--speed`.
+
+Scenarios and recordings are evidence for a PR, not tests: they aren't
+checked in and nothing runs them later. Write the scenario for the change in
+hand under `fakecord-out/` (gitignored), record it before and after the change,
+and put the recordings in the PR.
 
 ## Driving it by hand (or from an agent)
 
@@ -126,7 +131,7 @@ case-insensitive regex) matches the message samebot was called for is played.
         { "tool": "react", "input": { "message_id": "$trigger", "emoji": "👀" } },
         { "tool": "generate_image", "input": { "prompt": "a red cube" } },
         { "say": "there." },
-        { "file": "../fixtures/red.png", "name": "also.png" }
+        { "file": "cube.png", "name": "also.png" }
       ]
     },
     { "steps": [{ "delay": 1500 }, { "say": "no." }] }
