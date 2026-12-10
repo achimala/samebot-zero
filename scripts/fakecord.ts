@@ -17,6 +17,7 @@
  *   pnpm fakecord replay <out-dir|trace.jsonl> [--out replay.html]   self-contained HTML replay
  *   pnpm fakecord summary <out-dir|trace.jsonl> [--json]             typing/message numbers to check
  *   pnpm fakecord render <out-dir|replay.html> [--gif out.gif] [--mp4 out.mp4] [--fps 10] [--speed 1]
+ *   pnpm fakecord snapshot <diagram.svg|page.html> <out.png>          screenshot a file (diagrams for PRs)
  *   pnpm fakecord publish <pr-number> <out-dir> [<out-dir> ...]
  *       push recordings to the never-merged `recordings` branch and print markdown for the PR
  *
@@ -29,7 +30,7 @@ import { parseArgs } from "node:util";
 import type { BrainScript } from "../src/fakecord/brain";
 import { startBot, stopBot, type BrainMode } from "../src/fakecord/bot";
 import { publishRecordings } from "../src/fakecord/publish";
-import { renderReplay } from "../src/fakecord/render";
+import { renderReplay, snapshot } from "../src/fakecord/render";
 import { buildReplayHtml } from "../src/fakecord/replay";
 import { loadScenario, runScenario } from "../src/fakecord/scenario";
 import { formatSummary, readTrace, summarize } from "../src/fakecord/summary";
@@ -303,6 +304,15 @@ async function main() {
       console.log(formatSummary(summarize(readTrace(tracePath))));
       console.log(`replay: ${out}`);
       await renderIfAsked(out);
+      return;
+    }
+    case "snapshot": {
+      const [input, output] = args;
+      if (!input || !output) {
+        throw new Error("usage: fakecord snapshot <diagram.svg|page.html> <out.png>");
+      }
+      await snapshot(input, output);
+      console.log(output);
       return;
     }
     case "summary": {

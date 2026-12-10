@@ -236,7 +236,8 @@ const TEMPLATE = String.raw`<!DOCTYPE html>
   .messages { flex: 1; overflow-y: auto; padding: 16px 0 8px; }
   .msg { display: grid; grid-template-columns: 56px 1fr; padding: 2px 16px 2px 0; margin-top: 14px; }
   .msg.cont { margin-top: 0; }
-  .msg.cont .avatar, .msg.cont .head { display: none; }
+  .msg.cont .head { display: none; }
+  .msg.cont .avatar { visibility: hidden; height: 0; }
   .msg.fresh { animation: flash 1.2s ease-out; }
   @keyframes flash { from { background: rgba(88,101,242,.18); } to { background: transparent; } }
   .avatar { width: 40px; height: 40px; border-radius: 50%; margin-left: 16px; display: grid; place-items: center;
@@ -418,8 +419,11 @@ function draw() {
   const key = channel + ":" + list.map((m) => m.id + "/" + m.states.filter((s) => s.t <= t).length + "/" + m.reactions.filter((r) => r.t <= t).length).join(",");
   if (key !== last) {
     last = key;
-    $("messages").innerHTML = list.map((m, i) => renderMessage(m, list[i - 1], t)).join("");
-    $("messages").scrollTop = $("messages").scrollHeight;
+    const box = $("messages");
+    box.innerHTML = list.map((m, i) => renderMessage(m, list[i - 1], t)).join("");
+    box.scrollTop = box.scrollHeight;
+    // Images decode after layout; keep the newest message in view.
+    for (const img of box.querySelectorAll("img")) if (!img.complete) img.onload = () => { box.scrollTop = box.scrollHeight; };
   }
   const typing = DATA.typing.filter((ty) => ty.channelId === channel && ty.start <= t && t < ty.end);
   const lastBot = list.filter((m) => m.author.bot).at(-1);

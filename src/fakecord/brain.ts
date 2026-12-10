@@ -146,7 +146,7 @@ export class ScriptedBrain {
         files: [],
       };
       this.sessions.set(session.id, session);
-      this.trace.record("brain.session", { sessionId: session.id, title: session.title });
+      this.trace.record("brain.session", { sessionId: session.id, title: session.title, budget: body.budget, resources: body.resources, vaults: body.vault_ids });
       return send(this.sessionPayload(session));
     }
     if (method === "GET" && (match = /^\/v1\/sessions\/([^/]+)$/.exec(path))) {

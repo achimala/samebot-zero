@@ -25,6 +25,7 @@ import { HonchoMemoryService } from "./memory/service";
 import { Brain } from "./brain/brain";
 import { FileSessionStore, PostgresSessionStore } from "./brain/session-store";
 import { OfflineMemoryService } from "./memory/offline";
+import { RenderLogs } from "./selffix/render-logs";
 import { SupabaseScrapbookStore } from "./scrapbook/supabase-store";
 import { ScrapbookService } from "./scrapbook/service";
 
@@ -66,10 +67,7 @@ async function main() {
     config.testMode
       ? new FileSessionStore(process.env.BRAIN_SESSIONS_FILE ?? ".fakecord/brain-sessions.json")
       : new PostgresSessionStore(config.supabaseDbConnectionUri),
-    {
-      ...(config.githubToken && { githubToken: config.githubToken }),
-      ...(config.renderApiKey && { renderApiKey: config.renderApiKey }),
-    },
+    { ...(config.githubToken && { githubToken: config.githubToken }) },
     logger,
   );
 
@@ -86,6 +84,7 @@ async function main() {
     scrapbook: scrapbookService,
     conversation: conversationFeature,
     brain,
+    renderLogs: new RenderLogs(config.renderApiKey, logger),
     customEmoji: gateway.getCustomEmoji(),
   };
 

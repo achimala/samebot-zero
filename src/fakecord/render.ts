@@ -26,6 +26,7 @@ interface Playwright {
     launch(options?: Record<string, unknown>): Promise<{
       newPage(options?: Record<string, unknown>): Promise<{
         goto(url: string): Promise<unknown>;
+        setContent(html: string): Promise<unknown>;
         evaluate<T>(fn: (arg: number) => T, arg: number): Promise<T>;
         evaluate<T>(fn: () => T): Promise<T>;
         screenshot(options?: Record<string, unknown>): Promise<Buffer>;
@@ -87,8 +88,11 @@ export async function renderReplay(htmlPath: string, options: RenderOptions) {
     const step = (1000 / fps) * speed;
     let index = 0;
     for (let t = from; t <= to + step; t += step) {
-      await page.evaluate((time) => {
+      await page.evaluate(async (time) => {
         (window as unknown as { setTime: (ms: number) => void }).setTime(time);
+        await Promise.all([...document.images].map((img) => img.decode().catch(() => undefined)));
+        const box = document.getElementById("messages");
+        if (box) box.scrollTop = box.scrollHeight;
       }, Math.min(t, to));
       writeFileSync(join(frames, `${String(index++).padStart(5, "0")}.png`), await page.screenshot({ type: "png" }));
     }
@@ -144,4 +148,28 @@ async function gifWithoutFfmpeg(framesDir: string, out: string, fps: number) {
   }
   encoder.finish();
   writeFileSync(resolve(out), encoder.out.getData());
+}
+
+/** Screenshots an HTML or SVG file to a PNG (e.g. a diagram for a PR), sized to its content. */
+export async function snapshot(inputPath: string, outPath: string, width = 1200) {
+  const playwright = await loadPlaywright();
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width, height: 800 }, deviceScaleFactor: 2 });
+    if (inputPath.toLowerCase().endsWith(".svg")) {
+      // A bare SVG document never finishes a full-page screenshot; wrap it.
+      const svg = readFileSync(resolve(inputPath), "utf8");
+      await page.setContent(`<!DOCTYPE html><html><body style="margin:0;background:#fff;display:inline-block">${svg}</body></html>`);
+    } else {
+      await page.goto(pathToFileURL(resolve(inputPath)).href);
+    }
+    const size = await page.evaluate(() => {
+      const box = (document.body.firstElementChild ?? document.body).getBoundingClientRect();
+      return { width: Math.ceil(box.right), height: Math.ceil(Math.max(box.bottom, document.body.scrollHeight)) };
+    });
+    const clip = { x: 0, y: 0, width: Math.min(size.width, width), height: size.height };
+    writeFileSync(resolve(outPath), await page.screenshot({ type: "png", fullPage: true, clip }));
+  } finally {
+    await browser.close();
+  }
 }

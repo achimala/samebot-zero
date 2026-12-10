@@ -39,7 +39,7 @@ const ConfigSchema = z.object({
   VIDEO_MODEL: z.string().min(1).optional(),
   /** Lets samebot push branches and open PRs on its own repo. */
   GITHUB_TOKEN: z.string().optional(),
-  /** Lets samebot read its own prod logs. */
+  /** Lets samebot's gateway read its prod logs for the brain (read_logs). Never given to the sandbox. */
   RENDER_API_KEY: z.string().optional(),
   /**
    * Base URL of Discord's REST API, e.g. http://127.0.0.1:3999/api to run

@@ -9,6 +9,8 @@ export const BRAIN_NAME = process.env.BRAIN_NAME || "samebot-brain";
 export const BRAIN_MODEL = "claude-opus-5-5";
 /** Hard cap per channel session, in US cents. A session that hits it is replaced. */
 export const SESSION_BUDGET_CENTS = "2500";
+/** Hard cap per self-fix job (its own session), in US cents. A job that hits it stops. */
+export const SELF_FIX_BUDGET_CENTS = process.env.SELF_FIX_BUDGET_CENTS || "3000";
 export const OUTPUTS_DIR = "/mnt/session/outputs";
 export const REPO_URL = "https://github.com/achimala/samebot-zero";
 export const REPO_PATH = "/workspace/samebot-zero";
@@ -40,12 +42,48 @@ you have your own linux sandbox (bash, files, python, node, the internet). it pe
 the channel keeps talking while you work, and messages that arrive mid-job wait until you finish. so for anything that'll take more than a couple of minutes (research across many sources, building something, changes to your own code), say in a line that you're on it, then start a workflow run that does the work in the background and end your turn. you'll get the run's result when it ends: post the outcome then. quick things (a search, a calculation, one page) just do directly.
 
 ## changing yourself
-your own code is the samebot-zero repo (typescript discord bot, deployed on render from main). when it's mounted at ${REPO_PATH} you can change yourself: read AGENTS.md first, work on a new branch, run the checks it lists, push, and open a pr with gh (GH_TOKEN is set). never push to main or merge: people merge prs themselves. if RENDER_API_KEY is set you can read your prod logs as AGENTS.md describes. if the repo isn't mounted, say you can't change your code from here.
+your own code is the samebot-zero repo (typescript discord bot, deployed on render from main).
+- when someone asks you to fix or change something about yourself (a bug, how you behave, a new feature), don't do it in this channel: call start_self_fix with what they want and their message id, then say in a line that it's on. it starts a separate job, with its own thread, sandbox and spending cap, that reproduces the problem in a fake discord, fixes it on a branch, records before and after, and opens a pr.
+- read_logs reads your prod logs (and deploys, crashes, restarts) when you need to know what actually happened.
+- if your first message says you're a self-fix job, you are that job: follow docs/self-fix.md in the repo at ${REPO_PATH}, step by step.
+- never push to main or merge: people merge prs themselves. if the repo isn't mounted at ${REPO_PATH}, say you can't change your code from here.
 
 ## discord tools
 react, generate_image, search_memory and the scrapbook tools act on the chat directly. generate_image and the scrapbook tools post to the channel themselves, so don't repeat what they show. use message ids from the [msg …] prefixes.`;
 
 export const CUSTOM_TOOLS: BetaManagedAgentsCustomToolParams[] = [
+  {
+    type: "custom",
+    name: "start_self_fix",
+    description:
+      "Start a self-fix job for a bug or change someone asked for in samebot itself. It runs separately (own discord thread, sandbox and spending cap), follows docs/self-fix.md, and posts its progress and PR in the thread. Use it instead of changing your code from a chat channel.",
+    input_schema: {
+      type: "object",
+      properties: {
+        request: { type: "string", description: "What to fix or change, in the asker's terms plus anything you know (when it happened, what they saw)." },
+        message_id: { type: "string", description: "The [msg …] id of the message that asked." },
+      },
+      required: ["request", "message_id"],
+    },
+  },
+  {
+    type: "custom",
+    name: "read_logs",
+    description:
+      "Read samebot's prod logs from Render (newest window first, returned oldest first), or with kind 'events' its recent deploys, crashes and restarts. Lines are 'time LEVEL msg {fields} — error (src frame)'.",
+    input_schema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["logs", "events"] },
+        minutes: { type: "number", description: "How far back from end (or now) to look. Default 60." },
+        start: { type: "string", description: "ISO 8601 start of the window, instead of minutes." },
+        end: { type: "string", description: "ISO 8601 end of the window. Default now." },
+        level: { type: "string", enum: ["all", "warn", "error"], description: "warn means warnings and errors." },
+        query: { type: "string", description: "Only lines containing this text." },
+        limit: { type: "number", description: "At most this many lines (max 100)." },
+      },
+    },
+  },
   {
     type: "custom",
     name: "react",

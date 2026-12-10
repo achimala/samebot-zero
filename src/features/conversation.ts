@@ -16,6 +16,8 @@ import { DiscordAdapter } from "../adapters/discord";
 import type { ChannelIO } from "../brain/brain";
 import { DiscordTools } from "../brain/discord-tools";
 import { formatBrainInput } from "../brain/input";
+import { SELF_FIX_BUDGET_CENTS } from "../brain/config";
+import { SelfFixJobs } from "../selffix/jobs";
 import {
   shouldConvertToAphorism,
   convertToAphorism,
@@ -50,6 +52,7 @@ export class ConversationFeature implements Feature {
   private adapter!: DiscordAdapter;
   private responseDecision!: ResponseDecision;
   private tools!: DiscordTools;
+  selfFix!: SelfFixJobs;
   /** Only announce a restart when the previous run crashed, not on deploys. */
   private announceStartup = false;
   /** Per-channel promise chains so messages in a channel are handled in order. */
@@ -121,7 +124,19 @@ export class ConversationFeature implements Feature {
     );
 
     this.agent = new Agent(context.llm, context.logger, context.customEmoji);
+    this.selfFix = new SelfFixJobs({
+      brain: context.brain,
+      discord: context.discord,
+      adapter: this.adapter,
+      runTool: (name, input, channelId) =>
+        this.tools.run(name, input, { history: [], isDm: false, channelId }),
+      logger: context.logger,
+      budgetCents: SELF_FIX_BUDGET_CENTS,
+      canChangeCode: !!context.config.githubToken || context.config.testMode === true,
+    });
     this.tools = new DiscordTools({
+      logs: context.renderLogs,
+      selfFix: this.selfFix,
       adapter: this.adapter,
       image: context.image,
       llm: context.llm,
@@ -181,6 +196,13 @@ export class ConversationFeature implements Feature {
       return;
     }
     if (!message.inGuild() && !message.channel.isDMBased()) {
+      return;
+    }
+    // A self-fix job's thread belongs to the job: messages for samebot there go to it.
+    if (message.channel.isThread() && (await this.selfFix.isJobThread(message.channelId))) {
+      if (this.isForSamebot(message)) {
+        await this.selfFix.forward(message);
+      }
       return;
     }
 
@@ -244,6 +266,13 @@ export class ConversationFeature implements Feature {
     }
 
     await this.askBrain(context, message.id);
+  }
+
+  private isForSamebot(message: Message) {
+    return (
+      message.content.toLowerCase().includes("samebot") ||
+      (this.botUserId !== undefined && message.mentions.users.has(this.botUserId))
+    );
   }
 
   /** Passes the messages the brain hasn't seen yet to the channel's session. */

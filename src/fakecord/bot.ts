@@ -62,7 +62,9 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
     BRAIN_NAME: brainName,
     BRAIN_SESSIONS_FILE: join(botDir, ".fakecord", `brain-sessions-${options.brain}.json`),
     GITHUB_TOKEN: "",
-    RENDER_API_KEY: "",
+    // read_logs reads fakecord's fake Render API, never prod's.
+    RENDER_API_KEY: "fakecord",
+    RENDER_API_URL: `${fakecord.url}/render/v1`,
     OPENROUTER_API_KEY: keys.openRouter ?? "fakecord",
     GOOGLE_API_KEY: keys.google ?? "fakecord",
     LOG_LEVEL: options.logLevel ?? "info",
