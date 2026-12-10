@@ -7,6 +7,8 @@ import type { ScrapbookService } from "../scrapbook/service";
 import type { ScrapbookMemory } from "../scrapbook/store";
 import { ASPECT_RATIOS, fetchImageAsBase64, type AspectRatio, type ImageService } from "../image";
 import { writeScrapbookImagePrompt } from "../scrapbook/image-prompt";
+import type { SelfFixJobs } from "../selffix/jobs";
+import type { ReadLogsInput, RenderLogs } from "../selffix/render-logs";
 
 const MAX_REFERENCE_IMAGE_MESSAGES = 4;
 
@@ -17,6 +19,8 @@ export interface DiscordToolDeps {
   memory: HonchoMemoryService;
   scrapbook: ScrapbookService;
   logger: Logger;
+  logs?: RenderLogs;
+  selfFix?: SelfFixJobs;
 }
 
 /** The brain's custom tools, carried out against the Discord channel it's talking in. */
@@ -36,9 +40,30 @@ export class DiscordTools {
         return this.searchMemory(text("query"), context);
       case "scrapbook":
         return this.scrapbook(context.channelId, text("action"), text("query"));
+      case "read_logs":
+        return this.deps.logs?.read(input as ReadLogsInput) ?? Promise.resolve("reading logs isn't set up here");
+      case "start_self_fix":
+        return this.startSelfFix(context, text("request"), text("message_id"));
       default:
         return Promise.resolve(`unknown tool: ${name}`);
     }
+  }
+
+  private async startSelfFix(context: AgentContext, request: string, messageId: string) {
+    if (!this.deps.selfFix) {
+      return "self-fix jobs aren't set up here";
+    }
+    if (!request) {
+      return "say what to fix in request";
+    }
+    const asked = context.history.find((message) => message.id === messageId);
+    return this.deps.selfFix.start({
+      channelId: context.channelId,
+      messageId,
+      request,
+      requester: asked?.author ?? "someone",
+      history: context.history,
+    });
   }
 
   private async react(channelId: string, messageId: string, emojiInput: string) {

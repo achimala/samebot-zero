@@ -152,6 +152,7 @@ to the scenario file.
   "latency": { "typing": 400 },
   "decisions": { "should_respond": 0.9 },
   "brain": { "replies": [] },
+  "renderLogs": [{ "minutesAgo": 5, "level": 50, "msg": "Failed to send message", "err": "Missing Access" }],
   "channel": "general",
   "as": "alice",
   "steps": [
@@ -187,6 +188,8 @@ to the scenario file.
   route before it's handled, so the effect lands late, like a slow network.
   Keys are route names (`typing`, `message.create`, `message.edit`,
   `reaction.add`, `messages.list`, ...), a prefix (`message`), or `*`.
+- **Render**: `read_logs` reads a fake Render API that serves the scenario's
+  `renderLogs`, never prod's.
 - **Unknown routes** are answered with a 404, printed in red on stderr, kept in
   `fakecord state` and `result.json`, and recorded in the trace. When samebot
   starts using a new endpoint, that's how you find out.

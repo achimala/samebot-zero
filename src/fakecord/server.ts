@@ -16,9 +16,19 @@ export interface FakecordOptions {
   brainScript?: BrainScript;
   /** Probability answered for each decisions question, by name. Default 0 (fail closed). */
   decisions?: Record<string, number>;
+  /** Lines the fake Render API returns for samebot's prod logs. */
+  renderLogs?: FakeRenderLog[];
   botId?: string;
   guildId?: string;
   mainChannelId?: string;
+}
+
+export interface FakeRenderLog {
+  /** How long before the request the line was logged. */
+  minutesAgo?: number;
+  level?: number;
+  msg: string;
+  err?: string;
 }
 
 export const DEFAULT_IDS = {
@@ -292,6 +302,8 @@ export class Fakecord {
           this.unknown("anthropic", request.method ?? "GET", path);
           json(response, 404, { type: "error", error: { type: "not_found_error", message: "fakecord: unknown route" } });
         }
+      } else if (path.startsWith("/render/v1/")) {
+        this.answerRender(path.slice("/render/v1".length), url.searchParams, response);
       } else if (path === "/decisions") {
         this.answerDecisions(body, response);
       } else if (path.startsWith("/supabase/")) {
@@ -357,6 +369,36 @@ export class Fakecord {
     this.unknownRoutes.push(line);
     this.trace.record("unknown-route", { area, method, path });
     console.error(`\x1b[41m\x1b[97m[fakecord] UNKNOWN ${area.toUpperCase()} ROUTE: ${line}\x1b[0m`);
+  }
+
+  /** Render's logs and events endpoints, from the scenario's renderLogs. */
+  private answerRender(path: string, query: URLSearchParams, response: ServerResponse) {
+    this.trace.record("render", { path, query: Object.fromEntries(query) });
+    const now = Date.now();
+    if (path === "/logs") {
+      const levels = query.getAll("level");
+      const logs = (this.options.renderLogs ?? [])
+        .map((line, index) => {
+          const level = line.level ?? 30;
+          const name = level >= 50 ? "error" : level >= 40 ? "warn" : "info";
+          return {
+            id: `log-${index}`,
+            timestamp: new Date(now - (line.minutesAgo ?? 1) * 60_000).toISOString(),
+            labels: [{ name: "level", value: name }],
+            message: JSON.stringify({ level, msg: line.msg, ...(line.err && { err: { message: line.err } }) }),
+            name,
+          };
+        })
+        .filter((log) => levels.length === 0 || levels.includes(log.name))
+        .map(({ name: _name, ...log }) => log)
+        .reverse();
+      json(response, 200, { hasMore: false, logs });
+    } else if (/^\/services\/[^/]+\/events$/.test(path)) {
+      json(response, 200, [{ event: { id: "evt-1", timestamp: new Date(now - 3_600_000).toISOString(), type: "deploy_ended", details: { status: "succeeded" } } }]);
+    } else {
+      this.unknown("render", "GET", path);
+      json(response, 404, { message: "fakecord: unknown Render route" });
+    }
   }
 
   private answerDecisions(body: Buffer, response: ServerResponse) {

@@ -5,7 +5,7 @@ import type { BrainScript } from "./brain";
 import { startBot, stopBot, type BrainMode } from "./bot";
 import { buildReplayHtml } from "./replay";
 import { formatSummary, summarize, type TraceSummary } from "./summary";
-import { Fakecord } from "./server";
+import { Fakecord, type FakeRenderLog } from "./server";
 
 /** Who says what, where. channel and as default to the scenario's. */
 export type ScenarioStep =
@@ -38,6 +38,8 @@ export interface Scenario {
   brain?: BrainScript;
   /** Decision probabilities by question name (should_respond, should_react, ...). */
   decisions?: Record<string, number>;
+  /** What samebot's read_logs sees as its prod logs. */
+  renderLogs?: FakeRenderLog[];
   channel?: string;
   as?: string;
   steps: ScenarioStep[];
@@ -100,6 +102,7 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     ...(scenario.latency && { latency: scenario.latency }),
     ...(scenario.brain && { brainScript: scenario.brain }),
     ...(scenario.decisions && { decisions: scenario.decisions }),
+    ...(scenario.renderLogs && { renderLogs: scenario.renderLogs }),
   });
   await fakecord.start();
   fakecord.trace.record("scenario.start", { name: scenario.name, description: scenario.description, latency: scenario.latency ?? {} });

@@ -18,9 +18,23 @@ const TYPING_INTERVAL_MS = 8000;
 const TYPING_TIMEOUT_MS = 3 * 60_000;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
+/**
+ * Secrets the sandbox can use without seeing them. Render's key is not one of
+ * them: Render keys can't be limited to reading, so the gateway reads logs for
+ * the brain instead (the read_logs tool).
+ */
 export interface BrainSecrets {
   githubToken?: string;
-  renderApiKey?: string;
+}
+
+/** Credentials earlier versions put in the vault that must not be there any more. */
+const RETIRED_SECRETS = ["RENDER_API_KEY"];
+
+export interface SessionOptions {
+  /** Spending cap in US cents; default SESSION_BUDGET_CENTS. */
+  budgetCents?: string;
+  /** What to do when the cap is hit: start a fresh session (chat channels) or stop (jobs). */
+  onBudget?: "replace" | "stop";
 }
 
 export interface OutputFile {
@@ -91,10 +105,10 @@ export class Brain {
   }
 
   /** Sends text to the channel's session, creating the session if needed. */
-  async send(channelKey: string, title: string, text: string, io: ChannelIO) {
+  async send(channelKey: string, title: string, text: string, io: ChannelIO, options: SessionOptions = {}) {
     let session = this.sessions.get(channelKey);
     if (!session) {
-      session = new ChannelSession(this, channelKey, title, io, this.logger);
+      session = new ChannelSession(this, channelKey, title, io, this.logger, options);
       this.sessions.set(channelKey, session);
     }
     await session.send(text);
@@ -104,7 +118,7 @@ export class Brain {
     return this.store.get(channelKey);
   }
 
-  async createSession(channelKey: string, title: string): Promise<string> {
+  async createSession(channelKey: string, title: string, budgetCents = SESSION_BUDGET_CENTS): Promise<string> {
     const { agentId, environmentId, memoryStoreId, vaultId } = await this.ensureSetup();
     const session = await this.client.beta.sessions.create({
       agent: agentId,
@@ -112,7 +126,7 @@ export class Brain {
       title: `${BRAIN_NAME}: ${title}`,
       budget: {
         type: "limit",
-        max_list_cost: { amount: SESSION_BUDGET_CENTS, currency: "USD" },
+        max_list_cost: { amount: budgetCents, currency: "USD" },
       },
       ...(vaultId && { vault_ids: [vaultId] }),
       resources: [
@@ -232,15 +246,7 @@ export class Brain {
         value: this.secrets.githubToken,
         hosts: ["api.github.com", "github.com", "uploads.github.com"],
       },
-      this.secrets.renderApiKey && {
-        name: "RENDER_API_KEY",
-        value: this.secrets.renderApiKey,
-        hosts: ["api.render.com"],
-      },
     ].filter((secret) => !!secret);
-    if (wanted.length === 0) {
-      return null;
-    }
 
     let vault;
     for await (const candidate of this.client.beta.vaults.list()) {
@@ -249,6 +255,9 @@ export class Brain {
         break;
       }
     }
+    if (!vault && wanted.length === 0) {
+      return null;
+    }
     vault ??= await this.client.beta.vaults.create({ display_name: BRAIN_NAME });
 
     const existing = new Map<string, string>();
@@ -256,6 +265,19 @@ export class Brain {
       if (credential.auth.type === "environment_variable") {
         existing.set(credential.auth.secret_name, credential.id);
       }
+    }
+    // Sessions created earlier still have this vault attached, so take
+    // retired secrets out of it rather than just not adding them.
+    for (const name of RETIRED_SECRETS) {
+      const credentialId = existing.get(name);
+      if (credentialId) {
+        await this.client.beta.vaults.credentials.delete(credentialId, { vault_id: vault.id });
+        existing.delete(name);
+        this.logger.info({ secret: name }, "Removed retired secret from the brain's vault");
+      }
+    }
+    if (wanted.length === 0) {
+      return null;
     }
     for (const secret of wanted) {
       const auth = {
@@ -304,6 +326,7 @@ class ChannelSession {
     private readonly title: string,
     private readonly io: ChannelIO,
     private readonly logger: Logger,
+    private readonly options: SessionOptions = {},
   ) {
     this.streamClient = brain.newClient();
   }
@@ -328,7 +351,7 @@ class ChannelSession {
           await this.markExistingFilesSent();
         }
       }
-      this.sessionId ??= await this.brain.createSession(this.channelKey, this.title);
+      this.sessionId ??= await this.brain.createSession(this.channelKey, this.title, this.options.budgetCents);
     }
     if (!this.streaming) {
       this.streaming = true;
@@ -450,12 +473,17 @@ class ChannelSession {
         this.stopTyping();
         await this.sendNewFiles(sessionId);
         this.io.turnEnded?.();
+        if (event.stop_reason.type === "budget_reached" && this.options.onBudget === "stop") {
+          this.logger.warn({ sessionId }, "Brain job hit its budget; stopping it");
+          await this.io.say("-# hit this job's spending cap, so i've stopped. whatever's pushed so far is on the branch.");
+          return true;
+        }
         if (event.stop_reason.type === "budget_reached") {
           this.logger.warn({ sessionId }, "Brain session hit its budget; replacing it");
           await this.io.say("-# hit my spending cap for this channel, starting a fresh session next time");
           // Replace it now so the stored id never points at the spent session.
           this.sessionId = null;
-          await this.brain.createSession(this.channelKey, this.title).catch((error: unknown) => {
+          await this.brain.createSession(this.channelKey, this.title, this.options.budgetCents).catch((error: unknown) => {
             this.logger.error({ err: error }, "Failed to replace brain session");
           });
           return true;

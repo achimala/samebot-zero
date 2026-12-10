@@ -32,6 +32,10 @@ Only read from the Render API. Don't change env vars, restart or redeploy the se
 pnpm fakecord run scripts/fakecord/scenarios/hello.json --record fakecord-out/hello
 ```
 
+## Self-fix jobs
+
+When samebot is asked in Discord to fix itself, it runs a self-fix job that follows `docs/self-fix.md`: read prod logs, reproduce in fakecord and record it, fix on a branch, record the after, open a PR.
+
 ## Shipping
 
 `main` auto-deploys to prod. Work on a branch and open a PR; never push to `main` directly.

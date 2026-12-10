@@ -1,0 +1,48 @@
+{
+  "name": "self-fix",
+  "description": "alice asks samebot to fix itself. The channel brain starts a self-fix job; the job gets its own thread and session, reads prod logs through the gateway's read_logs, runs a workflow and reports a PR. bob's feedback in the thread reaches the job.",
+  "renderLogs": [
+    { "minutesAgo": 30, "level": 30, "msg": "Brain tool call" },
+    { "minutesAgo": 12, "level": 40, "msg": "Brain stream failed", "err": "terminated" },
+    { "minutesAgo": 5, "level": 50, "msg": "Failed to send message", "err": "Missing Access" }
+  ],
+  "brain": {
+    "replies": [
+      {
+        "match": "you're a self-fix job",
+        "steps": [
+          { "delay": 600 },
+          { "say": "on it. reading prod logs first." },
+          { "tool": "read_logs", "input": { "level": "warn", "minutes": 120 } },
+          { "delay": 400 },
+          { "say": "logs show no errors around typing, so it's a timing thing. reproducing in fakecord with slow typing requests." },
+          { "workflow": "self-fix: typing lingers after replies", "ms": 3000 },
+          { "file": "../fixtures/red.png", "name": "diagram.png" },
+          { "say": "fixed: typing stopped before posting and the in-flight refresh is awaited. before 10.0s of typing after a reply, after 0.0s. https://github.com/achimala/samebot-zero/pull/999" }
+        ]
+      },
+      {
+        "match": "also",
+        "steps": [{ "delay": 500 }, { "say": "noted. i'll check reactions on the same branch and update the pr." }]
+      },
+      {
+        "match": "fix",
+        "steps": [
+          { "delay": 400 },
+          { "tool": "start_self_fix", "input": { "request": "typing indicator lingers after replies", "message_id": "$trigger" } },
+          { "say": "on it. follow along in the thread." }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    { "say": "samebot you keep showing typing after you reply, can you fix that", "as": "alice" },
+    { "waitIdle": { "quiet": 4000 } },
+    { "expect": { "message": { "from": "samebot", "contains": "follow along" } } },
+    { "expect": { "message": { "from": "samebot", "contains": "pull/999", "channel": "fix: typing indicator lingers after replies" } } },
+    { "say": "samebot also check reactions while you're there", "as": "bob", "channel": "fix: typing indicator lingers after replies" },
+    { "say": "nice thread", "as": "alice", "channel": "fix: typing indicator lingers after replies" },
+    { "waitIdle": { "quiet": 4000 } },
+    { "expect": { "message": { "from": "samebot", "contains": "same branch", "channel": "fix: typing indicator lingers after replies" } } }
+  ]
+}
