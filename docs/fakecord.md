@@ -155,7 +155,6 @@ to the scenario file.
   "renderLogs": [{ "minutesAgo": 5, "level": 50, "msg": "Failed to send message", "err": "Missing Access" }],
   "github": { "pulls": [{ "number": 101, "title": "Fix typing", "branch": "samebot/fix-typing", "checks": "pending",
               "files": { "docs/recordings/x/after/replay.gif": "../../../docs/recordings/typing-after-reply/after/replay.gif" } }] },
-  "approvers": ["alice"],
   "channel": "general",
   "as": "alice",
   "steps": [
@@ -180,11 +179,9 @@ to the scenario file.
 A `click` without `message` clicks the newest message carrying that button.
 `checks` sets a fake PR's CI result. `restart` stops samebot and starts it again
 the way a deploy does, with `RENDER_GIT_COMMIT` set to the fake GitHub's `main`.
-`approvers` lists the fake users in `APPROVER_IDS`.
 
 `scripts/fakecord/scenarios/ship.json` covers the whole approval flow:
 - a job posts its PR
-- a non-approver's Merge is refused
 - Merge is refused while CI runs
 - Request changes goes to the job, which posts a revision
 - CI passes and the merge goes through

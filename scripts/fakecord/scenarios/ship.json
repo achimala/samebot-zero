@@ -1,7 +1,6 @@
 {
   "name": "ship",
-  "description": "A self-fix job posts its PR for approval. bob isn't an approver; alice is. Merge is refused while CI runs, alice requests changes and the job revises, then CI passes, alice merges, samebot redeploys and says it's back with a Revert button, and alice reverts.",
-  "approvers": ["alice"],
+  "description": "A self-fix job posts its PR. Merge is refused while CI runs, alice requests changes and the job revises, then CI passes, bob merges, samebot redeploys and says it's back with a Revert button, and alice reverts.",
   "github": {
     "pulls": [
       {
@@ -67,8 +66,6 @@
     { "mark": "the job posts PR #101 for approval" },
     { "expect": { "message": { "from": "samebot", "contains": "#101", "channel": "fix: typing indicator lingers after replies" } } },
 
-    { "click": "selffix:merge:101", "as": "bob", "channel": "fix: typing indicator lingers after replies" },
-    { "waitIdle": { "quiet": 1000 } },
     { "click": "selffix:merge:101", "as": "alice", "channel": "fix: typing indicator lingers after replies" },
     { "waitIdle": { "quiet": 1000 } },
     { "expect": { "message": { "from": "samebot", "contains": "checks are still running", "channel": "fix: typing indicator lingers after replies" } } },
@@ -80,7 +77,7 @@
     { "expect": { "message": { "from": "samebot", "contains": "updated:", "channel": "fix: typing indicator lingers after replies" } } },
 
     { "checks": "success", "pr": 101 },
-    { "click": "selffix:merge:101", "as": "alice", "channel": "fix: typing indicator lingers after replies" },
+    { "click": "selffix:merge:101", "as": "bob", "channel": "fix: typing indicator lingers after replies" },
     { "waitIdle": { "quiet": 1500 } },
     { "expect": { "message": { "from": "samebot", "contains": "merged #101", "channel": "fix: typing indicator lingers after replies" } } },
 
@@ -88,8 +85,6 @@
     { "waitIdle": { "quiet": 1500 } },
     { "expect": { "message": { "from": "samebot", "contains": "back on", "channel": "fix: typing indicator lingers after replies" } } },
 
-    { "click": "selffix:revert:101", "as": "bob", "channel": "fix: typing indicator lingers after replies" },
-    { "waitIdle": { "quiet": 1000 } },
     { "click": "selffix:revert:101", "as": "alice", "channel": "fix: typing indicator lingers after replies" },
     { "waitIdle": { "quiet": 1500 } },
     { "expect": { "message": { "from": "samebot", "contains": "reverted #101", "channel": "fix: typing indicator lingers after replies" } } }

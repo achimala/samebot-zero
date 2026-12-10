@@ -47,8 +47,6 @@ export interface Scenario {
   renderLogs?: FakeRenderLog[];
   /** The fake GitHub's PRs, for the Merge / Revert buttons. */
   github?: FakeGitHubOptions;
-  /** Fake users (by name) in APPROVER_IDS. */
-  approvers?: string[];
   channel?: string;
   as?: string;
   steps: ScenarioStep[];
@@ -120,7 +118,6 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     ...(scenario.github && { github: scenario.github }),
   });
   await fakecord.start();
-  const approverIds = (scenario.approvers ?? []).map((name) => fakecord.discord.user(name).id).join(",");
   fakecord.trace.record("scenario.start", { name: scenario.name, description: scenario.description, latency: scenario.latency ?? {} });
 
   const brain: BrainMode = options.brain ?? (scenario.brain ? "scripted" : "real");
@@ -130,7 +127,6 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     ...(options.botDir && { botDir: options.botDir }),
     ...(outDir && { logPath: join(outDir, "bot.log") }),
     ...(options.logLevel && { logLevel: options.logLevel }),
-    env: { APPROVER_IDS: approverIds },
   };
   // Each run starts with no self-fixes on record.
   rmSync(String(botEnv(fakecord, botOptions).SELF_FIXES_FILE), { force: true });
@@ -209,7 +205,7 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
         bot = startBot(fakecord, {
           ...botOptions,
           ...(outDir && { logPath: join(outDir, `bot-${index}.log`) }),
-          env: { ...botOptions.env, RENDER_GIT_COMMIT: fakecord.github.main },
+          env: { RENDER_GIT_COMMIT: fakecord.github.main },
         });
         watchExit();
         const deadline = Date.now() + 60_000;

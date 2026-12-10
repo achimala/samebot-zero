@@ -145,7 +145,6 @@ export class ConversationFeature implements Feature {
         ? new FileFixStore(process.env.SELF_FIXES_FILE ?? ".fakecord/self-fixes.json")
         : new PostgresFixStore(context.config.supabaseDbConnectionUri),
       jobs: this.selfFix,
-      approverIds: new Set(context.config.approverIds ?? []),
       ...(process.env.RENDER_GIT_COMMIT && { deployedCommit: process.env.RENDER_GIT_COMMIT }),
       logger: context.logger,
     });

@@ -20,8 +20,6 @@ export interface ShipDeps {
   github: GitHub | null;
   store: FixStore;
   jobs: SelfFixJobs;
-  /** Discord user ids allowed to merge and revert (APPROVER_IDS). */
-  approverIds: ReadonlySet<string>;
   /** The commit this instance runs (RENDER_GIT_COMMIT on Render). */
   deployedCommit?: string;
   logger: Logger;
@@ -41,9 +39,8 @@ const MAX_ATTACHMENT_BYTES = 9 * 1024 * 1024;
 
 /**
  * Approving and shipping self-fixes from Discord. The job posts its PR with
- * post_fix; the buttons on that post are handled here, in plain code: only
- * APPROVER_IDS can merge or revert, and only a PR whose checks passed is
- * merged. Render deploys main, and the new instance says it's back in the
+ * post_fix; the buttons on that post are handled here, in plain code, and
+ * only a PR whose checks passed is merged. Render deploys main, and the new instance says it's back in the
  * fix's thread with a Revert button.
  */
 export class FixShipping {
@@ -127,7 +124,7 @@ export class FixShipping {
     });
     this.deps.logger.info({ pr: number, threadId }, "Posted a self-fix for approval");
     return [
-      `posted PR #${number} in the thread with Merge and Request changes buttons. an approver merges it; you don't.`,
+      `posted PR #${number} in the thread with Merge and Request changes buttons. someone here merges it; you don't.`,
       ...problems,
     ].join("\n");
   }
@@ -221,15 +218,7 @@ export class FixShipping {
     }
   }
 
-  private isApprover(userId: string) {
-    return this.deps.approverIds.has(userId);
-  }
-
   private async onMerge(interaction: ButtonInteraction, pr: number) {
-    if (!this.isApprover(interaction.user.id)) {
-      await interaction.reply({ content: "only approvers can merge (APPROVER_IDS)", flags: MessageFlags.Ephemeral });
-      return;
-    }
     const github = this.requireGitHub();
     await interaction.deferReply();
     const pull = await github.getPull(pr);
@@ -294,10 +283,6 @@ export class FixShipping {
   }
 
   private async onRevert(interaction: ButtonInteraction, pr: number) {
-    if (!this.isApprover(interaction.user.id)) {
-      await interaction.reply({ content: "only approvers can revert (APPROVER_IDS)", flags: MessageFlags.Ephemeral });
-      return;
-    }
     const github = this.requireGitHub();
     const record = await this.deps.store.get(pr);
     if (!record?.mergeSha) {

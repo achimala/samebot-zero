@@ -159,7 +159,7 @@ in the thread with the PR link and **Merge** / **Request changes** buttons. Keep
 the GIF under 8MB.
 
 Plain gateway code handles the buttons, not you:
-- **Merge** works only for people in `APPROVER_IDS`, only for a `samebot/`
+- **Merge** works only for a `samebot/`
   branch in this repo, and only after the PR's CI checks have passed on its head
   commit. So name your branch `samebot/...`. It squash-merges, then Render deploys
   `main`. The new instance says "back on <sha>" in the thread with a

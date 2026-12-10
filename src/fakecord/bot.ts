@@ -17,7 +17,7 @@ export interface BotOptions {
   logLevel?: string;
   /** Brain agent name for real-brain runs. Never prod's. */
   brainName?: string;
-  /** Extra environment, e.g. APPROVER_IDS or RENDER_GIT_COMMIT. */
+  /** Extra environment, e.g. RENDER_GIT_COMMIT. */
   env?: Record<string, string>;
 }
 
@@ -67,7 +67,6 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
     // The Merge and Revert buttons talk to fakecord's fake GitHub, never the real one.
     GITHUB_API_URL: `${fakecord.url}/github`,
     SELF_FIXES_FILE: join(botDir, ".fakecord", `self-fixes-${new URL(fakecord.url).port}.json`),
-    APPROVER_IDS: "",
     RENDER_GIT_COMMIT: "",
     // read_logs reads fakecord's fake Render API, never prod's.
     RENDER_API_KEY: "fakecord",

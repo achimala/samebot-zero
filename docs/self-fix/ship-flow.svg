@@ -17,7 +17,7 @@
 
     <rect x="430" y="80" width="170" height="64" rx="8" fill="#f3f4f6" stroke="#6b7280"/>
     <text x="515" y="100" text-anchor="middle" fill="#111827" font-weight="600">Merge clicked</text>
-    <text x="515" y="118" text-anchor="middle" fill="#374151">approver? (APPROVER_IDS)</text>
+    <text x="515" y="118" text-anchor="middle" fill="#374151">a samebot/ branch?</text>
     <text x="515" y="135" text-anchor="middle" fill="#374151">checks passed?</text>
 
     <rect x="645" y="80" width="140" height="64" rx="8" fill="#f3f4f6" stroke="#6b7280"/>
@@ -33,7 +33,7 @@
     <text x="802" y="264" text-anchor="middle" fill="#374151">RENDER_GIT_COMMIT includes the merge</text>
 
     <rect x="330" y="220" width="270" height="64" rx="8" fill="#f3f4f6" stroke="#6b7280"/>
-    <text x="465" y="244" text-anchor="middle" fill="#111827" font-weight="600">Revert clicked (approvers)</text>
+    <text x="465" y="244" text-anchor="middle" fill="#111827" font-weight="600">Revert clicked</text>
     <text x="465" y="264" text-anchor="middle" fill="#374151">opens + merges a revert PR</text>
 
     <rect x="20" y="220" width="265" height="64" rx="8" fill="#dbeafe" stroke="#3b82f6"/>
