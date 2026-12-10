@@ -41,6 +41,18 @@ const ConfigSchema = z.object({
   GITHUB_TOKEN: z.string().optional(),
   /** Lets samebot read its own prod logs. */
   RENDER_API_KEY: z.string().optional(),
+  /**
+   * Base URL of Discord's REST API, e.g. http://127.0.0.1:3999/api to run
+   * against fakecord. The gateway URL comes from GET /gateway/bot there.
+   */
+  DISCORD_API_URL: z.string().url().optional(),
+  /** Overrides the decisions endpoint (fakecord serves a scripted one). */
+  DECISIONS_URL: z.string().url().optional(),
+  /**
+   * Local test run against fakecord: file brain-session store, no deployment
+   * lock, no Honcho. Refused unless DISCORD_API_URL is set too.
+   */
+  SAMEBOT_TEST: z.enum(["0", "1"]).optional(),
   LOG_LEVEL: z
     .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
     .optional(),
@@ -67,6 +79,9 @@ export type AppConfig = {
   videoModel: string;
   githubToken?: string;
   renderApiKey?: string;
+  discordApiUrl?: string;
+  decisionsUrl?: string;
+  testMode?: boolean;
   logLevel: "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "silent";
 };
 
@@ -80,6 +95,10 @@ export function loadConfig(): AppConfig {
   }
 
   const env = parsed.data;
+  const testMode = env.SAMEBOT_TEST === "1";
+  if (testMode && !env.DISCORD_API_URL) {
+    throw new Error("SAMEBOT_TEST=1 needs DISCORD_API_URL: test mode must never run against real Discord");
+  }
   return {
     discordToken: env.DISCORD_TOKEN,
     discordAppId: env.DISCORD_APP_ID,
@@ -101,6 +120,9 @@ export function loadConfig(): AppConfig {
     videoModel: env.VIDEO_MODEL ?? DEFAULT_VIDEO_MODEL,
     ...(env.GITHUB_TOKEN && { githubToken: env.GITHUB_TOKEN }),
     ...(env.RENDER_API_KEY && { renderApiKey: env.RENDER_API_KEY }),
+    ...(env.DISCORD_API_URL && { discordApiUrl: env.DISCORD_API_URL }),
+    ...(env.DECISIONS_URL && { decisionsUrl: env.DECISIONS_URL }),
+    testMode,
     logLevel: env.LOG_LEVEL ?? "info",
   };
 }
