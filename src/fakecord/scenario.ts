@@ -92,6 +92,10 @@ export async function loadScenario(path: string): Promise<Scenario> {
       (pull.files ?? {})[path] = near(file);
     }
   }
+  const recordings = scenario.github?.recordings ?? {};
+  for (const [path, file] of Object.entries(recordings)) {
+    recordings[path] = near(file);
+  }
   for (const reply of scenario.brain?.replies ?? []) {
     for (const step of reply.steps) {
       if ("file" in step) {

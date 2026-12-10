@@ -33,6 +33,8 @@ export interface PostFixInput {
 }
 
 const PREFIX = "selffix";
+/** Where `pnpm fakecord publish` puts a PR's recordings, under pr-<n>/. */
+const RECORDINGS_BRANCH = "recordings";
 /** How long a Request changes click waits for the clicker's message. */
 const FEEDBACK_WINDOW_MS = 30 * 60_000;
 const MAX_ATTACHMENT_BYTES = 9 * 1024 * 1024;
@@ -78,7 +80,7 @@ export class FixShipping {
       return `PR #${number} ${notShippable}`;
     }
 
-    // The clip and diagram come from the PR's branch, so what's shown is what was committed.
+    // The clip and diagram are the PR's published recordings (pnpm fakecord publish).
     const files: AttachmentBuilder[] = [];
     const problems: string[] = [];
     for (const path of [input.clip, input.diagram]) {
@@ -86,14 +88,14 @@ export class FixShipping {
         continue;
       }
       try {
-        const data = await github.getFile(path.replace(/^\/+/, ""), pull.head.sha);
+        const data = await github.getFile(`pr-${number}/${path.replace(/^\/+/, "").replace(new RegExp(`^pr-${number}/`), "")}`, RECORDINGS_BRANCH);
         if (data.length > MAX_ATTACHMENT_BYTES) {
           problems.push(`${path} is too big to attach (${(data.length / 1e6).toFixed(1)}MB)`);
           continue;
         }
         files.push(new AttachmentBuilder(data, { name: path.split("/").pop() ?? "file" }));
       } catch (error) {
-        problems.push(`couldn't fetch ${path} from ${pull.head.ref}: ${(error as Error).message}`);
+        problems.push(`couldn't fetch ${path} from pr-${number}/ on ${RECORDINGS_BRANCH}: ${(error as Error).message}`);
       }
     }
 

@@ -1,8 +1,0 @@
-scenario typing-after-reply: 34.68s, 2 user messages, 2 samebot messages, 3 typing requests (latency typing=400ms)
-samebot message 1 at 2.58s "four. obviously.": typing visible 0.00s after it ✓
-samebot message 2 at 22.54s "you argued about pizza toppings for an hour. nobod": typing visible 0.00s after it ✓
-typing visible 0.00s after last message
-max typing after a samebot message: 0.00s; lingering after 0 of 2 messages
-✓ expect {"message":{"from":"samebot","contains":"four"}} (found 1580377995040784415: four. obviously.)
-✓ expect {"message":{"from":"samebot","contains":"pizza"}} (found 1580378078767480866: you argued about pizza toppings for an hour. nobody changed their mind.)
-✓ expect {"typingAfterBotMessages":{"maxMs":1000}} (max typing after a samebot message 0.00s, 0 of 2 lingering)

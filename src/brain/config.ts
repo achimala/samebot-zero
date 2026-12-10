@@ -71,14 +71,14 @@ export const CUSTOM_TOOLS: BetaManagedAgentsCustomToolParams[] = [
     type: "custom",
     name: "post_fix",
     description:
-      "Self-fix jobs only: post your PR in the job's thread for approval, with a summary, the after clip and the diagram (paths in the PR's branch), and Merge / Request changes buttons. Call it after the PR is open and pushed, and again after each round of requested changes.",
+      "Self-fix jobs only: post your PR in the job's thread for approval, with a summary, the after clip and the diagram (as published with pnpm fakecord publish), and Merge / Request changes buttons. Call it after the PR is open and pushed, and again after each round of requested changes.",
     input_schema: {
       type: "object",
       properties: {
         pr_number: { type: "number", description: "The PR's number." },
         summary: { type: "string", description: "Two or three lines: what was wrong, what changed, the before/after numbers." },
-        clip: { type: "string", description: "Repo path of the after GIF in the PR's branch, e.g. docs/recordings/<slug>/after/replay.gif." },
-        diagram: { type: "string", description: "Repo path of the diagram PNG in the PR's branch." },
+        clip: { type: "string", description: "The after GIF's path under the PR's published recordings, e.g. after/replay.gif." },
+        diagram: { type: "string", description: "The diagram PNG's path under the PR's published recordings, e.g. after/diagram.png." },
       },
       required: ["pr_number", "summary"],
     },

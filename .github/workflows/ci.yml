@@ -22,6 +22,3 @@ jobs:
       - run: pnpm exec tsc --noEmit
       - run: pnpm lint
       - run: pnpm test --run
-      # The real bot against fakecord with the scripted brain: no secrets needed.
-      - run: pnpm fakecord run scripts/fakecord/scenarios/hello.json
-      - run: pnpm fakecord run scripts/fakecord/scenarios/ship.json

@@ -17,6 +17,8 @@ export interface FakePull {
 
 export interface FakeGitHubOptions {
   pulls?: FakePull[];
+  /** Files on the recordings branch: repo path (pr-<n>/...) → local file (relative to the scenario). */
+  recordings?: Record<string, string>;
 }
 
 interface PullState {
@@ -50,11 +52,13 @@ export class FakeGitHub {
   private readonly commits = new Map<string, Commit>();
   private readonly refs = new Map<string, string>();
   private counter = 0;
+  private readonly recordings: Record<string, string>;
 
   constructor(
     options: FakeGitHubOptions,
     private readonly trace: Trace,
   ) {
+    this.recordings = options.recordings ?? {};
     const root = this.commit([], "tree-root", "initial");
     this.refs.set("main", root);
     for (const pull of options.pulls ?? []) {
@@ -162,8 +166,9 @@ export class FakeGitHub {
     }
     if (method === "GET" && (match = route.match(/^\/contents\/(.+)$/))) {
       const ref = query.get("ref") ?? "main";
+      const path = decodeURIComponent(match[1] ?? "");
       const pull = this.pullForSha(ref) ?? [...this.pulls.values()].find((candidate) => candidate.branch === ref);
-      const file = pull?.files[decodeURIComponent(match[1] ?? "")];
+      const file = ref === "recordings" ? this.recordings[path] : pull?.files[path];
       if (!file) {
         return notFound();
       }
