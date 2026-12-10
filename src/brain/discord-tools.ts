@@ -8,6 +8,7 @@ import type { ScrapbookMemory } from "../scrapbook/store";
 import { ASPECT_RATIOS, fetchImageAsBase64, type AspectRatio, type ImageService } from "../image";
 import { writeScrapbookImagePrompt } from "../scrapbook/image-prompt";
 import type { SelfFixJobs } from "../selffix/jobs";
+import type { FixShipping } from "../selffix/ship";
 import type { ReadLogsInput, RenderLogs } from "../selffix/render-logs";
 
 const MAX_REFERENCE_IMAGE_MESSAGES = 4;
@@ -21,6 +22,7 @@ export interface DiscordToolDeps {
   logger: Logger;
   logs?: RenderLogs;
   selfFix?: SelfFixJobs;
+  ship?: FixShipping;
 }
 
 /** The brain's custom tools, carried out against the Discord channel it's talking in. */
@@ -44,6 +46,8 @@ export class DiscordTools {
         return this.deps.logs?.read(input as ReadLogsInput) ?? Promise.resolve("reading logs isn't set up here");
       case "start_self_fix":
         return this.startSelfFix(context, text("request"), text("message_id"));
+      case "post_fix":
+        return this.deps.ship?.postFix(context.channelId, input) ?? Promise.resolve("posting fixes isn't set up here");
       default:
         return Promise.resolve(`unknown tool: ${name}`);
     }

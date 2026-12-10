@@ -41,6 +41,7 @@ const ConfigSchema = z.object({
   GITHUB_TOKEN: z.string().optional(),
   /** Lets samebot's gateway read its prod logs for the brain (read_logs). Never given to the sandbox. */
   RENDER_API_KEY: z.string().optional(),
+  /** Discord user ids (comma separated) allowed to merge and revert self-fixes from Discord. */
   /**
    * Base URL of Discord's REST API, e.g. http://127.0.0.1:3999/api to run
    * against fakecord. The gateway URL comes from GET /gateway/bot there.
@@ -79,6 +80,7 @@ export type AppConfig = {
   videoModel: string;
   githubToken?: string;
   renderApiKey?: string;
+  /** Who may press Merge and Revert on self-fixes. Empty: nobody. */
   discordApiUrl?: string;
   decisionsUrl?: string;
   testMode?: boolean;

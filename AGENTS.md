@@ -36,7 +36,7 @@ pnpm fakecord run fakecord-out/my-bug/scenario.json --record fakecord-out/my-bug
 
 ## Self-fix jobs
 
-When samebot is asked in Discord to fix itself, it runs a self-fix job that follows `docs/self-fix.md`: read prod logs, reproduce in fakecord and record it, fix on a branch, record the after, open a PR.
+When samebot is asked in Discord to fix itself, it runs a self-fix job that follows `docs/self-fix.md`: read prod logs, reproduce in fakecord and record it, fix on a branch, record the after, open a PR, then `post_fix` it in the job's thread. Merge, Request changes and Revert buttons are handled by plain code in `src/selffix/ship.ts`: Merge needs a `samebot/` branch and passing CI (`.github/workflows/ci.yml`).
 
 ## Shipping
 

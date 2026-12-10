@@ -1,8 +1,9 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { BrainScript } from "./brain";
-import { startBot, stopBot, type BrainMode } from "./bot";
+import { botEnv, startBot, stopBot, type BrainMode } from "./bot";
+import type { FakeChecks, FakeGitHubOptions } from "./github";
 import { buildReplayHtml } from "./replay";
 import { formatSummary, summarize, type TraceSummary } from "./summary";
 import { Fakecord, type FakeRenderLog } from "./server";
@@ -16,6 +17,10 @@ export type ScenarioStep =
   | { slash: string; options?: Record<string, string>; as?: string; channel?: string }
   | { react: string; message?: string; as?: string; channel?: string }
   | { mark: string }
+  /** Sets a fake PR's checks, e.g. once CI finishes. */
+  | { checks: FakeChecks; pr: number }
+  /** Restarts samebot as a deploy would, running the fake GitHub's main. */
+  | { restart: "deploy" | true }
   | { expect: Expectation };
 
 export interface Expectation {
@@ -40,6 +45,8 @@ export interface Scenario {
   decisions?: Record<string, number>;
   /** What samebot's read_logs sees as its prod logs. */
   renderLogs?: FakeRenderLog[];
+  /** The fake GitHub's PRs, for the Merge / Revert buttons. */
+  github?: FakeGitHubOptions;
   channel?: string;
   as?: string;
   steps: ScenarioStep[];
@@ -80,6 +87,15 @@ export async function loadScenario(path: string): Promise<Scenario> {
       step.files = step.files.map(near);
     }
   }
+  for (const pull of scenario.github?.pulls ?? []) {
+    for (const [path, file] of Object.entries(pull.files ?? {})) {
+      (pull.files ?? {})[path] = near(file);
+    }
+  }
+  const recordings = scenario.github?.recordings ?? {};
+  for (const [path, file] of Object.entries(recordings)) {
+    recordings[path] = near(file);
+  }
   for (const reply of scenario.brain?.replies ?? []) {
     for (const step of reply.steps) {
       if ("file" in step) {
@@ -103,22 +119,29 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     ...(scenario.brain && { brainScript: scenario.brain }),
     ...(scenario.decisions && { decisions: scenario.decisions }),
     ...(scenario.renderLogs && { renderLogs: scenario.renderLogs }),
+    ...(scenario.github && { github: scenario.github }),
   });
   await fakecord.start();
   fakecord.trace.record("scenario.start", { name: scenario.name, description: scenario.description, latency: scenario.latency ?? {} });
 
   const brain: BrainMode = options.brain ?? (scenario.brain ? "scripted" : "real");
-  const bot = startBot(fakecord, {
+  const botOptions = {
     brain,
     fakeDecisions: scenario.decisions !== undefined,
     ...(options.botDir && { botDir: options.botDir }),
     ...(outDir && { logPath: join(outDir, "bot.log") }),
     ...(options.logLevel && { logLevel: options.logLevel }),
-  });
+  };
+  // Each run starts with no self-fixes on record.
+  rmSync(String(botEnv(fakecord, botOptions).SELF_FIXES_FILE), { force: true });
+  let bot = startBot(fakecord, botOptions);
   let exited = false;
-  bot.once("exit", () => {
-    exited = true;
-  });
+  let restarting = false;
+  const watchExit = () =>
+    bot.once("exit", () => {
+      exited = !restarting;
+    });
+  watchExit();
 
   const result: RunResult = {
     scenario: scenario.name,
@@ -170,11 +193,30 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
           fakecord.trace.record("scenario.timeout", { index });
         }
       } else if ("click" in step) {
-        fakecord.click(channel, as, step.message ?? "last-bot", step.click, step.values);
+        fakecord.click(channel, as, step.message ?? `button:${step.click}`, step.click, step.values);
       } else if ("slash" in step) {
         fakecord.slash(channel, as, step.slash, step.options ?? {});
       } else if ("react" in step) {
         fakecord.react(channel, as, step.message ?? "last", step.react);
+      } else if ("checks" in step) {
+        fakecord.github.setChecks(step.pr, step.checks);
+      } else if ("restart" in step) {
+        restarting = true;
+        await stopBot(bot);
+        restarting = false;
+        const identified = fakecord.gateway.identifiedAt ?? 0;
+        fakecord.trace.record("bot.restart", { commit: fakecord.github.main });
+        bot = startBot(fakecord, {
+          ...botOptions,
+          ...(outDir && { logPath: join(outDir, `bot-${index}.log`) }),
+          env: { RENDER_GIT_COMMIT: fakecord.github.main },
+        });
+        watchExit();
+        const deadline = Date.now() + 60_000;
+        while ((fakecord.gateway.identifiedAt ?? 0) <= identified && Date.now() < deadline && !exited) {
+          await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+        }
+        await fakecord.waitIdle({ quietMs: 1000, timeoutMs: 30_000 });
       } else if ("expect" in step) {
         const outcome = check(fakecord, step.expect, scenario.channel ?? "general");
         result.expectations.push({ step: index, expect: step.expect, ...outcome });
@@ -245,6 +287,8 @@ export function describeStep(step: ScenarioStep): string {
   if ("slash" in step) return `/${step.slash.replace(/^\//, "")}`;
   if ("react" in step) return `react ${step.react}`;
   if ("mark" in step) return step.mark;
+  if ("checks" in step) return `CI on #${step.pr}: ${step.checks}`;
+  if ("restart" in step) return "deploy: samebot restarts on main";
   return `expect ${JSON.stringify(step.expect)}`;
 }
 

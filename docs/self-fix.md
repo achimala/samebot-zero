@@ -149,18 +149,41 @@ it in the PR body with `gh pr edit`. The PR body has:
 - **Diagram**: `after/diagram.png` from the same commit as the GIFs.
 - **Checks**: tsc, lint and tests passed.
 
-## 9. Report back
+## 9. Post it for approval
 
-When the workflow run ends, post the outcome in the thread:
-- the PR link
-- the before/after numbers in a line or two
-- the after GIF and the diagram, copied into your outputs directory so they're attached
+When the workflow run ends, call **`post_fix`** with:
+- `pr_number`: the PR you opened
+- `summary`: two or three lines covering what was wrong, what changed and the before/after numbers
+- `clip`: the after GIF, as published for this PR: `after/replay.gif`
+- `diagram`: the diagram, as published: `after/diagram.png`
 
-If it failed, say where it got to and what's on the branch.
+samebot's gateway fetches those files from `pr-<n>/` on the `recordings`
+branch, where `pnpm fakecord publish` put them. It posts them
+in the thread with the PR link and **Merge** / **Request changes** buttons. Keep
+the GIF under 8MB.
+
+Plain gateway code handles the buttons, not you:
+- **Merge** works only for a `samebot/`
+  branch in this repo, and only after the PR's CI checks have passed on its head
+  commit. So name your branch `samebot/...`. It squash-merges, then Render deploys
+  `main`. The new instance says "back on <sha>" in the thread with a
+  **Revert** button.
+- Never say a PR is merged, or about to be, unless that message has shown up in
+  the thread.
+
+If it failed, say in the thread where it got to and what's on the branch, and
+don't call `post_fix`.
 
 ## Feedback
 
-If someone in the thread asks for changes, start a workflow run that changes
-the **same branch**. It re-runs the checks, re-records the after and
-publishes it again, then pushes and comments on the PR with what changed. Then post the new result in
-the thread.
+If someone presses **Request changes**, their next message in the thread comes
+to you, starting with "changes requested on PR #N". People can also mention
+samebot in the thread. Either way:
+- Start a workflow run that changes the **same branch**.
+- Rerun the checks, re-record the after and publish it again.
+- Push, then comment on the PR with what changed.
+- Call `post_fix` again. The new post replaces the old one's buttons.
+
+If someone presses **Revert** after main has moved on, you'll be asked to
+revert the merge commit on a new branch with `git revert`. Open that as a PR
+and `post_fix` it like any other fix.

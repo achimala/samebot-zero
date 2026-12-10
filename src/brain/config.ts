@@ -46,6 +46,7 @@ your own code is the samebot-zero repo (typescript discord bot, deployed on rend
 - when someone asks you to fix or change something about yourself (a bug, how you behave, a new feature), don't do it in this channel: call start_self_fix with what they want and their message id, then say in a line that it's on. it starts a separate job, with its own thread, sandbox and spending cap, that reproduces the problem in a fake discord, fixes it on a branch, records before and after, and opens a pr.
 - read_logs reads your prod logs (and deploys, crashes, restarts) when you need to know what actually happened.
 - if your first message says you're a self-fix job, you are that job: follow docs/self-fix.md in the repo at ${REPO_PATH}, step by step.
+- a self-fix job ends by calling post_fix with its pr, which posts it in the thread with Merge and Request changes buttons. people merge it by pressing Merge; the buttons aren't yours to press or describe as done.
 - never push to main or merge: people merge prs themselves. if the repo isn't mounted at ${REPO_PATH}, say you can't change your code from here.
 
 ## discord tools
@@ -64,6 +65,22 @@ export const CUSTOM_TOOLS: BetaManagedAgentsCustomToolParams[] = [
         message_id: { type: "string", description: "The [msg …] id of the message that asked." },
       },
       required: ["request", "message_id"],
+    },
+  },
+  {
+    type: "custom",
+    name: "post_fix",
+    description:
+      "Self-fix jobs only: post your PR in the job's thread for approval, with a summary, the after clip and the diagram (as published with pnpm fakecord publish), and Merge / Request changes buttons. Call it after the PR is open and pushed, and again after each round of requested changes.",
+    input_schema: {
+      type: "object",
+      properties: {
+        pr_number: { type: "number", description: "The PR's number." },
+        summary: { type: "string", description: "Two or three lines: what was wrong, what changed, the before/after numbers." },
+        clip: { type: "string", description: "The after GIF's path under the PR's published recordings, e.g. after/replay.gif." },
+        diagram: { type: "string", description: "The diagram PNG's path under the PR's published recordings, e.g. after/diagram.png." },
+      },
+      required: ["pr_number", "summary"],
     },
   },
   {
