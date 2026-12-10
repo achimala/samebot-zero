@@ -1,0 +1,26 @@
+{
+  "name": "hello",
+  "description": "alice says hi and posts a picture; the scripted brain reacts, replies and attaches a file. bob's follow-up gets no reply (decisions fail closed).",
+  "brain": {
+    "replies": [
+      {
+        "match": "hello|hi|hey",
+        "steps": [
+          { "delay": 800 },
+          { "tool": "react", "input": { "message_id": "$trigger", "emoji": "👋" } },
+          { "delay": 1200 },
+          { "say": "oh. it's you. here's a red rectangle, since you insist on pictures." },
+          { "file": "../fixtures/red.png", "name": "rectangle.png" }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    { "say": "hey @samebot look at this", "as": "alice", "files": ["../fixtures/red.png"] },
+    { "waitIdle": true },
+    { "expect": { "message": { "from": "samebot", "contains": "it's you" } } },
+    { "say": "rude", "as": "bob" },
+    { "waitIdle": { "quiet": 3000 } },
+    { "expect": { "noMessage": { "contains": "no reply for that" } } }
+  ]
+}

@@ -1,0 +1,473 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { ScriptedBrain, type BrainScript } from "./brain";
+import { FakeDiscord, type FakeMessage } from "./discord";
+import { FakeGateway } from "./gateway";
+import { FakeRest } from "./rest";
+import { snowflake } from "./snowflake";
+import { Trace } from "./trace";
+
+export interface FakecordOptions {
+  port?: number;
+  host?: string;
+  /** Extra ms before a route is handled, by route name or prefix ("typing", "message", "*"). */
+  latency?: Record<string, number>;
+  tracePath?: string;
+  brainScript?: BrainScript;
+  /** Probability answered for each decisions question, by name. Default 0 (fail closed). */
+  decisions?: Record<string, number>;
+  botId?: string;
+  guildId?: string;
+  mainChannelId?: string;
+}
+
+export const DEFAULT_IDS = {
+  botId: "1100000000000000001",
+  guildId: "1100000000000000002",
+  mainChannelId: "1100000000000000003",
+};
+
+/**
+ * fakecord: a local Discord (REST under /api/v10, gateway at /gateway), a
+ * scripted Claude API under /anthropic, stubs for Supabase and decisions, and
+ * a control API under /_fakecord for agents and scenarios.
+ */
+export class Fakecord {
+  readonly trace: Trace;
+  discord!: FakeDiscord;
+  gateway!: FakeGateway;
+  rest!: FakeRest;
+  brain: ScriptedBrain;
+  private server: Server | undefined;
+  private lastActivityAt = Date.now();
+  private inFlight = 0;
+  url = "";
+  private decisions: Record<string, number>;
+  private latency: Record<string, number>;
+  unknownRoutes: string[] = [];
+
+  constructor(private readonly options: FakecordOptions = {}) {
+    this.trace = new Trace(options.tracePath);
+    this.brain = new ScriptedBrain(options.brainScript ?? {}, this.trace, () => this.touch());
+    this.decisions = options.decisions ?? {};
+    this.latency = options.latency ?? {};
+  }
+
+  async start(): Promise<string> {
+    const server = createServer((request, response) => {
+      void this.route(request, response).catch((error: unknown) => {
+        console.error("[fakecord] handler failed", error);
+        if (!response.headersSent) {
+          response.writeHead(500, { "content-type": "application/json" });
+        }
+        response.end(JSON.stringify({ message: "fakecord error", code: 0 }));
+      });
+    });
+    this.server = server;
+    await new Promise<void>((resolve) => server.listen(this.options.port ?? 0, this.options.host ?? "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    this.url = `http://127.0.0.1:${port}`;
+
+    this.discord = new FakeDiscord(
+      {
+        botId: this.options.botId ?? DEFAULT_IDS.botId,
+        guildId: this.options.guildId ?? DEFAULT_IDS.guildId,
+        mainChannelId: this.options.mainChannelId ?? DEFAULT_IDS.mainChannelId,
+        baseUrl: this.url,
+      },
+      this.trace,
+    );
+    this.rest = new FakeRest(this.discord, this.trace);
+    this.gateway = new FakeGateway(this.discord, this.trace, () => this.touch());
+    server.on("upgrade", (request, socket, head) => {
+      if (request.url?.startsWith("/gateway")) {
+        this.gateway.handleUpgrade(request, socket, head);
+      } else {
+        socket.destroy();
+      }
+    });
+    this.trace.record("fakecord.start", {
+      url: this.url,
+      latency: this.latency,
+      botId: this.discord.bot.id,
+      guildId: this.discord.guildId,
+      mainChannelId: this.options.mainChannelId ?? DEFAULT_IDS.mainChannelId,
+    });
+    return this.url;
+  }
+
+  async stop() {
+    this.trace.record("fakecord.stop");
+    this.brain.close();
+    this.gateway.close();
+    await new Promise<void>((resolve) => {
+      if (!this.server) {
+        resolve();
+        return;
+      }
+      this.server.close(() => resolve());
+      this.server.closeAllConnections();
+    });
+  }
+
+  setLatency(latency: Record<string, number>) {
+    this.latency = latency;
+  }
+
+  setDecisions(decisions: Record<string, number>) {
+    this.decisions = decisions;
+  }
+
+  // ---- what fake users do -------------------------------------------------
+
+  say(channelRef: string, userRef: string, content: string, files: Array<{ name: string; data: Buffer; contentType: string }> = []) {
+    const channel = this.discord.channelOrCreate(channelRef);
+    const user = this.discord.user(userRef);
+    const attachments = files.map((file) => this.discord.storeFile(channel.id, file.name, file.data, file.contentType));
+    this.trace.record("user.say", { channelId: channel.id, user: user.username, content });
+    this.touch();
+    return this.discord.createMessage(channel.id, user, { content, attachments });
+  }
+
+  react(channelRef: string, userRef: string, messageId: string, emoji: string) {
+    const channel = this.discord.channelOrCreate(channelRef);
+    this.touch();
+    return this.discord.addReaction(channel.id, this.resolveMessageId(channel.id, messageId), this.discord.user(userRef), emoji);
+  }
+
+  /** A fake user clicks a button (or picks from a select) on a message. */
+  click(channelRef: string, userRef: string, messageRef: string, customId: string, values?: string[]) {
+    const channel = this.discord.channelOrCreate(channelRef);
+    const user = this.discord.user(userRef);
+    const message = this.discord.findMessage(channel.id, this.resolveMessageId(channel.id, messageRef));
+    if (!message) {
+      throw new Error(`no message ${messageRef} in #${channel.name}`);
+    }
+    const interaction = this.newInteraction(channel.id, user, customId, message.id);
+    this.trace.record("interaction", { kind: "component", channelId: channel.id, user: user.username, customId, messageId: message.id });
+    this.touch();
+    this.discord.emit("dispatch", "INTERACTION_CREATE", {
+      ...this.interactionBase(interaction.id, interaction.token, channel.id, user),
+      type: 3,
+      message: this.discord.publicMessage(message),
+      data: { custom_id: customId, component_type: values ? 3 : 2, ...(values && { values }) },
+    });
+    return interaction;
+  }
+
+  /** A fake user runs a slash command the bot registered. */
+  slash(channelRef: string, userRef: string, name: string, options: Record<string, string> = {}) {
+    const channel = this.discord.channelOrCreate(channelRef);
+    const user = this.discord.user(userRef);
+    const command = this.discord.commands.get(name.replace(/^\//, ""));
+    if (!command) {
+      throw new Error(`the bot hasn't registered /${name}`);
+    }
+    const defined = (command.options ?? []) as Array<{ name: string; type: number }>;
+    const interaction = this.newInteraction(channel.id, user, String(command.name));
+    this.trace.record("interaction", { kind: "slash", channelId: channel.id, user: user.username, command: command.name, options });
+    this.touch();
+    this.discord.emit("dispatch", "INTERACTION_CREATE", {
+      ...this.interactionBase(interaction.id, interaction.token, channel.id, user),
+      type: 2,
+      data: {
+        id: command.id,
+        name: command.name,
+        type: 1,
+        guild_id: this.discord.guildId,
+        options: Object.entries(options).map(([key, value]) => {
+          const type = defined.find((option) => option.name === key)?.type ?? 3;
+          return { name: key, type, value: type === 4 || type === 10 ? Number(value) : type === 5 ? value === "true" : value };
+        }),
+      },
+    });
+    return interaction;
+  }
+
+  /** Messages in a channel, oldest first. */
+  read(channelRef: string, limit = 20): FakeMessage[] {
+    const channel = this.discord.findChannel(channelRef);
+    return channel ? this.discord.channelMessages(channel.id).slice(-limit) : [];
+  }
+
+  /**
+   * Resolves once nothing has happened for `quietMs`: no requests in flight,
+   * no scripted brain turn running and (unless ignoreTyping) the bot not
+   * shown as typing.
+   */
+  async waitIdle(options: { quietMs?: number; timeoutMs?: number; ignoreTyping?: boolean } = {}) {
+    const quiet = options.quietMs ?? 1500;
+    const deadline = Date.now() + (options.timeoutMs ?? 120_000);
+    for (;;) {
+      const botTyping = !options.ignoreTyping && this.discord.typingNow().some((key) => key.endsWith(`:${this.discord.bot.id}`));
+      if (this.inFlight === 0 && this.brain.busy === 0 && !botTyping && Date.now() - this.lastActivityAt >= quiet) {
+        return true;
+      }
+      if (Date.now() > deadline) {
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
+  private resolveMessageId(channelId: string, ref: string): string {
+    const list = this.discord.channelMessages(channelId);
+    if (ref === "last") {
+      return list.at(-1)?.id ?? "";
+    }
+    if (ref === "last-bot") {
+      return list.filter((message) => message.author.bot).at(-1)?.id ?? "";
+    }
+    return ref;
+  }
+
+  private newInteraction(channelId: string, user: ReturnType<FakeDiscord["user"]>, name: string, sourceMessageId?: string) {
+    const interaction = {
+      id: snowflake(),
+      token: `fakecord-token-${snowflake()}`,
+      channelId,
+      user,
+      name,
+      ...(sourceMessageId && { sourceMessageId }),
+    };
+    this.rest.interactions.set(interaction.token, interaction);
+    return interaction;
+  }
+
+  private interactionBase(id: string, token: string, channelId: string, user: ReturnType<FakeDiscord["user"]>) {
+    const channel = this.discord.channels.get(channelId);
+    return {
+      id,
+      token,
+      application_id: this.discord.bot.id,
+      guild_id: this.discord.guildId,
+      channel_id: channelId,
+      channel,
+      member: { ...this.discord.member(user), permissions: "2251799813685247" },
+      version: 1,
+      app_permissions: "2251799813685247",
+      locale: "en-US",
+      guild_locale: "en-US",
+      entitlements: [],
+      authorizing_integration_owners: { "0": this.discord.guildId },
+      context: 0,
+      attachment_size_limit: 26214400,
+    };
+  }
+
+  private touch() {
+    this.lastActivityAt = Date.now();
+  }
+
+  // ---- HTTP ---------------------------------------------------------------
+
+  private async route(request: IncomingMessage, response: ServerResponse) {
+    const url = new URL(request.url ?? "/", this.url);
+    const body = await readBody(request);
+    const path = url.pathname;
+
+    if (path.startsWith("/_fakecord/")) {
+      await this.control(path.slice("/_fakecord/".length), url.searchParams, body, response);
+      return;
+    }
+
+    this.inFlight += 1;
+    this.touch();
+    try {
+      if (path.startsWith("/api/")) {
+        await this.discordRest(request, url, body, response);
+      } else if (path.startsWith("/attachments/")) {
+        const file = this.discord.files.get(decodeURIComponent(path.slice("/attachments/".length)));
+        if (!file) {
+          response.writeHead(404).end();
+        } else {
+          response.writeHead(200, { "content-type": file.contentType, "content-length": file.data.length }).end(file.data);
+        }
+      } else if (path.startsWith("/anthropic/")) {
+        const handled = await this.brain.handle(
+          { method: request.method ?? "GET", path: path.slice("/anthropic".length), query: url.searchParams, body },
+          response,
+        );
+        if (!handled) {
+          this.unknown("anthropic", request.method ?? "GET", path);
+          json(response, 404, { type: "error", error: { type: "not_found_error", message: "fakecord: unknown route" } });
+        }
+      } else if (path === "/decisions") {
+        this.answerDecisions(body, response);
+      } else if (path.startsWith("/supabase/")) {
+        // Empty storage and tables: no reference images, no scrapbook.
+        this.trace.record("supabase", { method: request.method, path });
+        json(response, 200, []);
+      } else {
+        this.unknown("other", request.method ?? "GET", path);
+        json(response, 404, { message: "fakecord: unknown route" });
+      }
+    } finally {
+      this.inFlight -= 1;
+      this.touch();
+    }
+  }
+
+  private async discordRest(request: IncomingMessage, url: URL, body: Buffer, response: ServerResponse) {
+    const method = request.method ?? "GET";
+    const path = url.pathname.replace(/^\/api(\/v\d+)?/, "");
+    const matched = this.rest.match(method, path);
+    if (!matched) {
+      this.unknown("discord", method, path);
+      json(response, 404, { message: `fakecord doesn't implement ${method} ${path}`, code: 0 });
+      return;
+    }
+    const latencyMs = this.latencyFor(matched.route.name);
+    const startedAt = Date.now();
+    if (latencyMs > 0) {
+      // Before handling: the request reaches "Discord" late, as on a slow network.
+      await new Promise((resolve) => setTimeout(resolve, latencyMs));
+    }
+    const result = await this.rest.handle(
+      { method, path, query: url.searchParams, headers: request.headers, body },
+      matched,
+    );
+    this.trace.record("rest", {
+      method,
+      path,
+      route: matched.route.name,
+      status: result.status,
+      latencyMs,
+      sentAt: startedAt - this.trace.startedAt,
+      ms: Date.now() - startedAt,
+    });
+    if (result.status === 204) {
+      response.writeHead(204).end();
+    } else {
+      json(response, result.status, result.body);
+    }
+  }
+
+  private latencyFor(route: string): number {
+    for (const [key, ms] of Object.entries(this.latency)) {
+      if (key === route || route.startsWith(`${key}.`)) {
+        return ms;
+      }
+    }
+    return this.latency["*"] ?? 0;
+  }
+
+  private unknown(area: string, method: string, path: string) {
+    const line = `${method} ${path}`;
+    this.unknownRoutes.push(line);
+    this.trace.record("unknown-route", { area, method, path });
+    console.error(`\x1b[41m\x1b[97m[fakecord] UNKNOWN ${area.toUpperCase()} ROUTE: ${line}\x1b[0m`);
+  }
+
+  private answerDecisions(body: Buffer, response: ServerResponse) {
+    const request = JSON.parse(body.toString("utf8") || "{}") as {
+      questions?: Record<string, { type: string; criteria?: Record<string, unknown> }>;
+    };
+    const answers: Record<string, unknown> = {};
+    for (const [name, question] of Object.entries(request.questions ?? {})) {
+      const probability = this.decisions[name] ?? 0;
+      if (question.type === "choice") {
+        const choice = Object.keys(question.criteria ?? {})[0] ?? "";
+        answers[name] = { type: "choice", choice, confidence: 1, probabilities: { [choice]: 1 } };
+      } else {
+        answers[name] = { type: "noul", noul: probability };
+      }
+    }
+    this.trace.record("decisions", { answers });
+    json(response, 200, { model: "fakecord", answers, usage: { input_tokens: 0, output_tokens: 0 } });
+  }
+
+  private async control(command: string, query: URLSearchParams, body: Buffer, response: ServerResponse) {
+    const input = body.length > 0 ? (JSON.parse(body.toString("utf8")) as Record<string, unknown>) : {};
+    const text = (key: string) => String(input[key] ?? query.get(key) ?? "");
+    try {
+      switch (command) {
+        case "state":
+          json(response, 200, {
+            url: this.url,
+            ready: this.gateway.identifiedAt !== null,
+            channels: [...this.discord.channels.values()].map((channel) => ({ id: channel.id, name: channel.name, type: channel.type })),
+            typing: this.discord.typingNow(),
+            commands: [...this.discord.commands.keys()],
+            unknownRoutes: this.unknownRoutes,
+          });
+          return;
+        case "say": {
+          const files = ((input.files ?? []) as Array<{ name: string; base64: string; contentType: string }>).map((file) => ({
+            name: file.name,
+            data: Buffer.from(file.base64, "base64"),
+            contentType: file.contentType,
+          }));
+          const message = this.say(text("channel"), text("user"), text("content"), files);
+          json(response, 200, this.discord.forTrace(message));
+          return;
+        }
+        case "react":
+          json(response, 200, { ok: this.react(text("channel"), text("user"), text("message"), text("emoji")) });
+          return;
+        case "click": {
+          const values = Array.isArray(input.values) ? input.values.map(String) : undefined;
+          const interaction = this.click(text("channel"), text("user"), text("message"), text("customId"), values);
+          json(response, 200, { interactionId: interaction.id });
+          return;
+        }
+        case "slash": {
+          const interaction = this.slash(text("channel"), text("user"), text("command"), (input.options ?? {}) as Record<string, string>);
+          json(response, 200, { interactionId: interaction.id });
+          return;
+        }
+        case "read":
+          json(response, 200, this.read(text("channel"), Number(query.get("limit") ?? input.limit ?? 20)).map((message) => this.discord.forTrace(message)));
+          return;
+        case "wait-idle": {
+          const idle = await this.waitIdle({
+            quietMs: Number(query.get("quiet") ?? input.quiet ?? 1500),
+            timeoutMs: Number(query.get("timeout") ?? input.timeout ?? 120_000),
+            ignoreTyping: (query.get("ignoreTyping") ?? String(input.ignoreTyping ?? "")) === "true",
+          });
+          json(response, idle ? 200 : 408, { idle });
+          return;
+        }
+        case "ready":
+          await Promise.race([this.gateway.ready, new Promise((resolve) => setTimeout(resolve, Number(query.get("timeout") ?? 60_000)))]);
+          json(response, this.gateway.identifiedAt ? 200 : 408, { ready: this.gateway.identifiedAt !== null });
+          return;
+        case "brain":
+          this.brain.setScript(input as BrainScript);
+          json(response, 200, { ok: true });
+          return;
+        case "latency":
+          this.setLatency(input as Record<string, number>);
+          json(response, 200, { ok: true });
+          return;
+        case "decisions":
+          this.setDecisions(input as Record<string, number>);
+          json(response, 200, { ok: true });
+          return;
+        case "mark":
+          this.trace.record("scenario.step", { label: text("label") });
+          json(response, 200, { ok: true });
+          return;
+        default:
+          json(response, 404, { error: `unknown control command ${command}` });
+      }
+    } catch (error) {
+      json(response, 400, { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+}
+
+function json(response: ServerResponse, status: number, body: unknown) {
+  const text = JSON.stringify(body);
+  response.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(text) });
+  response.end(text);
+}
+
+function readBody(request: IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => resolve(Buffer.concat(chunks)));
+    request.on("error", reject);
+  });
+}

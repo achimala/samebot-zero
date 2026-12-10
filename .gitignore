@@ -5,3 +5,5 @@ supabase/.temp
 
 .brain-sessions.json
 brain-outputs
+.fakecord
+fakecord-out

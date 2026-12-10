@@ -1,0 +1,237 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { BrainScript } from "./brain";
+import { startBot, stopBot, type BrainMode } from "./bot";
+import { Fakecord } from "./server";
+
+/** Who says what, where. channel and as default to the scenario's. */
+export type ScenarioStep =
+  | { say: string; as?: string; channel?: string; files?: string[] }
+  | { wait: number }
+  | { waitIdle: true | { quiet?: number; timeout?: number; ignoreTyping?: boolean } }
+  | { click: string; message?: string; as?: string; channel?: string; values?: string[] }
+  | { slash: string; options?: Record<string, string>; as?: string; channel?: string }
+  | { react: string; message?: string; as?: string; channel?: string }
+  | { mark: string }
+  | { expect: Expectation };
+
+export interface Expectation {
+  /** A message exists (in the channel) from this author whose text contains this. */
+  message?: { from?: string; contains?: string; channel?: string };
+  /** No message contains this text. */
+  noMessage?: { contains: string; channel?: string };
+  /** Whether the bot is shown as typing right now. */
+  botTyping?: boolean;
+}
+
+export interface Scenario {
+  name: string;
+  description?: string;
+  /** Extra ms per route before it's handled, e.g. { "typing": 400 }. */
+  latency?: Record<string, number>;
+  /** Canned brain replies; using one makes the run scripted unless --brain real. */
+  brain?: BrainScript;
+  /** Decision probabilities by question name (should_respond, should_react, ...). */
+  decisions?: Record<string, number>;
+  channel?: string;
+  as?: string;
+  steps: ScenarioStep[];
+}
+
+export interface RunOptions {
+  /** Directory for trace.jsonl, bot.log and result.json. */
+  record?: string;
+  botDir?: string;
+  brain?: BrainMode;
+  logLevel?: string;
+  /** Called with each step as it starts. */
+  onStep?: (label: string) => void;
+}
+
+export interface RunResult {
+  scenario: string;
+  passed: boolean;
+  expectations: Array<{ step: number; expect: Expectation; passed: boolean; detail: string }>;
+  unknownRoutes: string[];
+  botExitedEarly: boolean;
+  tracePath?: string;
+}
+
+/** Loads a scenario; file paths in it are relative to the scenario file. */
+export async function loadScenario(path: string): Promise<Scenario> {
+  const full = resolve(path);
+  const scenario = [".ts", ".js", ".mjs"].includes(extname(full))
+    ? ((await import(pathToFileURL(full).href)) as { default: Scenario }).default
+    : (JSON.parse(readFileSync(full, "utf8")) as Scenario);
+  scenario.name ||= basename(full, extname(full));
+  const near = (file: string) => (isAbsolute(file) ? file : resolve(dirname(full), file));
+  for (const step of scenario.steps) {
+    if ("say" in step && step.files) {
+      step.files = step.files.map(near);
+    }
+  }
+  for (const reply of scenario.brain?.replies ?? []) {
+    for (const step of reply.steps) {
+      if ("file" in step) {
+        step.file = near(step.file);
+      }
+    }
+  }
+  return scenario;
+}
+
+/** Runs a scenario against samebot's real entrypoint, recording everything. */
+export async function runScenario(scenario: Scenario, options: RunOptions = {}): Promise<RunResult> {
+  const outDir = options.record ? resolve(options.record) : undefined;
+  if (outDir) {
+    mkdirSync(outDir, { recursive: true });
+  }
+  const tracePath = outDir ? join(outDir, "trace.jsonl") : undefined;
+  const fakecord = new Fakecord({
+    ...(tracePath && { tracePath }),
+    ...(scenario.latency && { latency: scenario.latency }),
+    ...(scenario.brain && { brainScript: scenario.brain }),
+    ...(scenario.decisions && { decisions: scenario.decisions }),
+  });
+  await fakecord.start();
+  fakecord.trace.record("scenario.start", { name: scenario.name, description: scenario.description, latency: scenario.latency ?? {} });
+
+  const brain: BrainMode = options.brain ?? (scenario.brain ? "scripted" : "real");
+  const bot = startBot(fakecord, {
+    brain,
+    fakeDecisions: scenario.decisions !== undefined,
+    ...(options.botDir && { botDir: options.botDir }),
+    ...(outDir && { logPath: join(outDir, "bot.log") }),
+    ...(options.logLevel && { logLevel: options.logLevel }),
+  });
+  let exited = false;
+  bot.once("exit", () => {
+    exited = true;
+  });
+
+  const result: RunResult = {
+    scenario: scenario.name,
+    passed: true,
+    expectations: [],
+    unknownRoutes: [],
+    botExitedEarly: false,
+    ...(tracePath && { tracePath }),
+  };
+  try {
+    await Promise.race([
+      fakecord.gateway.ready,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("samebot never connected to fakecord")), 60_000)),
+      new Promise((_, reject) => bot.once("exit", (code) => reject(new Error(`samebot exited (${String(code)}) before connecting`)))),
+    ]);
+    // Let startup finish: slash commands, emoji, the main channel backfill.
+    await fakecord.waitIdle({ quietMs: 1000, timeoutMs: 30_000 });
+    fakecord.trace.record("scenario.ready");
+
+    for (const [index, step] of scenario.steps.entries()) {
+      if (exited) {
+        result.botExitedEarly = true;
+        break;
+      }
+      const label = describeStep(step);
+      options.onStep?.(label);
+      fakecord.trace.record("scenario.step", { index, label, step });
+      const channel = ("channel" in step && step.channel) || scenario.channel || "general";
+      const as = ("as" in step && step.as) || scenario.as || "alice";
+      if ("say" in step) {
+        const files = (step.files ?? []).map((file) => ({
+          name: basename(file),
+          data: readFileSync(resolve(file)),
+          contentType: contentTypeOf(file),
+        }));
+        fakecord.say(channel, as, step.say, files);
+      } else if ("wait" in step) {
+        await new Promise((resolveWait) => setTimeout(resolveWait, step.wait));
+      } else if ("waitIdle" in step) {
+        const idleOptions = step.waitIdle === true ? {} : step.waitIdle;
+        const idle = await fakecord.waitIdle({
+          ...(idleOptions.quiet !== undefined && { quietMs: idleOptions.quiet }),
+          ...(idleOptions.timeout !== undefined && { timeoutMs: idleOptions.timeout }),
+          ...(idleOptions.ignoreTyping !== undefined && { ignoreTyping: idleOptions.ignoreTyping }),
+        });
+        if (!idle) {
+          fakecord.trace.record("scenario.timeout", { index });
+        }
+      } else if ("click" in step) {
+        fakecord.click(channel, as, step.message ?? "last-bot", step.click, step.values);
+      } else if ("slash" in step) {
+        fakecord.slash(channel, as, step.slash, step.options ?? {});
+      } else if ("react" in step) {
+        fakecord.react(channel, as, step.message ?? "last", step.react);
+      } else if ("expect" in step) {
+        const outcome = check(fakecord, step.expect, scenario.channel ?? "general");
+        result.expectations.push({ step: index, expect: step.expect, ...outcome });
+        fakecord.trace.record("scenario.expect", { index, expect: step.expect, ...outcome });
+        if (!outcome.passed) {
+          result.passed = false;
+        }
+      }
+    }
+  } finally {
+    fakecord.trace.record("scenario.end");
+    await stopBot(bot);
+    result.unknownRoutes = [...new Set(fakecord.unknownRoutes)];
+    await fakecord.stop();
+  }
+  if (result.botExitedEarly) {
+    result.passed = false;
+  }
+  if (outDir) {
+    writeFileSync(join(outDir, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
+  }
+  return result;
+}
+
+function check(fakecord: Fakecord, expect: Expectation, defaultChannel: string): { passed: boolean; detail: string } {
+  if (expect.message) {
+    const { from, contains, channel } = expect.message;
+    const found = fakecord
+      .read(channel ?? defaultChannel, 1000)
+      .find(
+        (message) =>
+          (!from || message.author.username === from || message.author.global_name === from) &&
+          (!contains || message.content.toLowerCase().includes(contains.toLowerCase())),
+      );
+    return { passed: !!found, detail: found ? `found ${found.id}: ${found.content.slice(0, 80)}` : "no such message" };
+  }
+  if (expect.noMessage) {
+    const found = fakecord
+      .read(expect.noMessage.channel ?? defaultChannel, 1000)
+      .find((message) => message.content.toLowerCase().includes(expect.noMessage?.contains.toLowerCase() ?? ""));
+    return { passed: !found, detail: found ? `found ${found.id}: ${found.content.slice(0, 80)}` : "none" };
+  }
+  if (expect.botTyping !== undefined) {
+    const typing = fakecord.discord.typingNow().some((key) => key.endsWith(`:${fakecord.discord.bot.id}`));
+    return { passed: typing === expect.botTyping, detail: `bot typing: ${typing}` };
+  }
+  return { passed: true, detail: "nothing to check" };
+}
+
+export function describeStep(step: ScenarioStep): string {
+  if ("say" in step) return `${step.as ?? "user"}: ${step.say}`;
+  if ("wait" in step) return `wait ${step.wait}ms`;
+  if ("waitIdle" in step) return "wait until idle";
+  if ("click" in step) return `click ${step.click}`;
+  if ("slash" in step) return `/${step.slash.replace(/^\//, "")}`;
+  if ("react" in step) return `react ${step.react}`;
+  if ("mark" in step) return step.mark;
+  return `expect ${JSON.stringify(step.expect)}`;
+}
+
+function contentTypeOf(path: string): string {
+  const types: Record<string, string> = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".mp4": "video/mp4",
+    ".txt": "text/plain",
+  };
+  return types[extname(path).toLowerCase()] ?? "application/octet-stream";
+}

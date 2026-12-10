@@ -23,7 +23,8 @@ import { RememberImageFeature } from "./features/remember-image";
 import { ScrapbookFeature } from "./features/scrapbook";
 import { HonchoMemoryService } from "./memory/service";
 import { Brain } from "./brain/brain";
-import { PostgresSessionStore } from "./brain/session-store";
+import { FileSessionStore, PostgresSessionStore } from "./brain/session-store";
+import { OfflineMemoryService } from "./memory/offline";
 import { SupabaseScrapbookStore } from "./scrapbook/supabase-store";
 import { ScrapbookService } from "./scrapbook/service";
 
@@ -35,18 +36,23 @@ async function main() {
   process.on("unhandledRejection", (reason) => {
     logger.error({ err: reason }, "Unhandled promise rejection");
   });
+  if (config.testMode) {
+    logger.warn({ discordApiUrl: config.discordApiUrl }, "Test mode: fake Discord, no deployment lock, no Honcho");
+  }
   const gateway = new DiscordGateway(config, logger);
-  const deploymentLock = new DeploymentLock(
-    config.supabaseDbConnectionUri,
-    logger,
-  );
+  // A test run must not take prod's lock (or wait for it).
+  const deploymentLock = config.testMode
+    ? null
+    : new DeploymentLock(config.supabaseDbConnectionUri, logger);
   const messenger = new DiscordMessenger(gateway.client, logger);
   const llm = new ClaudeClient(config, logger);
   const decisions = new DecisionClient(config, logger);
   const supabase = new SupabaseClient(config, logger);
   const image = createImageService(config, supabase, logger);
 
-  const memoryService = new HonchoMemoryService(config, logger);
+  const memoryService = config.testMode
+    ? new OfflineMemoryService(config, logger)
+    : new HonchoMemoryService(config, logger);
 
   const scrapbookStore = new SupabaseScrapbookStore(
     supabase.getClient(),
@@ -57,7 +63,9 @@ async function main() {
   const conversationFeature = new ConversationFeature();
   const brain = new Brain(
     config.anthropicApiKey,
-    new PostgresSessionStore(config.supabaseDbConnectionUri),
+    config.testMode
+      ? new FileSessionStore(process.env.BRAIN_SESSIONS_FILE ?? ".fakecord/brain-sessions.json")
+      : new PostgresSessionStore(config.supabaseDbConnectionUri),
     {
       ...(config.githubToken && { githubToken: config.githubToken }),
       ...(config.renderApiKey && { renderApiKey: config.renderApiKey }),
@@ -98,12 +106,14 @@ async function main() {
 
   features.forEach((feature) => feature.register(runtime));
 
-  const { previousRunCrashed } = await deploymentLock.acquire();
+  const { previousRunCrashed } = deploymentLock
+    ? await deploymentLock.acquire()
+    : { previousRunCrashed: false };
   conversationFeature.setAnnounceStartup(previousRunCrashed);
   const shutdown = async (signal: NodeJS.Signals) => {
     logger.info({ signal }, "Shutting down Samebot");
     await gateway.client.destroy();
-    await deploymentLock.release();
+    await deploymentLock?.release();
     process.exit(0);
   };
   process.once("SIGTERM", () => {

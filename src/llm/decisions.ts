@@ -65,7 +65,7 @@ export class DecisionAnswers {
 /** Client for TypeSafe's Jev decision model via OpenRouter: fast, typed classification calls. */
 export class DecisionClient {
   constructor(
-    private readonly config: Pick<AppConfig, "openRouterApiKey">,
+    private readonly config: Pick<AppConfig, "openRouterApiKey"> & { decisionsUrl?: string },
     private readonly logger: Logger,
   ) {}
 
@@ -96,7 +96,7 @@ export class DecisionClient {
   }
 
   private async request(body: unknown): Promise<DecisionsResponse> {
-    const response = await fetch(DECISIONS_URL, {
+    const response = await fetch(this.config.decisionsUrl ?? DECISIONS_URL, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${this.config.openRouterApiKey}`,

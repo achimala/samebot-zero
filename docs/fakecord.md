@@ -1,0 +1,163 @@
+# fakecord: samebot against a fake Discord
+
+fakecord is a local server that pretends to be Discord (REST and gateway), so
+samebot's real entrypoint, `src/index.ts`, runs against it unchanged. Use it to
+try a change, reproduce a bug, or record what samebot does, without a Discord
+server, a bot token or prod.
+
+```bash
+pnpm fakecord run scripts/fakecord/scenarios/hello.json --record fakecord-out/hello
+```
+
+That starts fakecord, starts samebot against it, plays the scenario, and
+writes `trace.jsonl` (every request and event, timestamped), `bot.log` and
+`result.json` to `fakecord-out/hello/`. It exits non-zero if an expectation
+fails or samebot crashes.
+
+## Driving it by hand (or from an agent)
+
+```bash
+pnpm fakecord up --brain scripted --script my-brain.json --latency typing=400
+```
+
+Then, in another terminal:
+
+```bash
+pnpm fakecord say general alice "hey @samebot what's 2+2"
+pnpm fakecord wait-idle
+pnpm fakecord read general
+pnpm fakecord slash general alice img prompt="a red cube"
+pnpm fakecord click general alice last-bot some-button-id
+pnpm fakecord react general alice last 👍
+pnpm fakecord state
+```
+
+- Channels are referred to by name; a new name creates the channel. `general`
+  is samebot's main channel.
+- Users are created on first use. `@name` in text becomes a real mention.
+- `wait-idle` returns once nothing has happened for 1.5s: no requests in
+  flight, no scripted-brain turn running, and samebot not shown as typing.
+- `--file path` on `say` attaches a file.
+- samebot's log goes to `.fakecord/bot.log`.
+
+## How samebot is pointed at it
+
+The bot needed three small changes, none in its Discord code:
+
+| env | what it does |
+| --- | --- |
+| `DISCORD_API_URL` | Base of Discord's REST API (`http://127.0.0.1:3999/api`). discord.js gets the gateway URL from `GET /gateway/bot` there. |
+| `SAMEBOT_TEST=1` | File brain-session store, no Postgres deployment lock, no Honcho (`OfflineMemoryService`). Refused unless `DISCORD_API_URL` is set, so it can never run against real Discord. |
+| `BRAIN_NAME` | Name of the Managed Agents agent, environment and memory store. Test runs use `samebot-brain-test`, so they never push their prompt into prod's `samebot-brain`. |
+| `DECISIONS_URL` | Where reply/react decisions go. fakecord answers them from the scenario (default: no), unless a real `OPENROUTER_API_KEY` is present and the scenario sets none. |
+
+The launcher (`src/fakecord/bot.ts`) sets every variable samebot reads, so
+nothing from a prod `.env` (token, database, Honcho, `GITHUB_TOKEN`,
+`RENDER_API_KEY`) reaches a test run. Supabase points at a stub that returns
+empty storage and tables.
+
+## The brain: scripted or real
+
+- `--brain scripted` (the default for scenarios with a `brain` section, and
+  whenever there's no `ANTHROPIC_API_KEY`): fakecord also serves a fake Claude
+  Managed Agents API (agents, environments, memory stores, sessions, the SSE
+  event stream, files) and the Messages API. samebot's real `Brain` class talks
+  to it over HTTP, so its streaming, typing refresh, custom tool calls and file
+  attachments run exactly as in prod; only the agent's replies are canned.
+  Runs behave the same every time.
+- `--brain real`: the real Managed Agents API with your `ANTHROPIC_API_KEY`,
+  under the `samebot-brain-test` agent. Costs real tokens. `wait-idle` still
+  works because samebot keeps "typing" while the brain is busy.
+
+A brain script is a list of replies; the first whose `match` (a
+case-insensitive regex) matches the message samebot was called for is played.
+`$trigger` is replaced by that message's id.
+
+```json
+{
+  "replies": [
+    {
+      "match": "draw|picture",
+      "steps": [
+        { "delay": 800 },
+        { "tool": "react", "input": { "message_id": "$trigger", "emoji": "👀" } },
+        { "tool": "generate_image", "input": { "prompt": "a red cube" } },
+        { "say": "there." },
+        { "file": "../fixtures/red.png", "name": "also.png" }
+      ]
+    },
+    { "steps": [{ "delay": 1500 }, { "say": "no." }] }
+  ],
+  "messages": "text for plain Messages API calls (startup announcements, aphorisms)"
+}
+```
+
+Steps: `delay` (ms), `say`, `tool` (one of samebot's custom tools; the turn
+waits for the result like the real API), `file` (saved to the session's
+outputs, attached when the turn ends), `workflow` (emits a workflow run that
+lasts `ms`).
+
+## Scenarios
+
+JSON (or a `.ts` file that default-exports the same shape). Paths are relative
+to the scenario file.
+
+```json
+{
+  "name": "typing-after-reply",
+  "description": "what it shows",
+  "latency": { "typing": 400 },
+  "decisions": { "should_respond": 0.9 },
+  "brain": { "replies": [] },
+  "channel": "general",
+  "as": "alice",
+  "steps": [
+    { "say": "hey @samebot", "as": "alice", "files": ["pic.png"] },
+    { "waitIdle": true },
+    { "wait": 12000 },
+    { "slash": "img", "options": { "prompt": "a cat" } },
+    { "click": "button-custom-id", "message": "last-bot" },
+    { "react": "👍", "message": "last" },
+    { "mark": "a label that shows up in the trace" },
+    { "expect": { "message": { "from": "samebot", "contains": "4" } } },
+    { "expect": { "noMessage": { "contains": "error" } } },
+    { "expect": { "botTyping": false } }
+  ]
+}
+```
+
+## What's faked
+
+- **Gateway**: JSON encoding, no compression; hello, identify, ready, guild
+  create, heartbeats. Dispatches `MESSAGE_CREATE/UPDATE/DELETE`,
+  `MESSAGE_REACTION_ADD/REMOVE`, `TYPING_START`, `CHANNEL_CREATE`,
+  `THREAD_CREATE` and `INTERACTION_CREATE` (slash commands, buttons, selects).
+  No resume: a resume is told to identify again.
+- **REST**: gateway info, users, guild, channels, emoji, messages (list, get,
+  send, edit, delete, JSON or multipart uploads), typing, reactions, threads,
+  slash-command registration, interaction responses and follow-ups.
+- **Typing**, as Discord does it: a typing request shows "typing" for 10s from
+  when it arrives, a refresh extends it, and a message from the same user
+  clears it.
+- **Latency**: `--latency typing=400` (or `"latency"` in a scenario) delays a
+  route before it's handled, so the effect lands late, like a slow network.
+  Keys are route names (`typing`, `message.create`, `message.edit`,
+  `reaction.add`, `messages.list`, ...), a prefix (`message`), or `*`.
+- **Unknown routes** are answered with a 404, printed in red on stderr, kept in
+  `fakecord state` and `result.json`, and recorded in the trace. When samebot
+  starts using a new endpoint, that's how you find out.
+
+Not modelled: permissions, rate limits, voice, DMs, more than one guild, and
+gateway compression. Images and video use the real Gemini API only when
+`GOOGLE_API_KEY` is set; otherwise generation fails the way it would in prod
+with a bad key.
+
+## Code
+
+- `src/fakecord/discord.ts`: the fake world (channels, users, messages, typing).
+- `src/fakecord/rest.ts`, `gateway.ts`: Discord's REST API and gateway.
+- `src/fakecord/brain.ts`: the scripted Managed Agents API.
+- `src/fakecord/server.ts`: ties them together, plus the `/_fakecord` control API.
+- `src/fakecord/bot.ts`: starts samebot against it.
+- `src/fakecord/scenario.ts`: scenario runner.
+- `scripts/fakecord.ts`: the CLI.

@@ -28,6 +28,7 @@ export class DiscordGateway {
         GatewayIntentBits.DirectMessages,
       ],
       partials: [Partials.Channel, Partials.Message, Partials.Reaction],
+      ...(config.discordApiUrl && { rest: { api: config.discordApiUrl } }),
     });
   }
 
@@ -90,7 +91,10 @@ export class DiscordGateway {
   }
 
   private async registerCommands() {
-    const rest = new REST({ version: "10" }).setToken(this.config.discordToken);
+    const rest = new REST({
+      version: "10",
+      ...(this.config.discordApiUrl && { api: this.config.discordApiUrl }),
+    }).setToken(this.config.discordToken);
     const guildIds = [this.config.mainGuildId, this.config.emojiGuildId];
     for (const guildId of guildIds) {
       try {

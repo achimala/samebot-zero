@@ -1,7 +1,11 @@
 import type { BetaManagedAgentsCustomToolParams } from "@anthropic-ai/sdk/resources/beta/agents/agents";
 
-/** Name shared by samebot's agent, environment, memory store and vault. */
-export const BRAIN_NAME = "samebot-brain";
+/**
+ * Name shared by samebot's agent, environment, memory store and vault. Test
+ * runs set BRAIN_NAME (e.g. samebot-brain-test) so they never push their
+ * prompt into prod's agent.
+ */
+export const BRAIN_NAME = process.env.BRAIN_NAME || "samebot-brain";
 export const BRAIN_MODEL = "claude-opus-5-5";
 /** Hard cap per channel session, in US cents. A session that hits it is replaced. */
 export const SESSION_BUDGET_CENTS = "2500";

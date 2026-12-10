@@ -24,6 +24,14 @@ Each log line's `message` is a pino JSON record: `level` (30 info, 40 warn, 50 e
 
 Only read from the Render API. Don't change env vars, restart or redeploy the service.
 
+## Trying changes: fakecord
+
+`pnpm fakecord` runs the real bot (`src/index.ts`) against a local fake Discord, with a scripted brain by default. Use it to reproduce a bug and to check a fix before opening a PR. See `docs/fakecord.md`.
+
+```sh
+pnpm fakecord run scripts/fakecord/scenarios/hello.json --record fakecord-out/hello
+```
+
 ## Shipping
 
 `main` auto-deploys to prod. Work on a branch and open a PR; never push to `main` directly.

@@ -12,7 +12,8 @@
     "test": "vitest",
     "deploy:honcho-render": "tsx scripts/deploy-honcho-render.ts",
     "migrate:honcho-memory": "tsx scripts/migrate-legacy-memory-to-honcho.ts",
-    "brain": "tsx scripts/brain-chat.ts"
+    "brain": "tsx scripts/brain-chat.ts",
+    "fakecord": "tsx scripts/fakecord.ts"
   },
   "keywords": [],
   "author": "",
@@ -41,6 +42,7 @@
     "@types/luxon": "^3.7.1",
     "@types/node": "^24.10.1",
     "@types/pg": "^8.20.0",
+    "@types/ws": "8.18.1",
     "@typescript-eslint/eslint-plugin": "^8.47.0",
     "@typescript-eslint/parser": "^8.47.0",
     "better-sqlite3": "^11.10.0",
@@ -48,7 +50,8 @@
     "tsup": "^8.5.1",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
-    "vitest": "^4.0.13"
+    "vitest": "^4.0.13",
+    "ws": "8.18.3"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
