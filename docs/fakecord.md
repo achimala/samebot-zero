@@ -6,7 +6,7 @@ try a change, reproduce a bug, or record what samebot does, without a Discord
 server, a bot token or prod.
 
 ```bash
-pnpm fakecord run scripts/fakecord/scenarios/hello.json --record fakecord-out/hello
+pnpm fakecord run fakecord-out/hello/scenario.json --record fakecord-out/hello
 ```
 
 That starts fakecord, starts samebot against it, plays the scenario, and
@@ -56,6 +56,25 @@ same every time) and encodes with ffmpeg, or `gif-encoder-2` if there's no
 ffmpeg (GIF only). It needs Playwright with Chromium; the project's, or a
 global install (`npm i -g playwright && npx playwright install chromium`).
 Long recordings are sped up to fit 30s unless you pass `--speed`.
+
+## Recordings are PR evidence, not tests
+
+Scenarios and recordings aren't checked in and nothing runs them later. For a
+change, write a scenario under `fakecord-out/` (gitignored), record it before
+and after, and publish both to the PR:
+
+```bash
+pnpm fakecord run fakecord-out/my-bug/scenario.json --record fakecord-out/my-bug/before --gif fakecord-out/my-bug/before/replay.gif
+# ...make the change...
+pnpm fakecord run fakecord-out/my-bug/scenario.json --record fakecord-out/my-bug/after --gif fakecord-out/my-bug/after/replay.gif
+pnpm fakecord publish 123 fakecord-out/my-bug/before fakecord-out/my-bug/after
+```
+
+`publish` commits the folders (minus `bot.log`) to `pr-123/` on the
+`recordings` branch, which is never merged, so main doesn't grow by megabytes
+per fix. It prints markdown with the clips side by side, linked at that commit,
+to paste into the PR description or a comment. `run --record` keeps a copy of
+the scenario in the folder, so reviewers can see what was run.
 
 ## Driving it by hand (or from an agent)
 
@@ -126,7 +145,7 @@ case-insensitive regex) matches the message samebot was called for is played.
         { "tool": "react", "input": { "message_id": "$trigger", "emoji": "👀" } },
         { "tool": "generate_image", "input": { "prompt": "a red cube" } },
         { "say": "there." },
-        { "file": "../fixtures/red.png", "name": "also.png" }
+        { "file": "cube.png", "name": "also.png" }
       ]
     },
     { "steps": [{ "delay": 1500 }, { "say": "no." }] }

@@ -18,15 +18,18 @@
  *   pnpm fakecord summary <out-dir|trace.jsonl> [--json]             typing/message numbers to check
  *   pnpm fakecord render <out-dir|replay.html> [--gif out.gif] [--mp4 out.mp4] [--fps 10] [--speed 1]
  *   pnpm fakecord snapshot <diagram.svg|page.html> <out.png>          screenshot a file (diagrams for PRs)
+ *   pnpm fakecord publish <pr-number> <out-dir> [<out-dir> ...]
+ *       push recordings to the never-merged `recordings` branch and print markdown for the PR
  *
  * The talking commands reach a running `up` at --url (default
  * http://127.0.0.1:3999, or FAKECORD_URL).
  */
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { BrainScript } from "../src/fakecord/brain";
 import { startBot, stopBot, type BrainMode } from "../src/fakecord/bot";
+import { publishRecordings } from "../src/fakecord/publish";
 import { renderReplay, snapshot } from "../src/fakecord/render";
 import { buildReplayHtml } from "../src/fakecord/replay";
 import { loadScenario, runScenario } from "../src/fakecord/scenario";
@@ -278,6 +281,11 @@ async function main() {
         console.log("samebot exited before the scenario finished");
       }
       console.log(result.summaryText);
+      if (values.record && path.endsWith(".json")) {
+        // Kept with the recording, so the PR shows what was run.
+        mkdirSync(values.record, { recursive: true });
+        copyFileSync(path, join(values.record, "scenario.json"));
+      }
       if (result.replayPath && values.record) {
         console.log(`replay: ${result.replayPath}`);
         await renderIfAsked(result.replayPath);
@@ -330,6 +338,15 @@ async function main() {
         values.gif = join(isDir ? path : resolve(path, ".."), "replay.gif");
       }
       await renderIfAsked(html);
+      return;
+    }
+    case "publish": {
+      const [pr, ...dirs] = args;
+      if (!pr || !/^\d+$/.test(pr) || dirs.length === 0) {
+        throw new Error("usage: fakecord publish <pr-number> <out-dir> [<out-dir> ...]");
+      }
+      const { markdown } = publishRecordings(Number(pr), dirs);
+      console.log(markdown);
       return;
     }
     default:

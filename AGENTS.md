@@ -28,8 +28,10 @@ Only read from the Render API. Don't change env vars, restart or redeploy the se
 
 `pnpm fakecord` runs the real bot (`src/index.ts`) against a local fake Discord, with a scripted brain by default. Use it to reproduce a bug and to check a fix before opening a PR. See `docs/fakecord.md`.
 
+Scenarios and recordings are evidence for review, not tests. Write them under `fakecord-out/` (gitignored), record before and after the change, and put the recordings in the PR. Don't commit them.
+
 ```sh
-pnpm fakecord run scripts/fakecord/scenarios/hello.json --record fakecord-out/hello
+pnpm fakecord run fakecord-out/my-bug/scenario.json --record fakecord-out/my-bug/before
 ```
 
 ## Self-fix jobs

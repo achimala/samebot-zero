@@ -62,8 +62,9 @@ apt-get install -y ffmpeg || true
 
 ## 4. Reproduce it on `main` and record it
 
-Write a scenario in `scripts/fakecord/scenarios/<slug>.json` that shows the
-problem. `<slug>` is a short kebab-case name for it.
+Write a scenario in `fakecord-out/<slug>/scenario.json` that shows the
+problem. `<slug>` is a short kebab-case name for it. `fakecord-out/` is
+gitignored: scenarios and recordings are evidence for the PR, never committed.
 
 - Use a scripted `brain` so the run is the same every time. Script the replies
   and tool calls that trigger the problem.
@@ -72,16 +73,15 @@ problem. `<slug>` is a short kebab-case name for it.
   (`typingAfterBotMessages`, `message`, `noMessage`, `botTyping`).
 
 ```bash
-pnpm fakecord run scripts/fakecord/scenarios/<slug>.json \
-  --record docs/recordings/<slug>/before \
-  --gif docs/recordings/<slug>/before/replay.gif --mp4 docs/recordings/<slug>/before/replay.mp4
+pnpm fakecord run fakecord-out/<slug>/scenario.json \
+  --record fakecord-out/<slug>/before --gif fakecord-out/<slug>/before/replay.gif
 ```
 
 Check `summary.txt` and the GIF. They must show the problem. If they don't,
 work out why before going further: the scenario, a part fakecord doesn't
 model, or a wrong theory. If fakecord can't model it (an outside API, real
-Discord permissions), say so in the thread and use the logs and a unit test as
-the evidence instead.
+Discord permissions), say so in the thread and use the logs as the evidence
+instead.
 
 ## 5. Fix it on a branch and run the checks
 
@@ -89,8 +89,9 @@ the evidence instead.
 git checkout -b samebot/fix-<slug>
 ```
 
-Make the smallest change that fixes the cause. Add a unit test when the logic
-is testable without Discord. Then run all three checks; they must pass:
+Make the smallest change that fixes the cause. Don't add tests just to prove
+the fix: the recordings are the evidence. Then run all three checks; they must
+pass:
 
 ```bash
 pnpm exec tsc --noEmit
@@ -109,9 +110,8 @@ pnpm test --run
 The same scenario, on your branch:
 
 ```bash
-pnpm fakecord run scripts/fakecord/scenarios/<slug>.json \
-  --record docs/recordings/<slug>/after \
-  --gif docs/recordings/<slug>/after/replay.gif --mp4 docs/recordings/<slug>/after/replay.mp4
+pnpm fakecord run fakecord-out/<slug>/scenario.json \
+  --record fakecord-out/<slug>/after --gif fakecord-out/<slug>/after/replay.gif
 ```
 
 The expectation that failed before must pass now. Note anything else that
@@ -121,29 +121,32 @@ changed in `summary.txt`, e.g. replies arriving later.
 
 Make one PNG that explains the cause and the fix: the sequence of events
 before and after, or the code path. Write it as SVG (or a small HTML page) and
-screenshot it:
+screenshot it into the after folder, so it's published with the recordings:
 
 ```bash
-pnpm fakecord snapshot docs/recordings/<slug>/diagram.svg docs/recordings/<slug>/diagram.png
+pnpm fakecord snapshot fakecord-out/<slug>/diagram.svg fakecord-out/<slug>/after/diagram.png
 ```
 
 Keep it readable at Discord's inline size: a few boxes and arrows, large text.
 
-## 8. Open the PR
+## 8. Open the PR and publish the evidence
 
-Write `docs/recordings/<slug>/README.md` with the before/after numbers, then
-commit the scenario, the fix, the test and `docs/recordings/<slug>/`, and push
-the branch. Open the PR with `gh`. `GH_TOKEN` is set, injected at egress.
+Commit only the fix, push the branch and open the PR with `gh` (`GH_TOKEN` is
+set, injected at egress). Then publish the recordings to it:
 
-The PR body has:
+```bash
+pnpm fakecord publish <pr-number> fakecord-out/<slug>/before fakecord-out/<slug>/after
+```
+
+That pushes them to `pr-<n>/` on the never-merged `recordings` branch and
+prints markdown with the two GIFs side by side and links to the replays. Put
+it in the PR body with `gh pr edit`. The PR body has:
 - **Problem**: what was reported, and what the logs showed.
 - **Cause**: one paragraph.
 - **Fix**: what changed.
-- **Before / after**: a table of the numbers from `summary.txt`, and the two
-  GIFs side by side, linked as
-  `https://github.com/achimala/samebot-zero/blob/<commit>/docs/recordings/<slug>/before/replay.gif?raw=true`.
-- **Diagram**: `diagram.png`.
-- **How to rerun**: the `pnpm fakecord run` command.
+- **Before / after**: the markdown from `publish`, with the numbers from
+  `summary.txt`.
+- **Diagram**: `after/diagram.png` from the same commit as the GIFs.
 - **Checks**: tsc, lint and tests passed.
 
 ## 9. Report back
@@ -151,13 +154,13 @@ The PR body has:
 When the workflow run ends, post the outcome in the thread:
 - the PR link
 - the before/after numbers in a line or two
-- the after GIF and the diagram, saved in your outputs directory so they're attached
+- the after GIF and the diagram, copied into your outputs directory so they're attached
 
 If it failed, say where it got to and what's on the branch.
 
 ## Feedback
 
 If someone in the thread asks for changes, start a workflow run that changes
-the **same branch**. It re-runs the checks and re-records the after, then
-pushes and comments on the PR with what changed. Then post the new result in
+the **same branch**. It re-runs the checks, re-records the after and
+publishes it again, then pushes and comments on the PR with what changed. Then post the new result in
 the thread.
