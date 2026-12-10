@@ -1,0 +1,247 @@
+{
+  "scenario": "ship",
+  "passed": true,
+  "expectations": [
+    {
+      "step": 3,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "#101",
+          "channel": "fix: typing indicator lingers after replies"
+        }
+      },
+      "passed": true,
+      "detail": "found 1580638172956590116: **Stop typing before replying** · [#101](<https://github.com/achimala/samebot-ze"
+    },
+    {
+      "step": 6,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "checks are still running",
+          "channel": "fix: typing indicator lingers after replies"
+        }
+      },
+      "passed": true,
+      "detail": "found 1580638198281797671: not merging #101: its checks are still running.\n-# ci: in_progress"
+    },
+    {
+      "step": 11,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "updated:",
+          "channel": "fix: typing indicator lingers after replies"
+        }
+      },
+      "passed": true,
+      "detail": "found 1580638215654604846: **Stop typing before replying** · [#101](<https://github.com/achimala/samebot-ze"
+    },
+    {
+      "step": 15,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "merged #101",
+          "channel": "fix: typing indicator lingers after replies"
+        }
+      },
+      "passed": true,
+      "detail": "found 1580638241059504178: bob merged #101 as `26485f7` (checks: 1 passed). render is deploying it; i'll sa"
+    },
+    {
+      "step": 18,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "back on",
+          "channel": "fix: typing indicator lingers after replies"
+        }
+      },
+      "passed": true,
+      "detail": "found 1580638249687187507: back on `26485f7` with #101. if it's worse, revert it:"
+    },
+    {
+      "step": 21,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "reverted #101",
+          "channel": "fix: typing indicator lingers after replies"
+        }
+      },
+      "passed": true,
+      "detail": "found 1580638256133832786: alice reverted #101 with [#102](<https://github.com/achimala/samebot-zero/pull/1"
+    }
+  ],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "/private/tmp/claude-501/s/264789552551/scratchpad/wt/fakecord-out/ship/run/trace.jsonl",
+  "summary": {
+    "scenario": "ship",
+    "durationMs": 26081,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1580638162374361120",
+        "channelId": "1100000000000000003",
+        "t": 2072,
+        "text": "on it, see the thread.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580638164500873249",
+        "channelId": "1580638162340806687",
+        "t": 2579,
+        "text": "on it. reproducing with slow typing requests.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580638172956590116",
+        "channelId": "1580638162340806687",
+        "t": 4595,
+        "text": "**Stop typing before replying** · [#101](<https://github.com/achimala/samebot-zero/pull/101>)\ntyping kept showing for 10s after replies: a typing refresh still in flight landed after the message. now typing stops and the refresh is awaited before posting. before 10.0s of typing after a reply, after 0.0s.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580638198281797671",
+        "channelId": "1580638162340806687",
+        "t": 10633,
+        "text": "",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580638202530627626",
+        "channelId": "1580638162340806687",
+        "t": 11646,
+        "text": "say what to change in this thread. your next message here goes to the job working on #101.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580638209325400108",
+        "channelId": "1580638162340806687",
+        "t": 13266,
+        "text": "ok, shortening the test's wait and re-recording on the same branch.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580638215654604846",
+        "channelId": "1580638162340806687",
+        "t": 14775,
+        "text": "**Stop typing before replying** · [#101](<https://github.com/achimala/samebot-zero/pull/101>)\nupdated: the scenario waits 12s instead of 20s. still 10.0s of typing after a reply before, 0.0s after.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580638241059504178",
+        "channelId": "1580638162340806687",
+        "t": 20832,
+        "text": "",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580638249687187507",
+        "channelId": "1580638162340806687",
+        "t": 22889,
+        "text": "back on `26485f7` with #101. if it's worse, revert it:",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580638256133832786",
+        "channelId": "1580638162340806687",
+        "t": 24426,
+        "text": "",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 2,
+    "typingRequests": [
+      {
+        "channelId": "1100000000000000003",
+        "sent": 1759,
+        "landed": 1759
+      },
+      {
+        "channelId": "1580638162340806687",
+        "sent": 2074,
+        "landed": 2074
+      },
+      {
+        "channelId": "1580638162340806687",
+        "sent": 12658,
+        "landed": 12658
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 1759,
+        "end": 2072,
+        "reason": "message"
+      },
+      {
+        "channelId": "1580638162340806687",
+        "userId": "1100000000000000001",
+        "start": 2074,
+        "end": 2579,
+        "reason": "message"
+      },
+      {
+        "channelId": "1580638162340806687",
+        "userId": "1100000000000000001",
+        "start": 12659,
+        "end": 13266,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [
+      "Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+      "(node:13639) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)",
+      "Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+      "(node:13710) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)"
+    ],
+    "expectations": [
+      {
+        "passed": true,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"#101\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638172956590116: **Stop typing before replying** · [#101](<https://github.com/achimala/samebot-ze)"
+      },
+      {
+        "passed": true,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"checks are still running\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638198281797671: not merging #101: its checks are still running.\n-# ci: in_progress)"
+      },
+      {
+        "passed": true,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"updated:\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638215654604846: **Stop typing before replying** · [#101](<https://github.com/achimala/samebot-ze)"
+      },
+      {
+        "passed": true,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"merged #101\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638241059504178: bob merged #101 as `26485f7` (checks: 1 passed). render is deploying it; i'll sa)"
+      },
+      {
+        "passed": true,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"back on\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638249687187507: back on `26485f7` with #101. if it's worse, revert it:)"
+      },
+      {
+        "passed": true,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"reverted #101\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638256133832786: alice reverted #101 with [#102](<https://github.com/achimala/samebot-zero/pull/1)"
+      }
+    ]
+  },
+  "summaryText": "scenario ship: 26.08s, 2 user messages, 10 samebot messages, 3 typing requests\nsamebot message 1 at 2.07s \"on it, see the thread.\": typing visible 0.00s after it ✓\nsamebot message 2 at 2.58s \"on it. reproducing with slow typing requests.\": typing visible 0.00s after it ✓\nsamebot message 3 at 4.59s \"**Stop typing before replying** · [#101](<https://\": typing visible 0.00s after it ✓\nsamebot message 4 at 10.63s \"\": typing visible 0.00s after it ✓\nsamebot message 5 at 11.65s \"say what to change in this thread. your next messa\": typing visible 0.00s after it ✓\nsamebot message 6 at 13.27s \"ok, shortening the test's wait and re-recording on\": typing visible 0.00s after it ✓\nsamebot message 7 at 14.78s \"**Stop typing before replying** · [#101](<https://\": typing visible 0.00s after it ✓\nsamebot message 8 at 20.83s \"\": typing visible 0.00s after it ✓\nsamebot message 9 at 22.89s \"back on `26485f7` with #101. if it's worse, revert\": typing visible 0.00s after it ✓\nsamebot message 10 at 24.43s \"\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 10 messages\n✓ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"#101\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638172956590116: **Stop typing before replying** · [#101](<https://github.com/achimala/samebot-ze)\n✓ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"checks are still running\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638198281797671: not merging #101: its checks are still running.\n-# ci: in_progress)\n✓ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"updated:\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638215654604846: **Stop typing before replying** · [#101](<https://github.com/achimala/samebot-ze)\n✓ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"merged #101\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638241059504178: bob merged #101 as `26485f7` (checks: 1 passed). render is deploying it; i'll sa)\n✓ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"back on\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638249687187507: back on `26485f7` with #101. if it's worse, revert it:)\n✓ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"reverted #101\",\"channel\":\"fix: typing indicator lingers after replies\"}} (found 1580638256133832786: alice reverted #101 with [#102](<https://github.com/achimala/samebot-zero/pull/1)\nsamebot logged 4 errors, first: Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+  "replayPath": "/private/tmp/claude-501/s/264789552551/scratchpad/wt/fakecord-out/ship/run/replay.html"
+}

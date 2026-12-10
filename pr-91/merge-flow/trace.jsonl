@@ -1,0 +1,241 @@
+{"t":4,"at":1796923902679,"kind":"channel.create","channel":{"id":"1100000000000000003","type":0,"name":"general","guild_id":"1100000000000000002","position":0,"parent_id":null,"permission_overwrites":[],"nsfw":false,"topic":null,"last_message_id":null,"rate_limit_per_user":0}}
+{"t":4,"at":1796923902679,"kind":"fakecord.start","url":"http://127.0.0.1:63905","latency":{},"botId":"1100000000000000001","guildId":"1100000000000000002","mainChannelId":"1100000000000000003"}
+{"t":4,"at":1796923902679,"kind":"scenario.start","name":"ship","description":"A self-fix job posts its PR (clip and diagram from the recordings branch). Merge is refused while CI runs, alice requests changes and the job revises, then CI passes, bob merges, samebot redeploys and says it's back with a Revert button, and alice reverts.","latency":{}}
+{"t":379,"at":1796923903054,"kind":"bot.log","level":30,"msg":"[dotenv@17.2.3] injecting env (0) from .env -- tip: ⚙️  write to custom object with { processEnv: myObject }"}
+{"t":600,"at":1796923903275,"kind":"bot.log","level":40,"msg":"Test mode: fake Discord, no deployment lock, no Honcho","data":{"discordApiUrl":"http://127.0.0.1:63905/api"}}
+{"t":612,"at":1796923903287,"kind":"bot.log","level":50,"msg":"Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.","stream":"stderr"}
+{"t":615,"at":1796923903290,"kind":"bot.log","level":50,"msg":"(node:13639) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)","stream":"stderr"}
+{"t":619,"at":1796923903294,"kind":"rest","method":"GET","path":"/gateway/bot","route":"gateway","status":200,"latencyMs":0,"sentAt":619,"ms":0}
+{"t":626,"at":1796923903301,"kind":"gateway.connect"}
+{"t":628,"at":1796923903303,"kind":"gateway","dir":"in","op":2,"event":"IDENTIFY"}
+{"t":628,"at":1796923903303,"kind":"gateway","dir":"out","op":0,"event":"READY","s":1}
+{"t":628,"at":1796923903303,"kind":"gateway","dir":"out","op":0,"event":"GUILD_CREATE","s":2}
+{"t":638,"at":1796923903313,"kind":"bot.log","level":30,"msg":"Scheduled next image of the day","data":{"delayMs":80896695}}
+{"t":639,"at":1796923903314,"kind":"bot.log","level":30,"msg":"Discord connected","data":{"bot":"samebot"}}
+{"t":639,"at":1796923903314,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":639,"ms":0}
+{"t":639,"at":1796923903314,"kind":"rest","method":"GET","path":"/guilds/1100000000000000002/emojis","route":"emojis","status":200,"latencyMs":0,"sentAt":639,"ms":0}
+{"t":640,"at":1796923903315,"kind":"bot.log","level":30,"msg":"Fetched custom emoji from all guilds","data":{"count":0}}
+{"t":641,"at":1796923903316,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":641,"ms":0}
+{"t":642,"at":1796923903317,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":643,"at":1796923903318,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":643,"ms":0}
+{"t":643,"at":1796923903318,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":1739,"at":1796923904414,"kind":"scenario.ready"}
+{"t":1739,"at":1796923904414,"kind":"scenario.step","index":0,"label":"alice: samebot you keep showing typing after you reply, can you fix that","step":{"say":"samebot you keep showing typing after you reply, can you fix that","as":"alice"}}
+{"t":1740,"at":1796923904415,"kind":"user.say","channelId":"1100000000000000003","user":"alice","content":"samebot you keep showing typing after you reply, can you fix that"}
+{"t":1740,"at":1796923904415,"kind":"message.create","message":{"id":"1580638160981852190","channelId":"1100000000000000003","author":{"id":"1580638160981852189","name":"alice","bot":false},"content":"samebot you keep showing typing after you reply, can you fix that","display":"samebot you keep showing typing after you reply, can you fix that","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":1740,"at":1796923904415,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":3}
+{"t":1740,"at":1796923904415,"kind":"scenario.step","index":1,"label":"wait until idle","step":{"waitIdle":{"quiet":3000}}}
+{"t":1742,"at":1796923904417,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":1742,"ms":0}
+{"t":1752,"at":1796923904427,"kind":"bot.log","level":30,"msg":"Created brain agent","data":{"agentId":"agents_fake000002"}}
+{"t":1756,"at":1796923904431,"kind":"brain.session","sessionId":"sesn_fake000011","title":"samebot-brain-test: #general","budget":{"type":"limit","max_list_cost":{"amount":"2500","currency":"USD"}},"resources":[{"type":"memory_store","memory_store_id":"memory_stores_fake000008","access":"read_write","instructions":"samebot's long-term memory, shared across all channels. Keep notes small, one topic per file."}]}
+{"t":1756,"at":1796923904431,"kind":"bot.log","level":30,"msg":"Created brain session","data":{"sessionId":"sesn_fake000011","channelKey":"1100000000000000003"}}
+{"t":1758,"at":1796923904433,"kind":"brain.input","sessionId":"sesn_fake000011","text":"(samebot restarted; some of these you may have seen already.)\n#general, messages since you last looked:\n[msg 1580638160981852190] [just now] alice: samebot you keep showing typing after you reply, can you fix that\n→ reply to this"}
+{"t":1759,"at":1796923904434,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_running"}
+{"t":1759,"at":1796923904434,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":1759,"at":1796923904434,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1796923914434}
+{"t":1759,"at":1796923904434,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":4}
+{"t":1759,"at":1796923904434,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":0,"sentAt":1759,"ms":0}
+{"t":2060,"at":1796923904735,"kind":"brain.tool_use","sessionId":"sesn_fake000011","name":"start_self_fix","input":{"request":"typing indicator lingers after replies","message_id":"1580638160981852190"}}
+{"t":2061,"at":1796923904736,"kind":"brain.event","sessionId":"sesn_fake000011","type":"agent.custom_tool_use"}
+{"t":2061,"at":1796923904736,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_idle"}
+{"t":2062,"at":1796923904737,"kind":"bot.log","level":30,"msg":"Brain tool call","data":{"tool":"start_self_fix","input":{"request":"typing indicator lingers after replies","message_id":"1580638160981852190"}}}
+{"t":2065,"at":1796923904740,"kind":"gateway","dir":"out","op":0,"event":"THREAD_CREATE","s":5}
+{"t":2065,"at":1796923904740,"kind":"thread.create","channel":{"id":"1580638162340806687","type":11,"name":"fix: typing indicator lingers after replies","guild_id":"1100000000000000002","position":1,"parent_id":"1100000000000000003","permission_overwrites":[],"nsfw":false,"topic":null,"last_message_id":null,"rate_limit_per_user":0,"owner_id":"1100000000000000001","thread_metadata":{"archived":false,"auto_archive_duration":1440,"archive_timestamp":"2026-12-10T17:31:44.739Z","locked":false}}}
+{"t":2065,"at":1796923904740,"kind":"message.update","message":{"id":"1580638160981852190","channelId":"1100000000000000003","author":{"id":"1580638160981852189","name":"alice","bot":false},"content":"samebot you keep showing typing after you reply, can you fix that","display":"samebot you keep showing typing after you reply, can you fix that","attachments":[],"embeds":[],"components":[],"threadId":"1580638162340806687","edited":false}}
+{"t":2065,"at":1796923904740,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_UPDATE","s":6}
+{"t":2065,"at":1796923904740,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages/1580638160981852190/threads","route":"thread.create","status":200,"latencyMs":0,"sentAt":2064,"ms":1}
+{"t":2067,"at":1796923904742,"kind":"bot.log","level":30,"msg":"Starting self-fix job","data":{"threadId":"1580638162340806687","request":"typing indicator lingers after replies"}}
+{"t":2069,"at":1796923904744,"kind":"brain.tool_result","sessionId":"sesn_fake000011","toolUseId":"sevt_fake000016","result":"started a self-fix job in <#1580638162340806687>. it posts its progress and the PR there; don't repeat its work here."}
+{"t":2069,"at":1796923904744,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_running"}
+{"t":2069,"at":1796923904744,"kind":"brain.say","sessionId":"sesn_fake000011","text":"on it, see the thread."}
+{"t":2069,"at":1796923904744,"kind":"brain.event","sessionId":"sesn_fake000011","type":"agent.message"}
+{"t":2069,"at":1796923904744,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_idle"}
+{"t":2070,"at":1796923904745,"kind":"brain.session","sessionId":"sesn_fake000024","title":"samebot-brain-test: fix: typing indicator lingers after replies","budget":{"type":"limit","max_list_cost":{"amount":"3000","currency":"USD"}},"resources":[{"type":"memory_store","memory_store_id":"memory_stores_fake000008","access":"read_write","instructions":"samebot's long-term memory, shared across all channels. Keep notes small, one topic per file."}]}
+{"t":2071,"at":1796923904746,"kind":"bot.log","level":30,"msg":"Created brain session","data":{"sessionId":"sesn_fake000024","channelKey":"fix:1580638162340806687"}}
+{"t":2072,"at":1796923904747,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":2072,"at":1796923904747,"kind":"message.create","message":{"id":"1580638162374361120","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"on it, see the thread.","display":"on it, see the thread.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":2072,"at":1796923904747,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":7}
+{"t":2072,"at":1796923904747,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":2072,"ms":0}
+{"t":2073,"at":1796923904748,"kind":"brain.input","sessionId":"sesn_fake000024","text":"you're a self-fix job, started by alice in #general.\n\nwhat they asked for: \"typing indicator lingers after replies\"\n\nthe conversation it came from (→ marks their message):\n→ [msg 1580638160981852190] alice: samebot you keep showing typing after you reply, can you fix that\n\neverything you write is posted in this job's own discord thread, where people can follow along and give feedback, so keep messages short.\n\nthis job has its own spending cap of $30.\n\nfollow /workspace/samebot-zero/docs/self-fix.md step by step. start by reading it."}
+{"t":2073,"at":1796923904748,"kind":"brain.event","sessionId":"sesn_fake000024","type":"session.status_running"}
+{"t":2074,"at":1796923904749,"kind":"typing.request","channelId":"1580638162340806687","userId":"1100000000000000001","user":"samebot"}
+{"t":2074,"at":1796923904749,"kind":"typing.start","channelId":"1580638162340806687","userId":"1100000000000000001","user":"samebot","until":1796923914749}
+{"t":2074,"at":1796923904749,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":8}
+{"t":2074,"at":1796923904749,"kind":"rest","method":"POST","path":"/channels/1580638162340806687/typing","route":"typing","status":204,"latencyMs":0,"sentAt":2074,"ms":0}
+{"t":2574,"at":1796923905249,"kind":"brain.say","sessionId":"sesn_fake000024","text":"on it. reproducing with slow typing requests."}
+{"t":2574,"at":1796923905249,"kind":"brain.event","sessionId":"sesn_fake000024","type":"agent.message"}
+{"t":2575,"at":1796923905250,"kind":"brain.event","sessionId":"sesn_fake000024","type":"workflow_run.created"}
+{"t":2579,"at":1796923905254,"kind":"typing.stop","channelId":"1580638162340806687","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":2579,"at":1796923905254,"kind":"message.create","message":{"id":"1580638164500873249","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"on it. reproducing with slow typing requests.","display":"on it. reproducing with slow typing requests.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":2579,"at":1796923905254,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":9}
+{"t":2579,"at":1796923905254,"kind":"rest","method":"POST","path":"/channels/1580638162340806687/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":2578,"ms":1}
+{"t":2581,"at":1796923905256,"kind":"bot.log","level":30,"msg":"Brain started workflow run","data":{"run":"wfrun_fake000030","name":"self-fix: typing lingers after replies"}}
+{"t":4576,"at":1796923907251,"kind":"brain.event","sessionId":"sesn_fake000024","type":"workflow_run.status_ended"}
+{"t":4577,"at":1796923907252,"kind":"brain.tool_use","sessionId":"sesn_fake000024","name":"post_fix","input":{"pr_number":101,"summary":"typing kept showing for 10s after replies: a typing refresh still in flight landed after the message. now typing stops and the refresh is awaited before posting. before 10.0s of typing after a reply, after 0.0s.","clip":"after/replay.gif","diagram":"after/diagram.png"}}
+{"t":4577,"at":1796923907252,"kind":"brain.event","sessionId":"sesn_fake000024","type":"agent.custom_tool_use"}
+{"t":4577,"at":1796923907252,"kind":"brain.event","sessionId":"sesn_fake000024","type":"session.status_idle"}
+{"t":4578,"at":1796923907253,"kind":"bot.log","level":30,"msg":"Brain workflow run ended","data":{"run":"wfrun_fake000030","result":"success"}}
+{"t":4582,"at":1796923907257,"kind":"bot.log","level":30,"msg":"Brain tool call","data":{"tool":"post_fix","input":{"pr_number":101,"summary":"typing kept showing for 10s after replies: a typing refresh still in flight landed after the message. now typing stops and the refresh is awaited before posting. before 10.0s of typing after a reply, after 0.0s.","clip":"after/replay.gif","diagram":"after/diagram.png"}}}
+{"t":4583,"at":1796923907258,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/pulls/101","status":200}
+{"t":4586,"at":1796923907261,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/contents/pr-101/after/replay.gif","status":200}
+{"t":4589,"at":1796923907264,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/contents/pr-101/after/diagram.png","status":200}
+{"t":4595,"at":1796923907270,"kind":"message.create","message":{"id":"1580638172956590116","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"**Stop typing before replying** · [#101](<https://github.com/achimala/samebot-zero/pull/101>)\ntyping kept showing for 10s after replies: a typing refresh still in flight landed after the message. now typing stops and the refresh is awaited before posting. before 10.0s of typing after a reply, after 0.0s.","display":"**Stop typing before replying** · [#101](<https://github.com/achimala/samebot-zero/pull/101>)\ntyping kept showing for 10s after replies: a typing refresh still in flight landed after the message. now typing stops and the refresh is awaited before posting. before 10.0s of typing after a reply, after 0.0s.","attachments":[{"filename":"replay.gif","url":"http://127.0.0.1:63905/attachments/1580638162340806687/1580638172956590114/replay.gif","contentType":"image/gif","size":461861,"file":"files/1580638172956590114-replay.gif"},{"filename":"diagram.png","url":"http://127.0.0.1:63905/attachments/1580638162340806687/1580638172956590115/diagram.png","contentType":"image/png","size":250122,"file":"files/1580638172956590115-diagram.png"}],"embeds":[],"components":[{"type":1,"components":[{"type":2,"custom_id":"selffix:merge:101","label":"Merge","style":3,"disabled":false},{"type":2,"custom_id":"selffix:changes:101","label":"Request changes","style":2,"disabled":false}]}],"edited":false}}
+{"t":4595,"at":1796923907270,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":10}
+{"t":4595,"at":1796923907270,"kind":"rest","method":"POST","path":"/channels/1580638162340806687/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":4592,"ms":3}
+{"t":4596,"at":1796923907271,"kind":"bot.log","level":30,"msg":"Posted a self-fix for approval","data":{"pr":101,"threadId":"1580638162340806687"}}
+{"t":4597,"at":1796923907272,"kind":"brain.tool_result","sessionId":"sesn_fake000024","toolUseId":"sevt_fake000033","result":"posted PR #101 in the thread with Merge and Request changes buttons. someone here merges it; you don't."}
+{"t":4597,"at":1796923907272,"kind":"brain.event","sessionId":"sesn_fake000024","type":"session.status_running"}
+{"t":4597,"at":1796923907272,"kind":"brain.event","sessionId":"sesn_fake000024","type":"session.status_idle"}
+{"t":10627,"at":1796923913302,"kind":"scenario.step","index":2,"label":"the job posts PR #101 for approval","step":{"mark":"the job posts PR #101 for approval"}}
+{"t":10627,"at":1796923913302,"kind":"scenario.step","index":3,"label":"expect {\"message\":{\"from\":\"samebot\",\"contains\":\"#101\",\"channel\":\"fix: typing indicator lingers after replies\"}}","step":{"expect":{"message":{"from":"samebot","contains":"#101","channel":"fix: typing indicator lingers after replies"}}}}
+{"t":10628,"at":1796923913303,"kind":"scenario.expect","index":3,"expect":{"message":{"from":"samebot","contains":"#101","channel":"fix: typing indicator lingers after replies"}},"passed":true,"detail":"found 1580638172956590116: **Stop typing before replying** · [#101](<https://github.com/achimala/samebot-ze"}
+{"t":10628,"at":1796923913303,"kind":"scenario.step","index":4,"label":"click selffix:merge:101","step":{"click":"selffix:merge:101","as":"alice","channel":"fix: typing indicator lingers after replies"}}
+{"t":10629,"at":1796923913304,"kind":"component","channelId":"1580638162340806687","user":"alice","customId":"selffix:merge:101","messageId":"1580638172956590116"}
+{"t":10629,"at":1796923913304,"kind":"gateway","dir":"out","op":0,"event":"INTERACTION_CREATE","s":11}
+{"t":10629,"at":1796923913304,"kind":"scenario.step","index":5,"label":"wait until idle","step":{"waitIdle":{"quiet":1000}}}
+{"t":10633,"at":1796923913308,"kind":"interaction.response","interactionId":"1580638198265020453","type":5}
+{"t":10633,"at":1796923913308,"kind":"message.create","message":{"id":"1580638198281797671","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"","display":"","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":10633,"at":1796923913308,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":12}
+{"t":10633,"at":1796923913308,"kind":"rest","method":"POST","path":"/interactions/1580638198265020453/fakecord-token-1580638198265020454/callback","route":"interaction.callback","status":204,"latencyMs":0,"sentAt":10633,"ms":0}
+{"t":10635,"at":1796923913310,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/pulls/101","status":200}
+{"t":10637,"at":1796923913312,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/commits/71fb414f8ae53e9cdb18640e1320ac5910c6b0b1/check-runs","status":200}
+{"t":10637,"at":1796923913312,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/commits/71fb414f8ae53e9cdb18640e1320ac5910c6b0b1/status","status":200}
+{"t":10639,"at":1796923913314,"kind":"message.update","message":{"id":"1580638198281797671","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"not merging #101: its checks are still running.\n-# ci: in_progress","display":"not merging #101: its checks are still running.\n-# ci: in_progress","attachments":[],"embeds":[],"components":[],"edited":true}}
+{"t":10639,"at":1796923913314,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_UPDATE","s":13}
+{"t":10639,"at":1796923913314,"kind":"rest","method":"PATCH","path":"/webhooks/1100000000000000001/fakecord-token-1580638198265020454/messages/%40original","route":"interaction.edit","status":200,"latencyMs":0,"sentAt":10639,"ms":0}
+{"t":11640,"at":1796923914315,"kind":"scenario.step","index":6,"label":"expect {\"message\":{\"from\":\"samebot\",\"contains\":\"checks are still running\",\"channel\":\"fix: typing indicator lingers after replies\"}}","step":{"expect":{"message":{"from":"samebot","contains":"checks are still running","channel":"fix: typing indicator lingers after replies"}}}}
+{"t":11641,"at":1796923914316,"kind":"scenario.expect","index":6,"expect":{"message":{"from":"samebot","contains":"checks are still running","channel":"fix: typing indicator lingers after replies"}},"passed":true,"detail":"found 1580638198281797671: not merging #101: its checks are still running.\n-# ci: in_progress"}
+{"t":11641,"at":1796923914316,"kind":"scenario.step","index":7,"label":"click selffix:changes:101","step":{"click":"selffix:changes:101","as":"alice","channel":"fix: typing indicator lingers after replies"}}
+{"t":11641,"at":1796923914316,"kind":"component","channelId":"1580638162340806687","user":"alice","customId":"selffix:changes:101","messageId":"1580638172956590116"}
+{"t":11642,"at":1796923914317,"kind":"gateway","dir":"out","op":0,"event":"INTERACTION_CREATE","s":14}
+{"t":11642,"at":1796923914317,"kind":"scenario.step","index":8,"label":"wait until idle","step":{"waitIdle":{"quiet":1000}}}
+{"t":11645,"at":1796923914320,"kind":"interaction.response","interactionId":"1580638202509656104","type":4}
+{"t":11646,"at":1796923914321,"kind":"message.create","message":{"id":"1580638202530627626","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"say what to change in this thread. your next message here goes to the job working on #101.","display":"say what to change in this thread. your next message here goes to the job working on #101.","attachments":[],"embeds":[],"components":[],"ephemeralTo":"1580638160981852189","edited":false}}
+{"t":11646,"at":1796923914321,"kind":"rest","method":"POST","path":"/interactions/1580638202509656104/fakecord-token-1580638202509656105/callback","route":"interaction.callback","status":204,"latencyMs":0,"sentAt":11645,"ms":1}
+{"t":12650,"at":1796923915325,"kind":"scenario.step","index":9,"label":"alice: the test waits 20s, make it shorter","step":{"say":"the test waits 20s, make it shorter","as":"alice","channel":"fix: typing indicator lingers after replies"}}
+{"t":12650,"at":1796923915325,"kind":"user.say","channelId":"1580638162340806687","user":"alice","content":"the test waits 20s, make it shorter"}
+{"t":12651,"at":1796923915326,"kind":"message.create","message":{"id":"1580638206745903147","channelId":"1580638162340806687","author":{"id":"1580638160981852189","name":"alice","bot":false},"content":"the test waits 20s, make it shorter","display":"the test waits 20s, make it shorter","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":12651,"at":1796923915326,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":15}
+{"t":12651,"at":1796923915326,"kind":"scenario.step","index":10,"label":"wait until idle","step":{"waitIdle":{"quiet":3000}}}
+{"t":12655,"at":1796923915330,"kind":"reaction.add","channelId":"1580638162340806687","messageId":"1580638206745903147","userId":"1100000000000000001","user":"samebot","emoji":"👀"}
+{"t":12655,"at":1796923915330,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_REACTION_ADD","s":16}
+{"t":12655,"at":1796923915330,"kind":"rest","method":"PUT","path":"/channels/1580638162340806687/messages/1580638206745903147/reactions/%F0%9F%91%80/@me","route":"reaction.add","status":204,"latencyMs":0,"sentAt":12654,"ms":1}
+{"t":12658,"at":1796923915333,"kind":"typing.request","channelId":"1580638162340806687","userId":"1100000000000000001","user":"samebot"}
+{"t":12659,"at":1796923915334,"kind":"typing.start","channelId":"1580638162340806687","userId":"1100000000000000001","user":"samebot","until":1796923925333}
+{"t":12659,"at":1796923915334,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":17}
+{"t":12659,"at":1796923915334,"kind":"rest","method":"POST","path":"/channels/1580638162340806687/typing","route":"typing","status":204,"latencyMs":0,"sentAt":12658,"ms":1}
+{"t":12659,"at":1796923915334,"kind":"brain.input","sessionId":"sesn_fake000024","text":"changes requested on PR #101. update the same branch, rerun the checks and recordings, then post_fix again:\n[msg 1580638206745903147] alice: the test waits 20s, make it shorter"}
+{"t":12660,"at":1796923915335,"kind":"brain.event","sessionId":"sesn_fake000024","type":"session.status_running"}
+{"t":13261,"at":1796923915936,"kind":"brain.say","sessionId":"sesn_fake000024","text":"ok, shortening the test's wait and re-recording on the same branch."}
+{"t":13262,"at":1796923915937,"kind":"brain.event","sessionId":"sesn_fake000024","type":"agent.message"}
+{"t":13262,"at":1796923915937,"kind":"brain.event","sessionId":"sesn_fake000024","type":"workflow_run.created"}
+{"t":13266,"at":1796923915941,"kind":"typing.stop","channelId":"1580638162340806687","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":13266,"at":1796923915941,"kind":"message.create","message":{"id":"1580638209325400108","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"ok, shortening the test's wait and re-recording on the same branch.","display":"ok, shortening the test's wait and re-recording on the same branch.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":13266,"at":1796923915941,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":18}
+{"t":13266,"at":1796923915941,"kind":"rest","method":"POST","path":"/channels/1580638162340806687/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":13265,"ms":1}
+{"t":13267,"at":1796923915942,"kind":"bot.log","level":30,"msg":"Brain started workflow run","data":{"run":"wfrun_fake000046","name":"self-fix: revise #101"}}
+{"t":14763,"at":1796923917438,"kind":"brain.event","sessionId":"sesn_fake000024","type":"workflow_run.status_ended"}
+{"t":14764,"at":1796923917439,"kind":"brain.tool_use","sessionId":"sesn_fake000024","name":"post_fix","input":{"pr_number":101,"summary":"updated: the scenario waits 12s instead of 20s. still 10.0s of typing after a reply before, 0.0s after.","clip":"after/replay.gif"}}
+{"t":14764,"at":1796923917439,"kind":"brain.event","sessionId":"sesn_fake000024","type":"agent.custom_tool_use"}
+{"t":14764,"at":1796923917439,"kind":"brain.event","sessionId":"sesn_fake000024","type":"session.status_idle"}
+{"t":14765,"at":1796923917440,"kind":"bot.log","level":30,"msg":"Brain workflow run ended","data":{"run":"wfrun_fake000046","result":"success"}}
+{"t":14767,"at":1796923917442,"kind":"bot.log","level":30,"msg":"Brain tool call","data":{"tool":"post_fix","input":{"pr_number":101,"summary":"updated: the scenario waits 12s instead of 20s. still 10.0s of typing after a reply before, 0.0s after.","clip":"after/replay.gif"}}}
+{"t":14767,"at":1796923917442,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/pulls/101","status":200}
+{"t":14769,"at":1796923917444,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/contents/pr-101/after/replay.gif","status":200}
+{"t":14775,"at":1796923917450,"kind":"message.create","message":{"id":"1580638215654604846","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"**Stop typing before replying** · [#101](<https://github.com/achimala/samebot-zero/pull/101>)\nupdated: the scenario waits 12s instead of 20s. still 10.0s of typing after a reply before, 0.0s after.","display":"**Stop typing before replying** · [#101](<https://github.com/achimala/samebot-zero/pull/101>)\nupdated: the scenario waits 12s instead of 20s. still 10.0s of typing after a reply before, 0.0s after.","attachments":[{"filename":"replay.gif","url":"http://127.0.0.1:63905/attachments/1580638162340806687/1580638215654604845/replay.gif","contentType":"image/gif","size":461861,"file":"files/1580638215654604845-replay.gif"}],"embeds":[],"components":[{"type":1,"components":[{"type":2,"custom_id":"selffix:merge:101","label":"Merge","style":3,"disabled":false},{"type":2,"custom_id":"selffix:changes:101","label":"Request changes","style":2,"disabled":false}]}],"edited":false}}
+{"t":14775,"at":1796923917450,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":19}
+{"t":14775,"at":1796923917450,"kind":"rest","method":"POST","path":"/channels/1580638162340806687/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":14774,"ms":1}
+{"t":14778,"at":1796923917453,"kind":"message.update","message":{"id":"1580638172956590116","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"**Stop typing before replying** · [#101](<https://github.com/achimala/samebot-zero/pull/101>)\ntyping kept showing for 10s after replies: a typing refresh still in flight landed after the message. now typing stops and the refresh is awaited before posting. before 10.0s of typing after a reply, after 0.0s.","display":"**Stop typing before replying** · [#101](<https://github.com/achimala/samebot-zero/pull/101>)\ntyping kept showing for 10s after replies: a typing refresh still in flight landed after the message. now typing stops and the refresh is awaited before posting. before 10.0s of typing after a reply, after 0.0s.","attachments":[{"filename":"replay.gif","url":"http://127.0.0.1:63905/attachments/1580638162340806687/1580638172956590114/replay.gif","contentType":"image/gif","size":461861,"file":"files/1580638172956590114-replay.gif"},{"filename":"diagram.png","url":"http://127.0.0.1:63905/attachments/1580638162340806687/1580638172956590115/diagram.png","contentType":"image/png","size":250122,"file":"files/1580638172956590115-diagram.png"}],"embeds":[],"components":[{"type":1,"components":[{"type":2,"custom_id":"selffix:merge:101","label":"Merge","style":3,"disabled":true},{"type":2,"custom_id":"selffix:changes:101","label":"Request changes","style":2,"disabled":true}]}],"edited":true}}
+{"t":14778,"at":1796923917453,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_UPDATE","s":20}
+{"t":14779,"at":1796923917454,"kind":"rest","method":"PATCH","path":"/channels/1580638162340806687/messages/1580638172956590116","route":"message.edit","status":200,"latencyMs":0,"sentAt":14778,"ms":1}
+{"t":14779,"at":1796923917454,"kind":"bot.log","level":30,"msg":"Posted a self-fix for approval","data":{"pr":101,"threadId":"1580638162340806687"}}
+{"t":14780,"at":1796923917455,"kind":"brain.tool_result","sessionId":"sesn_fake000024","toolUseId":"sevt_fake000049","result":"posted PR #101 in the thread with Merge and Request changes buttons. someone here merges it; you don't."}
+{"t":14780,"at":1796923917455,"kind":"brain.event","sessionId":"sesn_fake000024","type":"session.status_running"}
+{"t":14780,"at":1796923917455,"kind":"brain.event","sessionId":"sesn_fake000024","type":"session.status_idle"}
+{"t":20828,"at":1796923923503,"kind":"scenario.step","index":11,"label":"expect {\"message\":{\"from\":\"samebot\",\"contains\":\"updated:\",\"channel\":\"fix: typing indicator lingers after replies\"}}","step":{"expect":{"message":{"from":"samebot","contains":"updated:","channel":"fix: typing indicator lingers after replies"}}}}
+{"t":20828,"at":1796923923503,"kind":"scenario.expect","index":11,"expect":{"message":{"from":"samebot","contains":"updated:","channel":"fix: typing indicator lingers after replies"}},"passed":true,"detail":"found 1580638215654604846: **Stop typing before replying** · [#101](<https://github.com/achimala/samebot-ze"}
+{"t":20829,"at":1796923923504,"kind":"scenario.step","index":12,"label":"CI on #101: success","step":{"checks":"success","pr":101}}
+{"t":20829,"at":1796923923504,"kind":"github.checks","pr":101,"checks":"success"}
+{"t":20829,"at":1796923923504,"kind":"scenario.step","index":13,"label":"click selffix:merge:101","step":{"click":"selffix:merge:101","as":"bob","channel":"fix: typing indicator lingers after replies"}}
+{"t":20830,"at":1796923923505,"kind":"component","channelId":"1580638162340806687","user":"bob","customId":"selffix:merge:101","messageId":"1580638215654604846"}
+{"t":20830,"at":1796923923505,"kind":"gateway","dir":"out","op":0,"event":"INTERACTION_CREATE","s":21}
+{"t":20830,"at":1796923923505,"kind":"scenario.step","index":14,"label":"wait until idle","step":{"waitIdle":{"quiet":1500}}}
+{"t":20832,"at":1796923923507,"kind":"interaction.response","interactionId":"1580638241051115568","type":5}
+{"t":20832,"at":1796923923507,"kind":"message.create","message":{"id":"1580638241059504178","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"","display":"","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":20832,"at":1796923923507,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":22}
+{"t":20833,"at":1796923923508,"kind":"rest","method":"POST","path":"/interactions/1580638241051115568/fakecord-token-1580638241051115569/callback","route":"interaction.callback","status":204,"latencyMs":0,"sentAt":20832,"ms":1}
+{"t":20834,"at":1796923923509,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/pulls/101","status":200}
+{"t":20836,"at":1796923923511,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/commits/71fb414f8ae53e9cdb18640e1320ac5910c6b0b1/check-runs","status":200}
+{"t":20836,"at":1796923923511,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/commits/71fb414f8ae53e9cdb18640e1320ac5910c6b0b1/status","status":200}
+{"t":20839,"at":1796923923514,"kind":"github.pull","action":"merged","pr":101,"sha":"26485f79111133db05940fd50464de55866bef81","method":"squash"}
+{"t":20839,"at":1796923923514,"kind":"github","method":"PUT","path":"/repos/achimala/samebot-zero/pulls/101/merge","status":200}
+{"t":20841,"at":1796923923516,"kind":"message.update","message":{"id":"1580638215654604846","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"**Stop typing before replying** · [#101](<https://github.com/achimala/samebot-zero/pull/101>)\nupdated: the scenario waits 12s instead of 20s. still 10.0s of typing after a reply before, 0.0s after.","display":"**Stop typing before replying** · [#101](<https://github.com/achimala/samebot-zero/pull/101>)\nupdated: the scenario waits 12s instead of 20s. still 10.0s of typing after a reply before, 0.0s after.","attachments":[{"filename":"replay.gif","url":"http://127.0.0.1:63905/attachments/1580638162340806687/1580638215654604845/replay.gif","contentType":"image/gif","size":461861,"file":"files/1580638215654604845-replay.gif"}],"embeds":[],"components":[{"type":1,"components":[{"type":2,"custom_id":"selffix:merge:101","label":"Merge","style":3,"disabled":true},{"type":2,"custom_id":"selffix:changes:101","label":"Request changes","style":2,"disabled":true}]}],"edited":true}}
+{"t":20841,"at":1796923923516,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_UPDATE","s":23}
+{"t":20841,"at":1796923923516,"kind":"rest","method":"PATCH","path":"/channels/1580638162340806687/messages/1580638215654604846","route":"message.edit","status":200,"latencyMs":0,"sentAt":20841,"ms":0}
+{"t":20842,"at":1796923923517,"kind":"message.update","message":{"id":"1580638241059504178","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"bob merged #101 as `26485f7` (checks: 1 passed). render is deploying it; i'll say here when i'm back.","display":"bob merged #101 as `26485f7` (checks: 1 passed). render is deploying it; i'll say here when i'm back.","attachments":[],"embeds":[],"components":[],"edited":true}}
+{"t":20842,"at":1796923923517,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_UPDATE","s":24}
+{"t":20842,"at":1796923923517,"kind":"rest","method":"PATCH","path":"/webhooks/1100000000000000001/fakecord-token-1580638241051115569/messages/%40original","route":"interaction.edit","status":200,"latencyMs":0,"sentAt":20842,"ms":0}
+{"t":20842,"at":1796923923517,"kind":"bot.log","level":30,"msg":"Merged a self-fix","data":{"pr":101,"mergeSha":"26485f79111133db05940fd50464de55866bef81","by":"bob"}}
+{"t":22344,"at":1796923925019,"kind":"scenario.step","index":15,"label":"expect {\"message\":{\"from\":\"samebot\",\"contains\":\"merged #101\",\"channel\":\"fix: typing indicator lingers after replies\"}}","step":{"expect":{"message":{"from":"samebot","contains":"merged #101","channel":"fix: typing indicator lingers after replies"}}}}
+{"t":22344,"at":1796923925019,"kind":"scenario.expect","index":15,"expect":{"message":{"from":"samebot","contains":"merged #101","channel":"fix: typing indicator lingers after replies"}},"passed":true,"detail":"found 1580638241059504178: bob merged #101 as `26485f7` (checks: 1 passed). render is deploying it; i'll sa"}
+{"t":22345,"at":1796923925020,"kind":"scenario.step","index":16,"label":"deploy: samebot restarts on main","step":{"restart":"deploy"}}
+{"t":22378,"at":1796923925053,"kind":"bot.log","level":30,"msg":"Shutting down Samebot","data":{"signal":"SIGTERM"}}
+{"t":22394,"at":1796923925069,"kind":"gateway.close","code":1006}
+{"t":22396,"at":1796923925071,"kind":"bot.exit","code":143,"signal":null}
+{"t":22396,"at":1796923925071,"kind":"bot.restart","commit":"26485f79111133db05940fd50464de55866bef81"}
+{"t":22674,"at":1796923925349,"kind":"bot.log","level":30,"msg":"[dotenv@17.2.3] injecting env (0) from .env -- tip: 🔐 encrypt with Dotenvx: https://dotenvx.com"}
+{"t":22855,"at":1796923925530,"kind":"bot.log","level":40,"msg":"Test mode: fake Discord, no deployment lock, no Honcho","data":{"discordApiUrl":"http://127.0.0.1:63905/api"}}
+{"t":22862,"at":1796923925537,"kind":"bot.log","level":50,"msg":"Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.","stream":"stderr"}
+{"t":22866,"at":1796923925541,"kind":"bot.log","level":50,"msg":"(node:13710) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)","stream":"stderr"}
+{"t":22868,"at":1796923925543,"kind":"rest","method":"GET","path":"/gateway/bot","route":"gateway","status":200,"latencyMs":0,"sentAt":22868,"ms":0}
+{"t":22875,"at":1796923925550,"kind":"gateway.connect"}
+{"t":22876,"at":1796923925551,"kind":"gateway","dir":"in","op":2,"event":"IDENTIFY"}
+{"t":22876,"at":1796923925551,"kind":"gateway","dir":"out","op":0,"event":"READY","s":1}
+{"t":22877,"at":1796923925552,"kind":"gateway","dir":"out","op":0,"event":"GUILD_CREATE","s":2}
+{"t":22886,"at":1796923925561,"kind":"bot.log","level":30,"msg":"Scheduled next image of the day","data":{"delayMs":80874447}}
+{"t":22887,"at":1796923925562,"kind":"bot.log","level":30,"msg":"Discord connected","data":{"bot":"samebot"}}
+{"t":22887,"at":1796923925562,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":22887,"ms":0}
+{"t":22888,"at":1796923925563,"kind":"rest","method":"GET","path":"/guilds/1100000000000000002/emojis","route":"emojis","status":200,"latencyMs":0,"sentAt":22888,"ms":0}
+{"t":22889,"at":1796923925564,"kind":"message.create","message":{"id":"1580638249687187507","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"back on `26485f7` with #101. if it's worse, revert it:","display":"back on `26485f7` with #101. if it's worse, revert it:","attachments":[],"embeds":[],"components":[{"type":1,"components":[{"type":2,"custom_id":"selffix:revert:101","label":"Revert","style":4,"disabled":false}]}],"edited":false}}
+{"t":22889,"at":1796923925564,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":3}
+{"t":22889,"at":1796923925564,"kind":"rest","method":"POST","path":"/channels/1580638162340806687/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":22889,"ms":0}
+{"t":22889,"at":1796923925564,"kind":"bot.log","level":30,"msg":"Fetched custom emoji from all guilds","data":{"count":0}}
+{"t":22890,"at":1796923925565,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":22890,"ms":0}
+{"t":22890,"at":1796923925565,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":22890,"at":1796923925565,"kind":"bot.log","level":30,"msg":"Announced a deployed self-fix","data":{"pr":101,"commit":"26485f79111133db05940fd50464de55866bef81"}}
+{"t":22892,"at":1796923925567,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":22892,"ms":0}
+{"t":22892,"at":1796923925567,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":23912,"at":1796923926587,"kind":"scenario.step","index":17,"label":"wait until idle","step":{"waitIdle":{"quiet":1500}}}
+{"t":24418,"at":1796923927093,"kind":"scenario.step","index":18,"label":"expect {\"message\":{\"from\":\"samebot\",\"contains\":\"back on\",\"channel\":\"fix: typing indicator lingers after replies\"}}","step":{"expect":{"message":{"from":"samebot","contains":"back on","channel":"fix: typing indicator lingers after replies"}}}}
+{"t":24419,"at":1796923927094,"kind":"scenario.expect","index":18,"expect":{"message":{"from":"samebot","contains":"back on","channel":"fix: typing indicator lingers after replies"}},"passed":true,"detail":"found 1580638249687187507: back on `26485f7` with #101. if it's worse, revert it:"}
+{"t":24419,"at":1796923927094,"kind":"scenario.step","index":19,"label":"click selffix:revert:101","step":{"click":"selffix:revert:101","as":"alice","channel":"fix: typing indicator lingers after replies"}}
+{"t":24420,"at":1796923927095,"kind":"component","channelId":"1580638162340806687","user":"alice","customId":"selffix:revert:101","messageId":"1580638249687187507"}
+{"t":24420,"at":1796923927095,"kind":"gateway","dir":"out","op":0,"event":"INTERACTION_CREATE","s":4}
+{"t":24420,"at":1796923927095,"kind":"scenario.step","index":20,"label":"wait until idle","step":{"waitIdle":{"quiet":1500}}}
+{"t":24425,"at":1796923927100,"kind":"interaction.response","interactionId":"1580638256108666960","type":5}
+{"t":24426,"at":1796923927101,"kind":"message.create","message":{"id":"1580638256133832786","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"","display":"","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":24426,"at":1796923927101,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":5}
+{"t":24426,"at":1796923927101,"kind":"rest","method":"POST","path":"/interactions/1580638256108666960/fakecord-token-1580638256108666961/callback","route":"interaction.callback","status":204,"latencyMs":0,"sentAt":24425,"ms":1}
+{"t":24431,"at":1796923927106,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/git/ref/heads/main","status":200}
+{"t":24434,"at":1796923927109,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/git/commits/26485f79111133db05940fd50464de55866bef81","status":200}
+{"t":24435,"at":1796923927110,"kind":"github","method":"GET","path":"/repos/achimala/samebot-zero/git/commits/a8093ba3137d5e0c371e133c8715373843462d35","status":200}
+{"t":24438,"at":1796923927113,"kind":"github","method":"POST","path":"/repos/achimala/samebot-zero/git/commits","status":201}
+{"t":24439,"at":1796923927114,"kind":"github","method":"POST","path":"/repos/achimala/samebot-zero/git/refs","status":201}
+{"t":24441,"at":1796923927116,"kind":"github.pull","action":"opened","pr":102,"title":"Revert Stop typing before replying (#101)","branch":"samebot/revert-26485f7"}
+{"t":24441,"at":1796923927116,"kind":"github","method":"POST","path":"/repos/achimala/samebot-zero/pulls","status":201}
+{"t":24443,"at":1796923927118,"kind":"github.pull","action":"merged","pr":102,"sha":"10597c25a4b30356aad10a1cbab4dd4c23ed61a5","method":"squash"}
+{"t":24443,"at":1796923927118,"kind":"github","method":"PUT","path":"/repos/achimala/samebot-zero/pulls/102/merge","status":200}
+{"t":24445,"at":1796923927120,"kind":"message.update","message":{"id":"1580638249687187507","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"back on `26485f7` with #101. if it's worse, revert it:","display":"back on `26485f7` with #101. if it's worse, revert it:","attachments":[],"embeds":[],"components":[{"type":1,"components":[{"type":2,"custom_id":"selffix:revert:101","label":"Revert","style":4,"disabled":true}]}],"edited":true}}
+{"t":24445,"at":1796923927120,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_UPDATE","s":6}
+{"t":24445,"at":1796923927120,"kind":"rest","method":"PATCH","path":"/channels/1580638162340806687/messages/1580638249687187507","route":"message.edit","status":200,"latencyMs":0,"sentAt":24445,"ms":0}
+{"t":24447,"at":1796923927122,"kind":"message.update","message":{"id":"1580638256133832786","channelId":"1580638162340806687","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"alice reverted #101 with [#102](<https://github.com/achimala/samebot-zero/pull/102>), merged as `10597c2`. render is deploying it.","display":"alice reverted #101 with [#102](<https://github.com/achimala/samebot-zero/pull/102>), merged as `10597c2`. render is deploying it.","attachments":[],"embeds":[],"components":[],"edited":true}}
+{"t":24447,"at":1796923927122,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_UPDATE","s":7}
+{"t":24447,"at":1796923927122,"kind":"rest","method":"PATCH","path":"/webhooks/1100000000000000001/fakecord-token-1580638256108666961/messages/%40original","route":"interaction.edit","status":200,"latencyMs":0,"sentAt":24447,"ms":0}
+{"t":24447,"at":1796923927122,"kind":"bot.log","level":30,"msg":"Reverted a self-fix","data":{"pr":101,"revertPr":102,"mergeSha":"10597c25a4b30356aad10a1cbab4dd4c23ed61a5"}}
+{"t":26034,"at":1796923928709,"kind":"scenario.step","index":21,"label":"expect {\"message\":{\"from\":\"samebot\",\"contains\":\"reverted #101\",\"channel\":\"fix: typing indicator lingers after replies\"}}","step":{"expect":{"message":{"from":"samebot","contains":"reverted #101","channel":"fix: typing indicator lingers after replies"}}}}
+{"t":26035,"at":1796923928710,"kind":"scenario.expect","index":21,"expect":{"message":{"from":"samebot","contains":"reverted #101","channel":"fix: typing indicator lingers after replies"}},"passed":true,"detail":"found 1580638256133832786: alice reverted #101 with [#102](<https://github.com/achimala/samebot-zero/pull/1"}
+{"t":26035,"at":1796923928710,"kind":"scenario.end"}
+{"t":26067,"at":1796923928742,"kind":"bot.log","level":30,"msg":"Shutting down Samebot","data":{"signal":"SIGTERM"}}
+{"t":26079,"at":1796923928754,"kind":"gateway.close","code":1006}
+{"t":26081,"at":1796923928756,"kind":"bot.exit","code":143,"signal":null}
+{"t":26081,"at":1796923928756,"kind":"fakecord.stop"}

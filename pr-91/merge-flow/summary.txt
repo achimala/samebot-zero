@@ -1,0 +1,21 @@
+scenario ship: 26.08s, 2 user messages, 10 samebot messages, 3 typing requests
+samebot message 1 at 2.07s "on it, see the thread.": typing visible 0.00s after it ✓
+samebot message 2 at 2.58s "on it. reproducing with slow typing requests.": typing visible 0.00s after it ✓
+samebot message 3 at 4.59s "**Stop typing before replying** · [#101](<https://": typing visible 0.00s after it ✓
+samebot message 4 at 10.63s "": typing visible 0.00s after it ✓
+samebot message 5 at 11.65s "say what to change in this thread. your next messa": typing visible 0.00s after it ✓
+samebot message 6 at 13.27s "ok, shortening the test's wait and re-recording on": typing visible 0.00s after it ✓
+samebot message 7 at 14.78s "**Stop typing before replying** · [#101](<https://": typing visible 0.00s after it ✓
+samebot message 8 at 20.83s "": typing visible 0.00s after it ✓
+samebot message 9 at 22.89s "back on `26485f7` with #101. if it's worse, revert": typing visible 0.00s after it ✓
+samebot message 10 at 24.43s "": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 10 messages
+✓ expect {"message":{"from":"samebot","contains":"#101","channel":"fix: typing indicator lingers after replies"}} (found 1580638172956590116: **Stop typing before replying** · [#101](<https://github.com/achimala/samebot-ze)
+✓ expect {"message":{"from":"samebot","contains":"checks are still running","channel":"fix: typing indicator lingers after replies"}} (found 1580638198281797671: not merging #101: its checks are still running.
+-# ci: in_progress)
+✓ expect {"message":{"from":"samebot","contains":"updated:","channel":"fix: typing indicator lingers after replies"}} (found 1580638215654604846: **Stop typing before replying** · [#101](<https://github.com/achimala/samebot-ze)
+✓ expect {"message":{"from":"samebot","contains":"merged #101","channel":"fix: typing indicator lingers after replies"}} (found 1580638241059504178: bob merged #101 as `26485f7` (checks: 1 passed). render is deploying it; i'll sa)
+✓ expect {"message":{"from":"samebot","contains":"back on","channel":"fix: typing indicator lingers after replies"}} (found 1580638249687187507: back on `26485f7` with #101. if it's worse, revert it:)
+✓ expect {"message":{"from":"samebot","contains":"reverted #101","channel":"fix: typing indicator lingers after replies"}} (found 1580638256133832786: alice reverted #101 with [#102](<https://github.com/achimala/samebot-zero/pull/1)
+samebot logged 4 errors, first: Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.
