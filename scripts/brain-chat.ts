@@ -67,7 +67,7 @@ const io: ChannelIO = {
       print(`\x1b[2m[file saved: brain-outputs/${file.name}]\x1b[0m`);
     }
   },
-  typing() {},
+  typing: () => Promise.resolve(),
   runTool(name, input) {
     print(`\x1b[33m[tool ${name}]\x1b[0m ${JSON.stringify(input)}`);
     const results: Record<string, string> = {
