@@ -105,6 +105,8 @@ export class FakeDiscord extends EventEmitter {
   readonly commands = new Map<string, Record<string, unknown>>();
   readonly emojis: Array<{ id: string; name: string; animated: boolean }> = [];
   private readonly typing = new Map<string, TypingState>();
+  /** Where each attachment's bytes were saved next to the trace, by URL. */
+  private readonly savedFiles = new Map<string, string>();
   readonly baseUrl: string;
 
   constructor(
@@ -350,6 +352,7 @@ export class FakeDiscord extends EventEmitter {
         url: attachment.url,
         contentType: attachment.content_type,
         size: attachment.size,
+        ...(this.savedFiles.has(attachment.url) && { file: this.savedFiles.get(attachment.url) }),
         ...(attachment.description && { description: attachment.description }),
       })),
       embeds: message.embeds,
@@ -370,6 +373,10 @@ export class FakeDiscord extends EventEmitter {
     const safeName = filename.replace(/[^\w.-]/g, "_");
     const url = `${this.baseUrl}/attachments/${channelId}/${id}/${safeName}`;
     this.files.set(`${channelId}/${id}/${safeName}`, { data, contentType });
+    const saved = this.trace.saveFile(`${id}-${safeName}`, data);
+    if (saved) {
+      this.savedFiles.set(url, saved);
+    }
     const size = imageSize(data);
     return {
       id,

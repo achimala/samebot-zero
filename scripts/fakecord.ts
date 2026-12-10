@@ -11,17 +11,25 @@
  *   pnpm fakecord wait-idle [--quiet 1500] [--timeout 120000] [--ignore-typing]
  *   pnpm fakecord read <channel> [--limit 20] [--json]
  *   pnpm fakecord state
- *   pnpm fakecord run <scenario.json|.ts> [--record out/] [--brain scripted|real] [--bot-dir path]
+ *   pnpm fakecord run <scenario.json|.ts> [--record out/] [--brain scripted|real] [--bot-dir path] [--gif out.gif] [--mp4 out.mp4]
+ *       --record writes trace.jsonl, replay.html, summary.txt, result.json and bot.log
+ *
+ *   pnpm fakecord replay <out-dir|trace.jsonl> [--out replay.html]   self-contained HTML replay
+ *   pnpm fakecord summary <out-dir|trace.jsonl> [--json]             typing/message numbers to check
+ *   pnpm fakecord render <out-dir|replay.html> [--gif out.gif] [--mp4 out.mp4] [--fps 10] [--speed 1]
  *
  * The talking commands reach a running `up` at --url (default
  * http://127.0.0.1:3999, or FAKECORD_URL).
  */
-import { readFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { BrainScript } from "../src/fakecord/brain";
 import { startBot, stopBot, type BrainMode } from "../src/fakecord/bot";
+import { renderReplay } from "../src/fakecord/render";
+import { buildReplayHtml } from "../src/fakecord/replay";
 import { loadScenario, runScenario } from "../src/fakecord/scenario";
+import { formatSummary, readTrace, summarize } from "../src/fakecord/summary";
 import { Fakecord } from "../src/fakecord/server";
 
 const { values, positionals } = parseArgs({
@@ -44,6 +52,13 @@ const { values, positionals } = parseArgs({
     limit: { type: "string" },
     json: { type: "boolean" },
     "log-level": { type: "string" },
+    out: { type: "string" },
+    gif: { type: "string" },
+    mp4: { type: "string" },
+    fps: { type: "string" },
+    speed: { type: "string" },
+    from: { type: "string" },
+    to: { type: "string" },
   },
 });
 
@@ -60,6 +75,28 @@ function pairs(list: string[] | undefined): Record<string, number> {
     }
   }
   return result;
+}
+
+/** A recording directory or a trace file → the trace file. */
+function tracePathOf(path: string): string {
+  return statSync(path).isDirectory() ? join(path, "trace.jsonl") : path;
+}
+
+/** Renders the clip formats asked for with --gif and --mp4. */
+async function renderIfAsked(htmlPath: string) {
+  const { gif, mp4 } = values;
+  if (!gif && !mp4) {
+    return;
+  }
+  const { frames, speed } = await renderReplay(htmlPath, {
+    ...(gif && { gif }),
+    ...(mp4 && { mp4 }),
+    ...(values.fps && { fps: Number(values.fps) }),
+    ...(values.speed && { speed: Number(values.speed) }),
+    ...(values.from && { from: Number(values.from) * 1000 }),
+    ...(values.to && { to: Number(values.to) * 1000 }),
+  });
+  console.error(`rendered ${frames} frames at ${speed.toFixed(1)}× → ${[gif, mp4].filter(Boolean).join(", ")}`);
 }
 
 async function control(name: string, body?: unknown, query = ""): Promise<unknown> {
@@ -239,8 +276,51 @@ async function main() {
       if (result.botExitedEarly) {
         console.log("samebot exited before the scenario finished");
       }
+      console.log(result.summaryText);
+      if (result.replayPath && values.record) {
+        console.log(`replay: ${result.replayPath}`);
+        await renderIfAsked(result.replayPath);
+      }
       console.log(result.passed ? "PASS" : "FAIL");
       process.exit(result.passed ? 0 : 1);
+    }
+    case "replay": {
+      const [path] = args;
+      if (!path) {
+        throw new Error("usage: fakecord replay <out-dir|trace.jsonl> [--out replay.html]");
+      }
+      const tracePath = tracePathOf(path);
+      const out = values.out ?? join(resolve(tracePath, ".."), "replay.html");
+      writeFileSync(out, buildReplayHtml(readTrace(tracePath), tracePath));
+      console.log(formatSummary(summarize(readTrace(tracePath))));
+      console.log(`replay: ${out}`);
+      await renderIfAsked(out);
+      return;
+    }
+    case "summary": {
+      const [path] = args;
+      if (!path) {
+        throw new Error("usage: fakecord summary <out-dir|trace.jsonl> [--json]");
+      }
+      const summary = summarize(readTrace(tracePathOf(path)));
+      console.log(values.json ? JSON.stringify(summary, null, 2) : formatSummary(summary));
+      return;
+    }
+    case "render": {
+      const [path] = args;
+      if (!path) {
+        throw new Error("usage: fakecord render <out-dir|replay.html> [--gif out.gif] [--mp4 out.mp4]");
+      }
+      const isDir = statSync(path).isDirectory();
+      const html = isDir ? join(path, "replay.html") : path;
+      if (!existsSync(html)) {
+        throw new Error(`no replay at ${html}; run \`pnpm fakecord replay\` first`);
+      }
+      if (values.gif === undefined && values.mp4 === undefined) {
+        values.gif = join(isDir ? path : resolve(path, ".."), "replay.gif");
+      }
+      await renderIfAsked(html);
+      return;
     }
     default:
       console.error(readFileSync(new URL(import.meta.url), "utf8").split("*/")[0]?.replace(/^\/\*\*\n/, "").replace(/^ \* ?/gm, ""));

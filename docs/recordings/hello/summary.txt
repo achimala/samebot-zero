@@ -1,0 +1,7 @@
+scenario hello: 10.16s, 2 user messages, 2 samebot messages, 1 typing requests
+samebot message 1 at 4.03s "oh. it's you. here's a red rectangle, since you in": typing visible 0.00s after it ✓
+samebot message 2 at 7.04s "": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 2 messages
+✓ expect {"message":{"from":"samebot","contains":"it's you"}} (found 1580376416900349984: oh. it's you. here's a red rectangle, since you insist on pictures.)
+✓ expect {"noMessage":{"contains":"no reply for that"}} (none)

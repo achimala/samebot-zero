@@ -1,5 +1,5 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 /**
  * One line of a fakecord trace. `t` is ms since the trace started, `at` the
@@ -31,6 +31,17 @@ export class Trace {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, "");
     }
+  }
+
+  /** Saves a file next to the trace (for replays); returns its path relative to the trace. */
+  saveFile(name: string, data: Buffer): string | undefined {
+    if (!this.path) {
+      return undefined;
+    }
+    const relative = join("files", name);
+    mkdirSync(join(dirname(this.path), "files"), { recursive: true });
+    writeFileSync(join(dirname(this.path), relative), data);
+    return relative;
   }
 
   record(kind: string, data: Record<string, unknown> = {}): TraceEvent {

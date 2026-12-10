@@ -10,9 +10,52 @@ pnpm fakecord run scripts/fakecord/scenarios/hello.json --record fakecord-out/he
 ```
 
 That starts fakecord, starts samebot against it, plays the scenario, and
-writes `trace.jsonl` (every request and event, timestamped), `bot.log` and
-`result.json` to `fakecord-out/hello/`. It exits non-zero if an expectation
-fails or samebot crashes.
+writes to `fakecord-out/hello/`:
+
+- `trace.jsonl`: every request and event, timestamped (`t` is ms since start)
+- `replay.html`: a self-contained replay that looks like the Discord channel
+- `summary.txt`: numbers to check (see below); `result.json` has them as JSON
+- `bot.log`: samebot's own log; `files/`: every attachment
+
+It exits non-zero if an expectation fails or samebot crashes. Add
+`--gif out.gif` and/or `--mp4 out.mp4` to render a clip that can be posted
+inline in Discord or a PR.
+
+## Recordings
+
+`replay.html` shows the channel as it was at each moment: messages, images,
+reactions, edits, buttons, threads and the "samebot is typing…" bar (red when
+it's still showing more than 1s after samebot's message). Play, change speed,
+or drag the scrubber. Underneath, a timeline strip shows the scenario's steps,
+messages (white: people, blue: samebot), each typing request from when it was
+sent to when it landed, when "typing" was visible (red where it outlasted
+samebot's message), and the brain's turns. The summary is under the strip.
+
+```bash
+pnpm fakecord replay fakecord-out/hello            # rebuild replay.html from trace.jsonl
+pnpm fakecord summary fakecord-out/hello [--json]  # just the numbers
+pnpm fakecord render fakecord-out/hello --gif clip.gif --mp4 clip.mp4 [--fps 10] [--speed 2] [--from 2 --to 15]
+```
+
+The summary, for agents to check:
+
+```
+scenario typing-after-reply: 17.38s, 1 user messages, 1 samebot messages, 1 typing requests (latency typing=400ms)
+samebot message 1 at 2.34s "four.": typing visible 10.10s after it ✗ lingering
+    a typing request sent 0.30s before it landed 0.10s after it
+typing visible 10.10s after last message
+max typing after a samebot message: 10.10s; lingering after 1 of 1 messages
+```
+
+"Typing visible after a message" counts the time the bot showed as typing
+after that message, until someone else spoke or the recording ended.
+
+Rendering drives the replay page in headless Chromium frame by frame (it calls
+`setTime(ms)` for each frame rather than playing in real time, so clips are the
+same every time) and encodes with ffmpeg, or `gif-encoder-2` if there's no
+ffmpeg (GIF only). It needs Playwright with Chromium; the project's, or a
+global install (`npm i -g playwright && npx playwright install chromium`).
+Long recordings are sped up to fit 30s unless you pass `--speed`.
 
 ## Driving it by hand (or from an agent)
 
@@ -160,4 +203,5 @@ with a bad key.
 - `src/fakecord/server.ts`: ties them together, plus the `/_fakecord` control API.
 - `src/fakecord/bot.ts`: starts samebot against it.
 - `src/fakecord/scenario.ts`: scenario runner.
+- `src/fakecord/summary.ts`, `replay.ts`, `render.ts`: summary, HTML replay, clips.
 - `scripts/fakecord.ts`: the CLI.

@@ -3,6 +3,8 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path
 import { pathToFileURL } from "node:url";
 import type { BrainScript } from "./brain";
 import { startBot, stopBot, type BrainMode } from "./bot";
+import { buildReplayHtml } from "./replay";
+import { formatSummary, summarize, type TraceSummary } from "./summary";
 import { Fakecord } from "./server";
 
 /** Who says what, where. channel and as default to the scenario's. */
@@ -56,6 +58,9 @@ export interface RunResult {
   unknownRoutes: string[];
   botExitedEarly: boolean;
   tracePath?: string;
+  replayPath?: string;
+  summary: TraceSummary;
+  summaryText: string;
 }
 
 /** Loads a scenario; file paths in it are relative to the scenario file. */
@@ -117,6 +122,8 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     unknownRoutes: [],
     botExitedEarly: false,
     ...(tracePath && { tracePath }),
+    summary: summarize([]),
+    summaryText: "",
   };
   try {
     await Promise.race([
@@ -181,7 +188,12 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
   if (result.botExitedEarly) {
     result.passed = false;
   }
-  if (outDir) {
+  result.summary = summarize(fakecord.trace.events);
+  result.summaryText = formatSummary(result.summary);
+  if (outDir && tracePath) {
+    result.replayPath = join(outDir, "replay.html");
+    writeFileSync(result.replayPath, buildReplayHtml(fakecord.trace.events, tracePath));
+    writeFileSync(join(outDir, "summary.txt"), `${result.summaryText}\n`);
     writeFileSync(join(outDir, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
   }
   return result;
