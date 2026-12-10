@@ -1,0 +1,10 @@
+[dotenv@17.2.3] injecting env (0) from .env -- tip: 📡 add observability to secrets: https://dotenvx.com/ops
+{"level":40,"time":1796861829403,"pid":5275,"hostname":"vm","discordApiUrl":"http://127.0.0.1:37739/api","msg":"Test mode: fake Discord, no deployment lock, no Honcho"}
+{"level":30,"time":1796861829467,"pid":5275,"hostname":"vm","delayMs":56570546,"msg":"Scheduled next image of the day"}
+{"level":30,"time":1796861829467,"pid":5275,"hostname":"vm","bot":"samebot","msg":"Discord connected"}
+{"level":30,"time":1796861829469,"pid":5275,"hostname":"vm","count":0,"msg":"Fetched custom emoji from all guilds"}
+{"level":30,"time":1796861829472,"pid":5275,"hostname":"vm","guildId":"1100000000000000002","msg":"Registered guild slash commands"}
+{"level":30,"time":1796861829474,"pid":5275,"hostname":"vm","guildId":"1100000000000000002","msg":"Registered guild slash commands"}
+{"level":30,"time":1796861830582,"pid":5275,"hostname":"vm","agentId":"agents_fake000003","msg":"Created brain agent"}
+{"level":30,"time":1796861830594,"pid":5275,"hostname":"vm","sessionId":"sesn_fake000011","channelKey":"1100000000000000003","msg":"Created brain session"}
+{"level":30,"time":1796861863094,"pid":5275,"hostname":"vm","signal":"SIGTERM","msg":"Shutting down Samebot"}

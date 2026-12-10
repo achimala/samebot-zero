@@ -1,0 +1,77 @@
+{"t":5,"at":1796861873448,"kind":"channel.create","channel":{"id":"1100000000000000003","type":0,"name":"general","guild_id":"1100000000000000002","position":0,"parent_id":null,"permission_overwrites":[],"nsfw":false,"topic":null,"last_message_id":null,"rate_limit_per_user":0}}
+{"t":6,"at":1796861873449,"kind":"fakecord.start","url":"http://127.0.0.1:36389","latency":{"typing":400},"botId":"1100000000000000001","guildId":"1100000000000000002","mainChannelId":"1100000000000000003"}
+{"t":6,"at":1796861873449,"kind":"scenario.start","name":"typing-after-reply","description":"Typing requests take 400ms to reach Discord. Turn 1: samebot answers in 0.3s, before its first typing request lands. Turn 2: samebot answers 8.15s in, just after its 8s typing refresh was sent. Either way a typing request can land after the reply and show 'typing' for 10 more seconds (PR #86).","latency":{"typing":400}}
+{"t":524,"at":1796861873967,"kind":"bot.log","level":30,"msg":"[dotenv@17.2.3] injecting env (0) from .env -- tip: 🔄 add secrets lifecycle management: https://dotenvx.com/ops"}
+{"t":961,"at":1796861874404,"kind":"bot.log","level":40,"msg":"Test mode: fake Discord, no deployment lock, no Honcho","data":{"discordApiUrl":"http://127.0.0.1:36389/api"}}
+{"t":997,"at":1796861874440,"kind":"rest","method":"GET","path":"/gateway/bot","route":"gateway","status":200,"latencyMs":0,"sentAt":997,"ms":0}
+{"t":1011,"at":1796861874454,"kind":"gateway.connect"}
+{"t":1019,"at":1796861874462,"kind":"gateway","dir":"in","op":2,"event":"IDENTIFY"}
+{"t":1019,"at":1796861874462,"kind":"gateway","dir":"out","op":0,"event":"READY","s":1}
+{"t":1020,"at":1796861874463,"kind":"gateway","dir":"out","op":0,"event":"GUILD_CREATE","s":2}
+{"t":1042,"at":1796861874485,"kind":"bot.log","level":30,"msg":"Scheduled next image of the day","data":{"delayMs":56525528}}
+{"t":1043,"at":1796861874486,"kind":"rest","method":"GET","path":"/guilds/1100000000000000002/emojis","route":"emojis","status":200,"latencyMs":0,"sentAt":1043,"ms":0}
+{"t":1044,"at":1796861874487,"kind":"bot.log","level":30,"msg":"Discord connected","data":{"bot":"samebot"}}
+{"t":1044,"at":1796861874487,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":1044,"ms":0}
+{"t":1045,"at":1796861874488,"kind":"bot.log","level":30,"msg":"Fetched custom emoji from all guilds","data":{"count":0}}
+{"t":1047,"at":1796861874490,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":1047,"ms":0}
+{"t":1048,"at":1796861874491,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":1049,"at":1796861874492,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":1049,"ms":0}
+{"t":1050,"at":1796861874493,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":2125,"at":1796861875568,"kind":"scenario.ready"}
+{"t":2126,"at":1796861875569,"kind":"scenario.step","index":0,"label":"turn 1: a fast reply","step":{"mark":"turn 1: a fast reply"}}
+{"t":2126,"at":1796861875569,"kind":"scenario.step","index":1,"label":"alice: samebot what's 2+2","step":{"say":"samebot what's 2+2","as":"alice"}}
+{"t":2126,"at":1796861875569,"kind":"user.say","channelId":"1100000000000000003","user":"alice","content":"samebot what's 2+2"}
+{"t":2127,"at":1796861875570,"kind":"message.create","message":{"id":"1580377993144959006","channelId":"1100000000000000003","author":{"id":"1580377993144959005","name":"alice","bot":false},"content":"samebot what's 2+2","display":"samebot what's 2+2","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":2127,"at":1796861875570,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":3}
+{"t":2128,"at":1796861875571,"kind":"scenario.step","index":2,"label":"wait 12000ms","step":{"wait":12000}}
+{"t":2130,"at":1796861875573,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":2130,"ms":0}
+{"t":2157,"at":1796861875600,"kind":"bot.log","level":30,"msg":"Created brain agent","data":{"agentId":"agents_fake000003"}}
+{"t":2167,"at":1796861875610,"kind":"brain.session","sessionId":"sesn_fake000011","title":"samebot-brain-test: #general"}
+{"t":2169,"at":1796861875612,"kind":"bot.log","level":30,"msg":"Created brain session","data":{"sessionId":"sesn_fake000011","channelKey":"1100000000000000003"}}
+{"t":2174,"at":1796861875617,"kind":"brain.input","sessionId":"sesn_fake000011","text":"(samebot restarted; some of these you may have seen already.)\n#general, messages since you last looked:\n[msg 1580377993144959006] [just now] alice: samebot what's 2+2\n→ reply to this"}
+{"t":2175,"at":1796861875618,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_running"}
+{"t":2475,"at":1796861875918,"kind":"brain.say","sessionId":"sesn_fake000011","text":"four. obviously."}
+{"t":2475,"at":1796861875918,"kind":"brain.event","sessionId":"sesn_fake000011","type":"agent.message"}
+{"t":2475,"at":1796861875918,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_idle"}
+{"t":2574,"at":1796861876017,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":2574,"at":1796861876017,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1796861886017}
+{"t":2574,"at":1796861876017,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":4}
+{"t":2574,"at":1796861876017,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":400,"sentAt":2173,"ms":401}
+{"t":2578,"at":1796861876021,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":2578,"at":1796861876021,"kind":"message.create","message":{"id":"1580377995040784415","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"four. obviously.","display":"four. obviously.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":2579,"at":1796861876022,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":5}
+{"t":2579,"at":1796861876022,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":2578,"ms":1}
+{"t":14130,"at":1796861887573,"kind":"scenario.step","index":3,"label":"turn 2: a reply just after the 8s typing refresh","step":{"mark":"turn 2: a reply just after the 8s typing refresh"}}
+{"t":14130,"at":1796861887573,"kind":"scenario.step","index":4,"label":"bob: samebot summarise the last hour","step":{"say":"samebot summarise the last hour","as":"bob"}}
+{"t":14130,"at":1796861887573,"kind":"user.say","channelId":"1100000000000000003","user":"bob","content":"samebot summarise the last hour"}
+{"t":14131,"at":1796861887574,"kind":"message.create","message":{"id":"1580378043493384225","channelId":"1100000000000000003","author":{"id":"1580378043493384224","name":"bob","bot":false},"content":"samebot summarise the last hour","display":"samebot summarise the last hour","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":14131,"at":1796861887574,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":6}
+{"t":14131,"at":1796861887574,"kind":"scenario.step","index":5,"label":"wait 20500ms","step":{"wait":20500}}
+{"t":14136,"at":1796861887579,"kind":"brain.input","sessionId":"sesn_fake000011","text":"#general, messages since you last looked:\n[msg 1580378043493384225] [just now] bob: samebot summarise the last hour\n→ reply to this"}
+{"t":14136,"at":1796861887579,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_running"}
+{"t":14536,"at":1796861887979,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":14537,"at":1796861887980,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1796861897979}
+{"t":14537,"at":1796861887980,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":7}
+{"t":14537,"at":1796861887980,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":400,"sentAt":14136,"ms":401}
+{"t":22287,"at":1796861895730,"kind":"brain.say","sessionId":"sesn_fake000011","text":"you argued about pizza toppings for an hour. nobody changed their mind."}
+{"t":22287,"at":1796861895730,"kind":"brain.event","sessionId":"sesn_fake000011","type":"agent.message"}
+{"t":22287,"at":1796861895730,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_idle"}
+{"t":22536,"at":1796861895979,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":22537,"at":1796861895980,"kind":"typing.refresh","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1796861905979}
+{"t":22537,"at":1796861895980,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":8}
+{"t":22537,"at":1796861895980,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":400,"sentAt":22135,"ms":402}
+{"t":22540,"at":1796861895983,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":22540,"at":1796861895983,"kind":"message.create","message":{"id":"1580378078767480866","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"you argued about pizza toppings for an hour. nobody changed their mind.","display":"you argued about pizza toppings for an hour. nobody changed their mind.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":22540,"at":1796861895983,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":9}
+{"t":22541,"at":1796861895984,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":22540,"ms":1}
+{"t":34634,"at":1796861908077,"kind":"scenario.step","index":6,"label":"expect {\"message\":{\"from\":\"samebot\",\"contains\":\"four\"}}","step":{"expect":{"message":{"from":"samebot","contains":"four"}}}}
+{"t":34635,"at":1796861908078,"kind":"scenario.expect","index":6,"expect":{"message":{"from":"samebot","contains":"four"}},"passed":true,"detail":"found 1580377995040784415: four. obviously."}
+{"t":34635,"at":1796861908078,"kind":"scenario.step","index":7,"label":"expect {\"message\":{\"from\":\"samebot\",\"contains\":\"pizza\"}}","step":{"expect":{"message":{"from":"samebot","contains":"pizza"}}}}
+{"t":34635,"at":1796861908078,"kind":"scenario.expect","index":7,"expect":{"message":{"from":"samebot","contains":"pizza"}},"passed":true,"detail":"found 1580378078767480866: you argued about pizza toppings for an hour. nobody changed their mind."}
+{"t":34635,"at":1796861908078,"kind":"scenario.step","index":8,"label":"expect {\"typingAfterBotMessages\":{\"maxMs\":1000}}","step":{"expect":{"typingAfterBotMessages":{"maxMs":1000}}}}
+{"t":34635,"at":1796861908078,"kind":"scenario.expect","index":8,"expect":{"typingAfterBotMessages":{"maxMs":1000}},"passed":true,"detail":"max typing after a samebot message 0.00s, 0 of 2 lingering"}
+{"t":34635,"at":1796861908078,"kind":"scenario.end"}
+{"t":34667,"at":1796861908110,"kind":"bot.log","level":30,"msg":"Shutting down Samebot","data":{"signal":"SIGTERM"}}
+{"t":34671,"at":1796861908114,"kind":"gateway.close","code":1000}
+{"t":34683,"at":1796861908126,"kind":"bot.exit","code":0,"signal":null}
+{"t":34684,"at":1796861908127,"kind":"fakecord.stop"}

@@ -164,7 +164,8 @@ to the scenario file.
     { "mark": "a label that shows up in the trace" },
     { "expect": { "message": { "from": "samebot", "contains": "4" } } },
     { "expect": { "noMessage": { "contains": "error" } } },
-    { "expect": { "botTyping": false } }
+    { "expect": { "botTyping": false } },
+    { "expect": { "typingAfterBotMessages": { "maxMs": 1000 } } }
   ]
 }
 ```

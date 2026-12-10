@@ -25,6 +25,8 @@ export interface Expectation {
   noMessage?: { contains: string; channel?: string };
   /** Whether the bot is shown as typing right now. */
   botTyping?: boolean;
+  /** "samebot is typing" showed for at most this long after each of samebot's messages so far. */
+  typingAfterBotMessages?: { maxMs: number };
 }
 
 export interface Scenario {
@@ -220,6 +222,14 @@ function check(fakecord: Fakecord, expect: Expectation, defaultChannel: string):
   if (expect.botTyping !== undefined) {
     const typing = fakecord.discord.typingNow().some((key) => key.endsWith(`:${fakecord.discord.bot.id}`));
     return { passed: typing === expect.botTyping, detail: `bot typing: ${typing}` };
+  }
+  if (expect.typingAfterBotMessages) {
+    const summary = summarize(fakecord.trace.events);
+    const worst = summary.maxTypingAfterMessageMs;
+    return {
+      passed: worst <= expect.typingAfterBotMessages.maxMs,
+      detail: `max typing after a samebot message ${(worst / 1000).toFixed(2)}s, ${summary.lingeringMessages} of ${summary.botMessages.length} lingering`,
+    };
   }
   return { passed: true, detail: "nothing to check" };
 }
