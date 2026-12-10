@@ -57,10 +57,24 @@ ffmpeg (GIF only). It needs Playwright with Chromium; the project's, or a
 global install (`npm i -g playwright && npx playwright install chromium`).
 Long recordings are sped up to fit 30s unless you pass `--speed`.
 
-Scenarios and recordings are evidence for a PR, not tests: they aren't
-checked in and nothing runs them later. Write the scenario for the change in
-hand under `fakecord-out/` (gitignored), record it before and after the change,
-and put the recordings in the PR.
+## Recordings are PR evidence, not tests
+
+Scenarios and recordings aren't checked in and nothing runs them later. For a
+change, write a scenario under `fakecord-out/` (gitignored), record it before
+and after, and publish both to the PR:
+
+```bash
+pnpm fakecord run fakecord-out/my-bug/scenario.json --record fakecord-out/my-bug/before --gif fakecord-out/my-bug/before/replay.gif
+# ...make the change...
+pnpm fakecord run fakecord-out/my-bug/scenario.json --record fakecord-out/my-bug/after --gif fakecord-out/my-bug/after/replay.gif
+pnpm fakecord publish 123 fakecord-out/my-bug/before fakecord-out/my-bug/after
+```
+
+`publish` commits the folders (minus `bot.log`) to `pr-123/` on the
+`recordings` branch, which is never merged, so main doesn't grow by megabytes
+per fix. It prints markdown with the clips side by side, linked at that commit,
+to paste into the PR description or a comment. `run --record` keeps a copy of
+the scenario in the folder, so reviewers can see what was run.
 
 ## Driving it by hand (or from an agent)
 
