@@ -371,7 +371,8 @@ impl Bot {
                 !url.is_empty() && !prompt.is_empty(),
                 "missing image or prompt"
             );
-            self.draw(ch, actor, &request("img", prompt), url).await?;
+            self.draw(ch, actor, &edit_request(prompt, prompt), url)
+                .await?;
             return Ok("posted the edit".into());
         }
         if button.starts_with("emoji:") {
@@ -468,6 +469,22 @@ impl Bot {
 pub fn request(kind: &str, prompt: &str) -> Value {
     json!({"name":kind,"options":[{"name":"prompt","value":prompt}]})
 }
+pub fn edit_request(prompt: &str, user_text: &str) -> Value {
+    let mut data = request("img", prompt);
+    data["caption"] = json!(clip(user_text, 2000));
+    data
+}
+
+#[test]
+fn only_image_edits_caption_the_users_words() {
+    let prompt = "Recolor the sky in shades of orange";
+    let text = "make it sunset! 🌅";
+    let edit = edit_request(prompt, text);
+    assert_eq!(edit["caption"], text);
+    assert_eq!(opt(&edit, "prompt"), prompt);
+    assert!(request("img", prompt).get("caption").is_none());
+}
+
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64

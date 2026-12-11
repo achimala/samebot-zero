@@ -90,13 +90,13 @@ impl Bot {
                     .map(|m| s(&m["attachments"][0], "url"))
                     .find(|x| !x.is_empty())
                     .unwrap_or("");
-                self.draw(
-                    ch,
-                    s(&v["author"], "id"),
-                    &media::request(kind, s(&args, "prompt")),
-                    url,
-                )
-                .await
+                let prompt = s(&args, "prompt");
+                let data = if kind == "img" && !url.is_empty() {
+                    media::edit_request(prompt, s(&v, "content"))
+                } else {
+                    media::request(kind, prompt)
+                };
+                self.draw(ch, s(&v["author"], "id"), &data, url).await
             }
             "job_status" => self.status(ch).await,
             "research" => {
