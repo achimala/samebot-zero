@@ -21,6 +21,7 @@ import { VideoCommandFeature } from "./features/video-command";
 import { RobotEmojiReactFeature } from "./features/robot-emoji-react";
 import { RememberImageFeature } from "./features/remember-image";
 import { ScrapbookFeature } from "./features/scrapbook";
+import { MemoryConsolidationFeature } from "./features/memory-consolidation";
 import { HonchoMemoryService } from "./memory/service";
 import { Brain } from "./brain/brain";
 import { FileSessionStore, PostgresSessionStore } from "./brain/session-store";
@@ -101,6 +102,7 @@ async function main() {
     new RobotEmojiReactFeature(),
     new RememberImageFeature(),
     new ScrapbookFeature(),
+    new MemoryConsolidationFeature(),
   ];
 
   features.forEach((feature) => feature.register(runtime));

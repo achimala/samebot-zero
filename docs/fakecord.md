@@ -150,9 +150,14 @@ case-insensitive regex) matches the message samebot was called for is played.
     },
     { "steps": [{ "delay": 1500 }, { "say": "no." }] }
   ],
-  "messages": "text for plain Messages API calls (startup announcements, aphorisms)"
+  "messages": "text for plain Messages API calls (startup announcements, aphorisms)",
+  "memory": { "/people/alice.md": "alice: vegetarian" }
 }
 ```
+
+`memory` is what the fake memory store holds, which samebot's code reads for
+the core notes it sends with a turn (see `docs/memory.md`). The trace's
+`brain.input` events show everything the brain was sent.
 
 Steps: `delay` (ms), `say`, `tool` (one of samebot's custom tools; the turn
 waits for the result like the real API), `file` (saved to the session's
@@ -178,6 +183,8 @@ to the scenario file.
   "as": "alice",
   "steps": [
     { "say": "hey @samebot", "as": "alice", "files": ["pic.png"] },
+    { "say": "no it isn't", "as": "bob", "replyTo": "last-bot" },
+    { "thread": "dinner plans", "from": "last", "as": "alice" },
     { "waitIdle": true },
     { "wait": 12000 },
     { "slash": "img", "options": { "prompt": "a cat" } },
@@ -196,6 +203,8 @@ to the scenario file.
 ```
 
 A `click` without `message` clicks the newest message carrying that button.
+`replyTo` makes a `say` a Discord reply; `thread` starts a thread (from a
+message, or not) that later steps can post in by its name.
 `checks` sets a fake PR's CI result. `restart` stops samebot and starts it again
 the way a deploy does, with `RENDER_GIT_COMMIT` set to the fake GitHub's `main`.
 

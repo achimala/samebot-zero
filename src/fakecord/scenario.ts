@@ -12,6 +12,8 @@ import { Fakecord, type FakeRenderLog } from "./server";
 export type ScenarioStep =
   /** replyTo ("last", "last-bot" or a message id) sends it as a Discord reply with ping off. */
   | { say: string; as?: string; channel?: string; files?: string[]; replyTo?: string }
+  /** A user starts a thread named `thread` in `channel`, from a message ("last", "last-bot" or an id) or not. */
+  | { thread: string; from?: string; as?: string; channel?: string }
   | { wait: number }
   | { waitIdle: true | { quiet?: number; timeout?: number; ignoreTyping?: boolean } }
   | { click: string; message?: string; as?: string; channel?: string; values?: string[] }
@@ -181,6 +183,8 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
           contentType: contentTypeOf(file),
         }));
         fakecord.say(channel, as, step.say, files, step.replyTo);
+      } else if ("thread" in step) {
+        fakecord.startThread(channel, as, step.thread, step.from);
       } else if ("wait" in step) {
         await new Promise((resolveWait) => setTimeout(resolveWait, step.wait));
       } else if ("waitIdle" in step) {
@@ -282,6 +286,7 @@ function check(fakecord: Fakecord, expect: Expectation, defaultChannel: string):
 
 export function describeStep(step: ScenarioStep): string {
   if ("say" in step) return `${step.as ?? "user"}${step.replyTo ? ` (reply to ${step.replyTo})` : ""}: ${step.say}`;
+  if ("thread" in step) return `${step.as ?? "user"} starts thread ${step.thread}`;
   if ("wait" in step) return `wait ${step.wait}ms`;
   if ("waitIdle" in step) return "wait until idle";
   if ("click" in step) return `click ${step.click}`;

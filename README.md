@@ -24,7 +24,7 @@ A single-process TypeScript Discord bot. It keeps the fun conversational tone, e
 | Video / GIFs | Gemini `gemini-omni-1.1-flash` |
 | Long-running tasks (sandbox, threads) | Claude Opus 5.5 on Claude Managed Agents |
 | Code changes (`/agent`, chat requests) | Claude Opus 5.5 on Cursor cloud agents |
-| Long-term memory | Honcho |
+| Long-term memory | Notes in a Managed Agents memory store, plus Honcho for recall and search (see `docs/memory.md`) |
 
 LLM clients live in `src/llm/` (`claude.ts`, `decisions.ts`).
 
@@ -33,6 +33,7 @@ LLM clients live in `src/llm/` (`claude.ts`, `decisions.ts`).
 - **Conversation brain** – persona-aware replies for guild channels and DMs with smart mention/follow-up heuristics.
 - **Slash utilities** – `/img` generates art with Gemini, `/debug` dumps the live context for the current channel.
 - **Auto-react + reaction echo** – Jev decides when to react, Claude picks the emoji.
+- **Long-term memory** – core notes and recalled memories go in with every turn; a nightly job turns the day's chat into notes. See `docs/memory.md`.
 - **Image of the day** – daily meme prompt + caption scheduled for 8am America/Los_Angeles sent to a configurable channel.
 - **Single process** – Discord gateway, schedulers, and model access all run inside one Node process with strict typing and `neverthrow` results.
 

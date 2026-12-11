@@ -152,6 +152,14 @@ export class Fakecord {
     return this.discord.createMessage(channel.id, user, { content, attachments, ...(reply_to && { reply_to }) });
   }
 
+  /** A fake user starts a thread in a channel, from a message or not. */
+  startThread(channelRef: string, userRef: string, name: string, fromRef?: string) {
+    const channel = this.discord.channelOrCreate(channelRef);
+    const user = this.discord.user(userRef);
+    this.touch();
+    return this.discord.startThread(channel.id, name, user.id, fromRef ? this.resolveMessageId(channel.id, fromRef) : undefined);
+  }
+
   react(channelRef: string, userRef: string, messageId: string, emoji: string) {
     const channel = this.discord.channelOrCreate(channelRef);
     this.touch();

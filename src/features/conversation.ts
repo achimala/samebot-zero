@@ -1,5 +1,6 @@
 import {
   AttachmentBuilder,
+  SnowflakeUtil,
   type ChatInputCommandInteraction,
   type Message,
 } from "discord.js";
@@ -15,7 +16,9 @@ import type {
 import { DiscordAdapter } from "../adapters/discord";
 import type { ChannelIO } from "../brain/brain";
 import { DiscordTools } from "../brain/discord-tools";
-import { formatBrainInput } from "../brain/input";
+import { formatBrainInput, type RecallItem } from "../brain/input";
+import { buildCore, NotesReader, type CoreNotes } from "../memory/notes";
+import type { DayOfChat } from "../memory/consolidate";
 import { SELF_FIX_BUDGET_CENTS } from "../brain/config";
 import { SelfFixJobs } from "../selffix/jobs";
 import { FileFixStore, PostgresFixStore } from "../selffix/fix-store";
@@ -31,6 +34,8 @@ const AUTO_REACT_PROBABILITY = 0.15;
 const HISTORY_LIMIT = 50;
 /** At most this many unseen messages go to the brain in one go. */
 const MAX_BRAIN_BACKLOG = 30;
+/** A thread's new session gets this many messages from its parent channel. */
+const THREAD_SEED_MESSAGES = 15;
 
 interface ConversationState {
   history: AgentMessage[];
@@ -44,6 +49,9 @@ interface ConversationState {
   /** Ids of messages the brain itself posted, which it doesn't need to see again. */
   brainPosted: Set<string>;
   label: string;
+  /** For a thread: its parent channel's id and label. */
+  parentId?: string;
+  parentLabel?: string;
   io?: ChannelIO;
 }
 
@@ -55,6 +63,7 @@ export class ConversationFeature implements Feature {
   private adapter!: DiscordAdapter;
   private responseDecision!: ResponseDecision;
   private tools!: DiscordTools;
+  private notes!: NotesReader;
   selfFix!: SelfFixJobs;
   ship!: FixShipping;
   /** Only announce a restart when the previous run crashed, not on deploys. */
@@ -117,6 +126,59 @@ export class ConversationFeature implements Feature {
     return results;
   }
 
+  /** Runs one of the brain's tools outside any channel's session (the nightly memory job). */
+  runTool(name: string, input: Record<string, unknown>) {
+    return this.tools.run(name, input, { history: [], isDm: false, channelId: this.ctx.config.mainChannelId });
+  }
+
+  /**
+   * Every message between `since` and `until` in the main server's channels
+   * and active threads, and in DMs samebot has had, for the memory job.
+   */
+  async chatSince(since: number, until = Date.now(), perChannel = 500): Promise<DayOfChat[]> {
+    const channels = new Map<string, string>();
+    const guild = this.ctx.discord.guilds.cache.get(this.ctx.config.mainGuildId);
+    if (guild) {
+      const threads = await guild.channels.fetchActiveThreads().catch(() => null);
+      for (const channel of [...guild.channels.cache.values(), ...(threads?.threads.values() ?? [])]) {
+        if (!channel.isTextBased() || !channel.lastMessageId) {
+          continue;
+        }
+        if (SnowflakeUtil.timestampFrom(channel.lastMessageId) < since) {
+          continue;
+        }
+        channels.set(
+          channel.id,
+          channel.isThread() ? `thread "${channel.name}" in #${channel.parent?.name ?? "?"}` : `#${channel.name}`,
+        );
+      }
+    }
+    for (const state of this.contexts.values()) {
+      if (state.isDm) {
+        channels.set(state.channelId, state.label);
+      }
+    }
+    const chats: DayOfChat[] = [];
+    for (const [channelId, label] of channels) {
+      if (await this.selfFix.isJobThread(channelId)) {
+        continue;
+      }
+      const messages: Message[] = [];
+      let before: string | undefined = until < Date.now() ? SnowflakeUtil.generate({ timestamp: until }).toString() : undefined;
+      while (messages.length < perChannel) {
+        const page = await this.adapter.fetchRecentMessages(channelId, 100, before).catch(() => []);
+        const recent = page.filter((message) => message.createdTimestamp >= since);
+        messages.push(...recent);
+        if (page.length < 100 || recent.length < page.length) {
+          break;
+        }
+        before = page.reduce((oldest, message) => (message.createdTimestamp < oldest.createdTimestamp ? message : oldest)).id;
+      }
+      chats.push({ label, messages: await this.toHistory(messages) });
+    }
+    return chats;
+  }
+
   register(context: RuntimeContext): void {
     this.ctx = context;
 
@@ -128,6 +190,7 @@ export class ConversationFeature implements Feature {
     );
 
     this.agent = new Agent(context.llm, context.logger, context.customEmoji);
+    this.notes = new NotesReader(() => context.brain.client, () => context.brain.memoryStoreId(), context.logger);
     this.selfFix = new SelfFixJobs({
       brain: context.brain,
       discord: context.discord,
@@ -240,6 +303,14 @@ export class ConversationFeature implements Feature {
     context.label = isDm
       ? `dm with ${message.author.username}`
       : `#${"name" in message.channel ? message.channel.name : key}`;
+    if (message.channel.isThread()) {
+      const parentName = message.channel.parent?.name ?? "a channel";
+      if (message.channel.parentId) {
+        context.parentId = message.channel.parentId;
+      }
+      context.parentLabel = `#${parentName}`;
+      context.label = `thread "${message.channel.name}" in #${parentName}`;
+    }
     this.contexts.set(key, context);
 
     if (!context.initialized) {
@@ -257,8 +328,6 @@ export class ConversationFeature implements Feature {
     );
 
     this.appendHistory(context, this.toAgentMessage(incomingMessage));
-    // Warm memory in parallel with the reply decision.
-    this.ctx.memory.prefetchPromptContext(this.toAgentContext(context));
 
     const agentContext = this.toAgentContext(context);
     const shouldRespond = await this.responseDecision.shouldRespond(
@@ -302,27 +371,92 @@ export class ConversationFeature implements Feature {
     );
   }
 
-  /** Passes the messages the brain hasn't seen yet to the channel's session. */
+  /**
+   * Passes the messages the brain hasn't seen yet to the channel's session,
+   * with the core notes (when they changed) and what memory recalls for them.
+   */
   private async askBrain(context: ConversationState, triggerId: string) {
+    let since = context.brainCursor;
+    let fresh = false;
+    let restarted = false;
+    if (since === undefined) {
+      restarted = true;
+      // First turn since samebot started: the session, if there is one, has
+      // seen everything up to its last message, so send only what's newer.
+      const last = await this.ctx.brain.lastSentAt(context.channelId).catch((error: unknown) => {
+        this.ctx.logger.warn({ err: error, channelId: context.channelId }, "Couldn't tell what the brain last saw");
+        return null;
+      });
+      fresh = last === null;
+      since = last ?? undefined;
+    }
     const unseen = context.history
       .filter(
         (entry) =>
-          (context.brainCursor === undefined || entry.timestamp > context.brainCursor) &&
-          !context.brainPosted.has(entry.id),
+          (since === undefined || entry.timestamp > since) &&
+          !context.brainPosted.has(entry.id) &&
+          // After a restart samebot's own messages since then are the session's replies, which it has.
+          !(restarted && !fresh && entry.role === "assistant"),
       )
       .slice(-MAX_BRAIN_BACKLOG);
-    let text = formatBrainInput(context.label, unseen, triggerId);
-    if (context.brainCursor === undefined) {
-      const emoji = this.agent.buildEmojiList();
-      text = `(samebot restarted; some of these you may have seen already.${emoji ? ` custom emoji here: ${emoji}` : ""})\n${text}`;
-    }
     context.brainCursor = context.history.at(-1)?.timestamp ?? Date.now();
+
+    const [core, recall, seed] = await Promise.all([
+      this.coreNotes(context),
+      this.recall(unseen),
+      fresh ? this.freshSessionNote(context) : Promise.resolve(""),
+    ]);
+    const text = [seed, formatBrainInput(context.label, unseen, triggerId)].filter(Boolean).join("\n\n");
     try {
-      await this.ctx.brain.send(context.channelId, context.label, text, this.brainIO(context));
+      await this.ctx.brain.send(context.channelId, context.label, text, this.brainIO(context), {}, { core, recall });
     } catch (error) {
       this.ctx.logger.error({ err: error, channelId: context.channelId }, "Failed to reach the brain");
       await this.adapter.react(context.channelId, triggerId, "⚠️");
     }
+  }
+
+  /** The core notes for this channel (a thread gets its parent's), or null if they can't be read. */
+  private async coreNotes(context: ConversationState): Promise<CoreNotes | null> {
+    try {
+      return buildCore(await this.notes.all(), [context.parentLabel ?? context.label]);
+    } catch (error) {
+      this.ctx.logger.warn({ err: error }, "Couldn't read memory notes");
+      return null;
+    }
+  }
+
+  private async recall(messages: AgentMessage[]): Promise<RecallItem[]> {
+    const results = await this.ctx.memory.recall(messages);
+    return results.map((result) => ({ id: result.id, text: result.text }));
+  }
+
+  /** What a new session needs besides the chat: custom emoji, and for a thread, where it came from. */
+  private async freshSessionNote(context: ConversationState): Promise<string> {
+    const parts: string[] = [];
+    const emoji = this.agent.buildEmojiList();
+    if (emoji) {
+      parts.push(`(custom emoji here: ${emoji})`);
+    }
+    if (context.parentId) {
+      try {
+        // A thread's id is the id of the message it was started from, so this includes that message.
+        const before = (BigInt(context.channelId) + 1n).toString();
+        const parent = await this.toHistory(
+          await this.adapter.fetchRecentMessages(context.parentId, THREAD_SEED_MESSAGES, before),
+        );
+        if (parent.length > 0) {
+          parts.push(
+            formatBrainInput(`(this thread branched off ${context.parentLabel}. what was said there just before it`, parent, "").replace(
+              ", messages since you last looked:",
+              ")",
+            ),
+          );
+        }
+      } catch (error) {
+        this.ctx.logger.warn({ err: error, channelId: context.channelId }, "Couldn't read a thread's parent channel");
+      }
+    }
+    return parts.join("\n\n");
   }
 
   private brainIO(context: ConversationState): ChannelIO {
@@ -396,35 +530,7 @@ export class ConversationFeature implements Feature {
       );
 
       const existingMessageIds = new Set(context.history.map((msg) => msg.id));
-      const newMessages: AgentMessage[] = [];
-
-      for (const msg of messages) {
-        if (existingMessageIds.has(msg.id)) {
-          continue;
-        }
-
-        if (msg.author.bot || msg.system) {
-          if (msg.author.id === this.botUserId) {
-            const content = msg.content.trim();
-            if (content.length === 0) {
-              continue;
-            }
-            newMessages.push({
-              id: msg.id,
-              role: "assistant",
-              content,
-              timestamp: msg.createdTimestamp,
-            });
-          }
-          continue;
-        }
-
-        const incomingMessage = await this.adapter.toIncomingMessage(
-          msg,
-          this.botUserId,
-        );
-        newMessages.push(this.toAgentMessage(incomingMessage));
-      }
+      const newMessages = await this.toHistory(messages.filter((msg) => !existingMessageIds.has(msg.id)));
 
       if (newMessages.length > 0) {
         context.history.push(...newMessages);
@@ -442,6 +548,22 @@ export class ConversationFeature implements Feature {
         "Failed to backfill messages",
       );
     }
+  }
+
+  /** Discord messages as history, oldest first: people's, and samebot's own. */
+  private async toHistory(messages: Message[]): Promise<AgentMessage[]> {
+    const history: AgentMessage[] = [];
+    for (const msg of messages) {
+      if (msg.author.bot || msg.system) {
+        const content = msg.content.trim();
+        if (msg.author.id === this.botUserId && content.length > 0) {
+          history.push({ id: msg.id, role: "assistant", content, timestamp: msg.createdTimestamp });
+        }
+        continue;
+      }
+      history.push(this.toAgentMessage(await this.adapter.toIncomingMessage(msg, this.botUserId)));
+    }
+    return history.sort((a, b) => a.timestamp - b.timestamp);
   }
 
   private newState(channelId: string, isDm: boolean): ConversationState {
@@ -466,6 +588,9 @@ export class ConversationFeature implements Feature {
     };
     if (incoming.images.length > 0) {
       message.images = incoming.images;
+    }
+    if (incoming.replyTo) {
+      message.replyTo = incoming.replyTo;
     }
     return message;
   }

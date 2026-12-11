@@ -11,10 +11,11 @@
     "lint": "eslint \"src/**/*.ts\"",
     "test": "vitest",
     "deploy:honcho-render": "tsx scripts/deploy-honcho-render.ts",
-    "migrate:honcho-memory": "tsx scripts/migrate-legacy-memory-to-honcho.ts",
     "brain": "tsx scripts/brain-chat.ts",
     "fakecord": "tsx scripts/fakecord.ts",
-    "prod": "tsx scripts/prod.ts"
+    "prod": "tsx scripts/prod.ts",
+    "memory:eval": "tsx scripts/memory-eval.ts",
+    "memory:copy": "tsx scripts/memory-copy.ts"
   },
   "keywords": [],
   "author": "",
