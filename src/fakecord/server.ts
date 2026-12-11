@@ -46,6 +46,10 @@ export const DEFAULT_IDS = {
  * a control API under /_fakecord for agents and scenarios.
  */
 export class Fakecord {
+  db?: Awaited<ReturnType<typeof import("./database").temporaryDb>>;
+  async startDb() {
+    this.db = await (await import("./database")).temporaryDb();
+  }
   readonly trace: Trace;
   discord!: FakeDiscord;
   gateway!: FakeGateway;
@@ -113,6 +117,7 @@ export class Fakecord {
 
   async stop() {
     this.trace.record("fakecord.stop");
+    await this.db?.stop();
     this.brain.close();
     this.gateway.close();
     await new Promise<void>((resolve) => {

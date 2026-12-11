@@ -1,0 +1,180 @@
+[
+  {
+    "options": [
+      {
+        "type": 3,
+        "name": "prompt",
+        "description": "Describe what to draw",
+        "required": true
+      }
+    ],
+    "name": "img",
+    "description": "Generate an image with Nano Banana 3",
+    "type": 1
+  },
+  {
+    "options": [],
+    "name": "debug",
+    "description": "Dump the active Samebot context for this channel",
+    "type": 1
+  },
+  {
+    "options": [
+      {
+        "type": 3,
+        "name": "prompt",
+        "description": "Describe what the emoji should look like",
+        "required": true
+      },
+      {
+        "name": "reference",
+        "description": "Optional reference image to base the emoji on",
+        "required": false,
+        "type": 11
+      }
+    ],
+    "name": "emoji",
+    "description": "Generate a new :samebot: emoji for this server",
+    "type": 1
+  },
+  {
+    "options": [
+      {
+        "type": 3,
+        "name": "name",
+        "description": "Name of the entity (e.g., 'anshu', 'office-cat')",
+        "required": true
+      },
+      {
+        "name": "image",
+        "description": "Reference image for this entity",
+        "required": true,
+        "type": 11
+      }
+    ],
+    "name": "rememberimage",
+    "description": "Add a reference image for an entity (person, thing, etc.)",
+    "type": 1
+  },
+  {
+    "options": [
+      {
+        "type": 3,
+        "name": "prompt",
+        "description": "Describe what the animated emoji should look like",
+        "required": true
+      },
+      {
+        "name": "reference",
+        "description": "Optional reference image to base the emoji on",
+        "required": false,
+        "type": 11
+      },
+      {
+        "max_value": 60,
+        "min_value": 2,
+        "type": 4,
+        "name": "frames",
+        "description": "Number of frames (2-60). Default: 25",
+        "required": false
+      },
+      {
+        "max_value": 20,
+        "min_value": 1,
+        "type": 4,
+        "name": "fps",
+        "description": "Frames per second (1-20). Default: 12",
+        "required": false
+      },
+      {
+        "max_value": 30,
+        "min_value": 0,
+        "type": 4,
+        "name": "loop_delay",
+        "description": "Pause at end for N frames before looping. Default: 0",
+        "required": false
+      }
+    ],
+    "name": "gifemoji",
+    "description": "Generate a new animated GIF emoji for this server",
+    "type": 1
+  },
+  {
+    "options": [
+      {
+        "type": 3,
+        "name": "prompt",
+        "description": "Describe what the video should look like",
+        "required": true
+      },
+      {
+        "name": "reference",
+        "description": "Optional reference image to base the video on",
+        "required": false,
+        "type": 11
+      },
+      {
+        "type": 3,
+        "choices": [
+          {
+            "name": "16:9 (landscape)",
+            "value": "16:9"
+          },
+          {
+            "name": "9:16 (portrait)",
+            "value": "9:16"
+          }
+        ],
+        "name": "aspect_ratio",
+        "description": "Video aspect ratio. Default: 16:9",
+        "required": false
+      }
+    ],
+    "name": "video",
+    "description": "Generate a video with Gemini Omni 1.2 Flash",
+    "type": 1
+  },
+  {
+    "options": [
+      {
+        "type": 3,
+        "name": "prompt",
+        "description": "Describe what the animated GIF should look like",
+        "required": true
+      },
+      {
+        "name": "reference",
+        "description": "Optional reference image to base the GIF on",
+        "required": false,
+        "type": 11
+      },
+      {
+        "max_value": 60,
+        "min_value": 2,
+        "type": 4,
+        "name": "frames",
+        "description": "Number of frames (2-60). Default: 25",
+        "required": false
+      },
+      {
+        "max_value": 20,
+        "min_value": 1,
+        "type": 4,
+        "name": "fps",
+        "description": "Frames per second (1-20). Default: 12",
+        "required": false
+      },
+      {
+        "max_value": 30,
+        "min_value": 0,
+        "type": 4,
+        "name": "loop_delay",
+        "description": "Pause at end for N frames before looping. Default: 0",
+        "required": false
+      }
+    ],
+    "name": "gif",
+    "description": "Generate an animated GIF",
+    "type": 1
+  }
+]

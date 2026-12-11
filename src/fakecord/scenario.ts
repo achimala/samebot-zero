@@ -1,8 +1,8 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { BrainScript } from "./brain";
-import { botEnv, startBot, stopBot, type BrainMode } from "./bot";
+import { startBot, stopBot, type BrainMode } from "./bot";
 import type { FakeChecks, FakeGitHubOptions } from "./github";
 import { buildReplayHtml } from "./replay";
 import { formatSummary, summarize, type TraceSummary } from "./summary";
@@ -125,9 +125,10 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     ...(scenario.github && { github: scenario.github }),
   });
   await fakecord.start();
+  await fakecord.startDb();
   fakecord.trace.record("scenario.start", { name: scenario.name, description: scenario.description, latency: scenario.latency ?? {} });
 
-  const brain: BrainMode = options.brain ?? (scenario.brain ? "scripted" : "real");
+  const brain: BrainMode = options.brain ?? "scripted";
   const botOptions = {
     brain,
     fakeDecisions: scenario.decisions !== undefined,
@@ -135,8 +136,7 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     ...(outDir && { logPath: join(outDir, "bot.log") }),
     ...(options.logLevel && { logLevel: options.logLevel }),
   };
-  // Each run starts with no self-fixes on record.
-  rmSync(String(botEnv(fakecord, botOptions).SELF_FIXES_FILE), { force: true });
+
   let bot = startBot(fakecord, botOptions);
   let exited = false;
   let restarting = false;

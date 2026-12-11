@@ -164,6 +164,7 @@ async function up(serveOnly: boolean) {
     ...(values.script && { brainScript: JSON.parse(readFileSync(values.script, "utf8")) as BrainScript }),
   });
   const url = await fakecord.start();
+  await fakecord.startDb();
   console.error(`fakecord listening on ${url} (REST ${url}/api, gateway ${url.replace("http", "ws")}/gateway)`);
   if (serveOnly) {
     console.error(`point a bot at it with SAMEBOT_TEST=1 DISCORD_API_URL=${url}/api`);

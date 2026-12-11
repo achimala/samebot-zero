@@ -7,3 +7,4 @@ supabase/.temp
 brain-outputs
 .fakecord
 fakecord-out
+/target/
