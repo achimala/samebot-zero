@@ -386,23 +386,23 @@ export class Brain {
       return null;
     }
     for (const secret of wanted) {
-      const auth = {
+      const settings = {
         type: "environment_variable" as const,
-        secret_name: secret.name,
         secret_value: secret.value,
         networking: { type: "limited" as const, allowed_hosts: secret.hosts },
         injection_location: { header: true, body: false },
       };
       const credentialId = existing.get(secret.name);
       if (credentialId) {
+        // An update can't rename the secret: the API rejects secret_name here.
         await this.client.beta.vaults.credentials.update(credentialId, {
           vault_id: vault.id,
-          auth,
+          auth: settings,
         });
       } else {
         await this.client.beta.vaults.credentials.create(vault.id, {
           display_name: secret.name,
-          auth,
+          auth: { ...settings, secret_name: secret.name },
         });
       }
     }
