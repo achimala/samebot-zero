@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { basename } from "node:path";
+import { BRAIN_MODEL } from "../brain/config";
 import type { Trace } from "./trace";
 
 /**
@@ -38,6 +39,8 @@ interface Session {
   events: Array<Record<string, unknown>>;
   pendingTools: Map<string, (result: string) => void>;
   files: Array<{ id: string; filename: string; data: Buffer }>;
+  metadata: Record<string, string>;
+  archived: boolean;
 }
 
 interface Request {
@@ -144,9 +147,25 @@ export class ScriptedBrain {
         events: [],
         pendingTools: new Map(),
         files: [],
+        metadata: (body.metadata ?? {}) as Record<string, string>,
+        archived: false,
       };
       this.sessions.set(session.id, session);
       this.trace.record("brain.session", { sessionId: session.id, title: session.title, budget: body.budget, resources: body.resources, vaults: body.vault_ids });
+      return send(this.sessionPayload(session));
+    }
+    if (method === "POST" && (match = /^\/v1\/sessions\/([^/]+)(\/archive)?$/.exec(path))) {
+      const session = this.sessions.get(match[1] ?? "");
+      if (!session) {
+        return send({ type: "error", error: { type: "not_found_error", message: "no such session" } }, 404);
+      }
+      if (match[2]) {
+        session.archived = true;
+      } else {
+        const body = json();
+        Object.assign(session.metadata, body.metadata ?? {});
+        this.trace.record("brain.session_update", { sessionId: session.id, update: body });
+      }
       return send(this.sessionPayload(session));
     }
     if (method === "GET" && (match = /^\/v1\/sessions\/([^/]+)$/.exec(path))) {
@@ -198,8 +217,10 @@ export class ScriptedBrain {
       type: "session",
       title: session.title,
       status: "idle",
-      archived_at: null,
+      archived_at: session.archived ? new Date().toISOString() : null,
       created_at: new Date().toISOString(),
+      metadata: session.metadata,
+      agent: { type: "agent", model: { id: BRAIN_MODEL } },
       budget: null,
     };
   }
@@ -210,6 +231,10 @@ export class ScriptedBrain {
       const text = content.map((block) => block.text ?? "").join("");
       this.trace.record("brain.tool_result", { sessionId: session.id, toolUseId: event.custom_tool_use_id, result: text });
       session.pendingTools.get(String(event.custom_tool_use_id))?.(text);
+      return;
+    }
+    if (event.type === "system.message") {
+      this.trace.record("brain.system", { sessionId: session.id, chars: JSON.stringify(event.content ?? []).length });
       return;
     }
     if (event.type !== "user.message") {
