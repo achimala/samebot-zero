@@ -1,0 +1,88 @@
+{
+  "name": "reply-signal",
+  "description": "alice uses Discord reply (ping off) on samebot's answer, without saying 'samebot', after bob said something in between. samebot should answer the reply.",
+  "decisions": {
+    "should_respond": 0
+  },
+  "brain": {
+    "replies": [
+      {
+        "match": "why is PENG",
+        "steps": [
+          {
+            "delay": 800
+          },
+          {
+            "say": "because penguins don't go bankrupt. reply received."
+          }
+        ]
+      },
+      {
+        "match": "ticker",
+        "steps": [
+          {
+            "delay": 800
+          },
+          {
+            "say": "PENG. it's the sensible one."
+          }
+        ]
+      },
+      {
+        "steps": [
+          {
+            "delay": 500
+          },
+          {
+            "say": "no."
+          }
+        ]
+      }
+    ]
+  },
+  "channel": "general",
+  "as": "alice",
+  "steps": [
+    {
+      "say": "samebot which ticker should i buy",
+      "as": "alice"
+    },
+    {
+      "waitIdle": true
+    },
+    {
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "PENG"
+        }
+      }
+    },
+    {
+      "say": "lol",
+      "as": "bob"
+    },
+    {
+      "waitIdle": true
+    },
+    {
+      "mark": "alice replies to samebot's message (Discord reply, ping off), no 'samebot' in text"
+    },
+    {
+      "say": "ok why is PENG sensible",
+      "as": "alice",
+      "replyTo": "last-bot"
+    },
+    {
+      "waitIdle": true
+    },
+    {
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "reply received"
+        }
+      }
+    }
+  ]
+}

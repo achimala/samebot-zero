@@ -1,0 +1,80 @@
+{
+  "scenario": "reply-signal",
+  "passed": false,
+  "expectations": [
+    {
+      "step": 2,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "PENG"
+        }
+      },
+      "passed": true,
+      "detail": "found 1580827178713481247: PENG. it's the sensible one."
+    },
+    {
+      "step": 8,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "reply received"
+        }
+      },
+      "passed": false,
+      "detail": "no such message"
+    }
+  ],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "/workspace/samebot-zero/fakecord-out/reply-signal/before/trace.jsonl",
+  "summary": {
+    "scenario": "reply-signal",
+    "durationMs": 9773,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1580827178713481247",
+        "channelId": "1100000000000000003",
+        "t": 3645,
+        "text": "PENG. it's the sensible one.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 3,
+    "typingRequests": [
+      {
+        "channelId": "1100000000000000003",
+        "sent": 2837,
+        "landed": 2837
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 2837,
+        "end": 3644,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [],
+    "expectations": [
+      {
+        "passed": true,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"PENG\"}} (found 1580827178713481247: PENG. it's the sensible one.)"
+      },
+      {
+        "passed": false,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"reply received\"}} (no such message)"
+      }
+    ]
+  },
+  "summaryText": "scenario reply-signal: 9.77s, 3 user messages, 1 samebot messages, 1 typing requests\nsamebot message 1 at 3.65s \"PENG. it's the sensible one.\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 1 messages\n✓ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"PENG\"}} (found 1580827178713481247: PENG. it's the sensible one.)\n✗ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"reply received\"}} (no such message)",
+  "replayPath": "/workspace/samebot-zero/fakecord-out/reply-signal/before/replay.html"
+}

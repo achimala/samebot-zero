@@ -1,0 +1,81 @@
+{"t":5,"at":1796969080319,"kind":"channel.create","channel":{"id":"1100000000000000003","type":0,"name":"general","guild_id":"1100000000000000002","position":0,"parent_id":null,"permission_overwrites":[],"nsfw":false,"topic":null,"last_message_id":null,"rate_limit_per_user":0}}
+{"t":5,"at":1796969080319,"kind":"fakecord.start","url":"http://127.0.0.1:46689","latency":{},"botId":"1100000000000000001","guildId":"1100000000000000002","mainChannelId":"1100000000000000003"}
+{"t":5,"at":1796969080319,"kind":"scenario.start","name":"reply-signal","description":"alice uses Discord reply (ping off) on samebot's answer, without saying 'samebot', after bob said something in between. samebot should answer the reply.","latency":{}}
+{"t":682,"at":1796969080996,"kind":"bot.log","level":30,"msg":"[dotenv@17.2.3] injecting env (0) from .env -- tip: 🔐 prevent committing .env to code: https://dotenvx.com/precommit"}
+{"t":1244,"at":1796969081558,"kind":"bot.log","level":40,"msg":"Test mode: fake Discord, no deployment lock, no Honcho","data":{"discordApiUrl":"http://127.0.0.1:46689/api"}}
+{"t":1292,"at":1796969081606,"kind":"rest","method":"GET","path":"/gateway/bot","route":"gateway","status":200,"latencyMs":0,"sentAt":1291,"ms":1}
+{"t":1316,"at":1796969081630,"kind":"gateway.connect"}
+{"t":1324,"at":1796969081638,"kind":"gateway","dir":"in","op":2,"event":"IDENTIFY"}
+{"t":1324,"at":1796969081638,"kind":"gateway","dir":"out","op":0,"event":"READY","s":1}
+{"t":1325,"at":1796969081639,"kind":"gateway","dir":"out","op":0,"event":"GUILD_CREATE","s":2}
+{"t":1343,"at":1796969081657,"kind":"bot.log","level":30,"msg":"Scheduled next image of the day","data":{"delayMs":35718356}}
+{"t":1344,"at":1796969081658,"kind":"rest","method":"GET","path":"/guilds/1100000000000000002/emojis","route":"emojis","status":200,"latencyMs":0,"sentAt":1344,"ms":0}
+{"t":1345,"at":1796969081659,"kind":"bot.log","level":30,"msg":"Discord connected","data":{"bot":"samebot"}}
+{"t":1348,"at":1796969081662,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":1348,"ms":0}
+{"t":1349,"at":1796969081663,"kind":"bot.log","level":30,"msg":"Fetched custom emoji from all guilds","data":{"count":0}}
+{"t":1350,"at":1796969081664,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":1350,"ms":0}
+{"t":1351,"at":1796969081665,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":1352,"at":1796969081666,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":1352,"ms":0}
+{"t":1353,"at":1796969081667,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":2429,"at":1796969082743,"kind":"scenario.ready"}
+{"t":2429,"at":1796969082743,"kind":"scenario.step","index":0,"label":"alice: samebot which ticker should i buy","step":{"say":"samebot which ticker should i buy","as":"alice"}}
+{"t":2430,"at":1796969082744,"kind":"user.say","channelId":"1100000000000000003","user":"alice","content":"samebot which ticker should i buy"}
+{"t":2430,"at":1796969082744,"kind":"message.create","message":{"id":"1580827652627890206","channelId":"1100000000000000003","author":{"id":"1580827652623695901","name":"alice","bot":false},"content":"samebot which ticker should i buy","display":"samebot which ticker should i buy","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":2430,"at":1796969082744,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":3}
+{"t":2430,"at":1796969082744,"kind":"scenario.step","index":1,"label":"wait until idle","step":{"waitIdle":true}}
+{"t":2434,"at":1796969082748,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":2434,"ms":0}
+{"t":2482,"at":1796969082796,"kind":"bot.log","level":30,"msg":"Created brain agent","data":{"agentId":"agents_fake000003"}}
+{"t":2497,"at":1796969082811,"kind":"brain.session","sessionId":"sesn_fake000012","title":"samebot-brain-test: #general","budget":{"type":"limit","max_list_cost":{"amount":"2500","currency":"USD"}},"resources":[{"type":"memory_store","memory_store_id":"memory_stores_fake000009","access":"read_write","instructions":"samebot's long-term memory, shared across all channels. Keep notes small, one topic per file."}]}
+{"t":2502,"at":1796969082816,"kind":"bot.log","level":30,"msg":"Created brain session","data":{"sessionId":"sesn_fake000012","channelKey":"1100000000000000003"}}
+{"t":2507,"at":1796969082821,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":2507,"at":1796969082821,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1796969092821}
+{"t":2507,"at":1796969082821,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":4}
+{"t":2507,"at":1796969082821,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":0,"sentAt":2507,"ms":0}
+{"t":2508,"at":1796969082822,"kind":"brain.input","sessionId":"sesn_fake000012","text":"(new session for this channel: your sandbox starts empty. if something was going on here before, your notes in /mnt/memory/samebot-brain-test/ say what.)\n(samebot restarted; some of these you may have seen already.)\n#general, messages since you last looked:\n[msg 1580827652627890206] [just now] alice: samebot which ticker should i buy\n→ reply to this"}
+{"t":2508,"at":1796969082822,"kind":"brain.system","sessionId":"sesn_fake000012","chars":4437}
+{"t":2509,"at":1796969082823,"kind":"brain.event","sessionId":"sesn_fake000012","type":"session.status_running"}
+{"t":2510,"at":1796969082824,"kind":"bot.log","level":30,"msg":"Sent instructions to brain session","data":{"sessionId":"sesn_fake000012","version":"67c5ad990057","updates":0}}
+{"t":2510,"at":1796969082824,"kind":"brain.session_update","sessionId":"sesn_fake000012","update":{"metadata":{"samebot_instructions":"67c5ad990057","samebot_updates":"0"}}}
+{"t":3310,"at":1796969083624,"kind":"brain.say","sessionId":"sesn_fake000012","text":"PENG. it's the sensible one."}
+{"t":3310,"at":1796969083624,"kind":"brain.event","sessionId":"sesn_fake000012","type":"agent.message"}
+{"t":3310,"at":1796969083624,"kind":"brain.event","sessionId":"sesn_fake000012","type":"session.status_idle"}
+{"t":3314,"at":1796969083628,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":3314,"at":1796969083628,"kind":"message.create","message":{"id":"1580827656335654943","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"PENG. it's the sensible one.","display":"PENG. it's the sensible one.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":3314,"at":1796969083628,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":5}
+{"t":3314,"at":1796969083628,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":3313,"ms":1}
+{"t":4839,"at":1796969085153,"kind":"scenario.step","index":2,"label":"expect {\"message\":{\"from\":\"samebot\",\"contains\":\"PENG\"}}","step":{"expect":{"message":{"from":"samebot","contains":"PENG"}}}}
+{"t":4840,"at":1796969085154,"kind":"scenario.expect","index":2,"expect":{"message":{"from":"samebot","contains":"PENG"}},"passed":true,"detail":"found 1580827656335654943: PENG. it's the sensible one."}
+{"t":4840,"at":1796969085154,"kind":"scenario.step","index":3,"label":"bob: lol","step":{"say":"lol","as":"bob"}}
+{"t":4840,"at":1796969085154,"kind":"user.say","channelId":"1100000000000000003","user":"bob","content":"lol"}
+{"t":4840,"at":1796969085154,"kind":"message.create","message":{"id":"1580827662736162849","channelId":"1100000000000000003","author":{"id":"1580827662736162848","name":"bob","bot":false},"content":"lol","display":"lol","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":4840,"at":1796969085154,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":6}
+{"t":4840,"at":1796969085154,"kind":"scenario.step","index":4,"label":"wait until idle","step":{"waitIdle":true}}
+{"t":4846,"at":1796969085160,"kind":"decisions","answers":{"should_respond":{"type":"noul","noul":0}}}
+{"t":4849,"at":1796969085163,"kind":"bot.log","level":30,"msg":"Follow-up response decision","data":{"probability":0,"messageId":"1580827662736162849"}}
+{"t":7858,"at":1796969088172,"kind":"scenario.step","index":5,"label":"alice replies to samebot's message (Discord reply, ping off), no 'samebot' in text","step":{"mark":"alice replies to samebot's message (Discord reply, ping off), no 'samebot' in text"}}
+{"t":7858,"at":1796969088172,"kind":"scenario.step","index":6,"label":"alice (reply to last-bot): ok why is PENG sensible","step":{"say":"ok why is PENG sensible","as":"alice","replyTo":"last-bot"}}
+{"t":7858,"at":1796969088172,"kind":"user.say","channelId":"1100000000000000003","user":"alice","content":"ok why is PENG sensible","replyTo":"1580827656335654943"}
+{"t":7859,"at":1796969088173,"kind":"message.create","message":{"id":"1580827675394572322","channelId":"1100000000000000003","author":{"id":"1580827652623695901","name":"alice","bot":false},"content":"ok why is PENG sensible","display":"ok why is PENG sensible","attachments":[],"embeds":[],"components":[],"replyTo":"1580827656335654943","edited":false}}
+{"t":7859,"at":1796969088173,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":7}
+{"t":7859,"at":1796969088173,"kind":"scenario.step","index":7,"label":"wait until idle","step":{"waitIdle":true}}
+{"t":7862,"at":1796969088176,"kind":"bot.log","level":30,"msg":"Responding: message is a reply to samebot","data":{"messageId":"1580827675394572322"}}
+{"t":7863,"at":1796969088177,"kind":"brain.input","sessionId":"sesn_fake000012","text":"#general, messages since you last looked:\n[msg 1580827662736162849] [just now] bob: lol\n[msg 1580827675394572322] [just now] alice: ok why is PENG sensible\n→ reply to this"}
+{"t":7863,"at":1796969088177,"kind":"brain.event","sessionId":"sesn_fake000012","type":"session.status_running"}
+{"t":7864,"at":1796969088178,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":7864,"at":1796969088178,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1796969098178}
+{"t":7864,"at":1796969088178,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":8}
+{"t":7864,"at":1796969088178,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":0,"sentAt":7864,"ms":0}
+{"t":8664,"at":1796969088978,"kind":"brain.say","sessionId":"sesn_fake000012","text":"because penguins don't go bankrupt. reply received."}
+{"t":8664,"at":1796969088978,"kind":"brain.event","sessionId":"sesn_fake000012","type":"agent.message"}
+{"t":8664,"at":1796969088978,"kind":"brain.event","sessionId":"sesn_fake000012","type":"session.status_idle"}
+{"t":8667,"at":1796969088981,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":8667,"at":1796969088981,"kind":"message.create","message":{"id":"1580827678787764259","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"because penguins don't go bankrupt. reply received.","display":"because penguins don't go bankrupt. reply received.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":8667,"at":1796969088981,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":9}
+{"t":8668,"at":1796969088982,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":8667,"ms":1}
+{"t":10267,"at":1796969090581,"kind":"scenario.step","index":8,"label":"expect {\"message\":{\"from\":\"samebot\",\"contains\":\"reply received\"}}","step":{"expect":{"message":{"from":"samebot","contains":"reply received"}}}}
+{"t":10268,"at":1796969090582,"kind":"scenario.expect","index":8,"expect":{"message":{"from":"samebot","contains":"reply received"}},"passed":true,"detail":"found 1580827678787764259: because penguins don't go bankrupt. reply received."}
+{"t":10268,"at":1796969090582,"kind":"scenario.end"}
+{"t":10300,"at":1796969090614,"kind":"bot.log","level":30,"msg":"Shutting down Samebot","data":{"signal":"SIGTERM"}}
+{"t":10305,"at":1796969090619,"kind":"gateway.close","code":1000}
+{"t":10326,"at":1796969090640,"kind":"bot.exit","code":0,"signal":null}
+{"t":10327,"at":1796969090641,"kind":"fakecord.stop"}

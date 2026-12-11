@@ -1,0 +1,7 @@
+scenario reply-signal: 10.33s, 3 user messages, 2 samebot messages, 2 typing requests
+samebot message 1 at 3.31s "PENG. it's the sensible one.": typing visible 0.00s after it ✓
+samebot message 2 at 8.67s "because penguins don't go bankrupt. reply received": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 2 messages
+✓ expect {"message":{"from":"samebot","contains":"PENG"}} (found 1580827656335654943: PENG. it's the sensible one.)
+✓ expect {"message":{"from":"samebot","contains":"reply received"}} (found 1580827678787764259: because penguins don't go bankrupt. reply received.)
