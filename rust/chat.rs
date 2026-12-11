@@ -6,12 +6,23 @@ impl Bot {
         let name = s(&v["author"], "username");
         let text = s(v, "content");
         let replied = s(&v["referenced_message"]["author"], "id") == self.discord.id;
-        let trigger = format!("[msg {id}] [now] {name}: {text}\n→ reply to this");
+        let reference = &v["referenced_message"];
+        let quote = if reference.is_object() {
+            format!(
+                "Reply to {}: {}\n",
+                s(&reference["author"], "username"),
+                clip(s(reference, "content"), 800)
+            )
+        } else {
+            String::new()
+        };
+        let trigger = format!("{quote}[msg {id}] [now] {name}: {text}\n→ reply to this");
         self.record(id, ch, name, text).await?;
         if !s(v, "guild_id").is_empty()
             && !text.to_lowercase().contains("samebot")
             && !text.contains(&format!("<@{}>", self.discord.id))
             && !replied
+            && !self.participate(id, ch, text).await?
         {
             return Ok(());
         }
@@ -44,7 +55,7 @@ impl Bot {
             }
             let chunk = &rest[..end];
             let nonce = format!("{id}-{index}");
-            let post=self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),json!({"content":chunk,"allowed_mentions":{"parse":[]},"nonce":nonce,"enforce_nonce":true})).await?;
+            let post=self.once(&format!("reply-{nonce}"),self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),json!({"content":chunk,"allowed_mentions":{"parse":[]},"nonce":nonce,"enforce_nonce":true}))).await?;
             self.record(s(&post, "id"), ch, "samebot", chunk).await?;
             rest = rest[end..].trim_start();
             index += 1;
@@ -52,41 +63,60 @@ impl Bot {
         Ok(())
     }
     async fn turn(&self, id: &str, ch: &str, trigger: &str, _v: &Value) -> Result<String> {
-        let history:Vec<String>=sqlx::query_scalar("select author||': '||body from (select * from samebot.chat where channel=$1 and id<>$2 order by seq desc limit 40) t order by seq").bind(ch).bind(id).fetch_all(&self.db).await?;
-        let mut items = vec![
-            json!({"role":"developer","content":include_str!("persona.md")}),
-            json!({"role":"user","content":format!("{}\n{}",history.join("\n"),trigger)}),
-        ];
+        let saved: Option<Value> =
+            sqlx::query_scalar("select items from samebot.turns where id=$1")
+                .bind(id)
+                .fetch_optional(&self.db)
+                .await?;
+        let mut items: Vec<Value> = match saved {
+            Some(v) => serde_json::from_value(v)?,
+            None => self.context(ch, id, trigger, _v).await?,
+        };
         let mut prev: Option<(String, usize)> = None;
-        for _ in 0..8 {
-            let req = json!({"input":items,"max_output_tokens":4096,"tools":[{"type":"function","name":"react","description":"React to the triggering message","parameters":{"type":"object","properties":{"emoji":{"type":"string"}},"required":["emoji"],"additionalProperties":false},"strict":true}]});
+        for step in 0..9 {
+            let start = items.len();
+            let mut calls = vec![];
+            for item in items
+                .iter()
+                .rev()
+                .take_while(|x| x["role"] != "user" && x["type"] != "function_call_output")
+            {
+                if item["type"] == "function_call" {
+                    calls.push(item.clone())
+                }
+            }
+            if calls.is_empty() && items.last().is_some_and(|i| i["role"] == "assistant") {
+                return Ok(model::text(&json!({"output":[items.last()]})));
+            }
+            for call in calls.iter().rev() {
+                let key = format!("{id}-{}", s(call, "call_id"));
+                let output = match self.once(&key, self.tool(ch, id, call)).await {
+                    Ok(value) => value.to_string(),
+                    Err(e) => {
+                        log(
+                            40,
+                            "tool failed",
+                            json!({"tool":call["name"],"error":e.to_string()}),
+                        );
+                        "Tool failed or was interrupted. Do not retry automatically.".into()
+                    }
+                };
+                items.push(json!({"type":"function_call_output","call_id":call["call_id"],"output":output}));
+            }
+            ensure!(step < 8, "turn limit");
+            let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":crate::tools::definitions()});
             let r = self
                 .response(
                     ch,
                     id,
                     req,
-                    prev.as_ref().map(|(p, i)| (p.as_str(), &items[*i..])),
+                    prev.as_ref().map(|(p, _)| (p.as_str(), &items[start..])),
                 )
                 .await?;
             let output = r["output"].as_array().context("missing output")?;
             items.extend(output.clone());
-            let start = items.len();
-            for call in output.iter().filter(|c| c["type"] == "function_call") {
-                let args: Value = serde_json::from_str(s(call, "arguments"))?;
-                ensure!(call["name"] == "react");
-                self.discord
-                    .api(
-                        Method::PUT,
-                        &format!(
-                            "/channels/{ch}/messages/{id}/reactions/{}/@me",
-                            s(&args, "emoji")
-                        ),
-                        Value::Null,
-                    )
-                    .await?;
-                items.push(json!({"type":"function_call_output","call_id":call["call_id"],"output":"done"}));
-            }
-            if items.len() == start {
+            sqlx::query("insert into samebot.turns values($1,$2) on conflict(id) do update set items=excluded.items").bind(id).bind(json!(items)).execute(&self.db).await?;
+            if !output.iter().any(|i| i["type"] == "function_call") {
                 return Ok(model::text(&r));
             }
             prev = Some((s(&r, "id").into(), start));

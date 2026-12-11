@@ -34,3 +34,10 @@ create table if not exists samebot.jobs (
 create table if not exists samebot.assets (
  id text primary key, data jsonb not null, created timestamptz not null default now()
 );
+create table if not exists public.scrapbook_memories(
+ id uuid primary key default gen_random_uuid(), key_message text not null, author text not null,
+ context jsonb not null default '[]', created_at timestamptz not null default now()
+);
+create table if not exists samebot.summaries(
+ channel text primary key, through bigint not null, body text not null
+);

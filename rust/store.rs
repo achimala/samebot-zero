@@ -81,3 +81,35 @@ impl Bot {
         }
     }
 }
+
+impl Bot {
+    // Reserve before executing a non-repeatable action. A missing result after
+    // restart is ambiguous, so surface it instead of issuing a second request.
+    pub async fn once<F>(&self, key: &str, action: F) -> Result<Value>
+    where
+        F: std::future::Future<Output = Result<Value>>,
+    {
+        let inserted =
+            sqlx::query("insert into samebot.actions(id) values($1) on conflict do nothing")
+                .bind(key)
+                .execute(&self.db)
+                .await?
+                .rows_affected();
+        if inserted == 0 {
+            return sqlx::query_scalar::<_, Option<Value>>(
+                "select result from samebot.actions where id=$1",
+            )
+            .bind(key)
+            .fetch_one(&self.db)
+            .await?
+            .context("previous action interrupted, check before retry");
+        }
+        let result = action.await?;
+        sqlx::query("update samebot.actions set result=$2 where id=$1")
+            .bind(key)
+            .bind(&result)
+            .execute(&self.db)
+            .await?;
+        Ok(result)
+    }
+}

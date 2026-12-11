@@ -1,7 +1,10 @@
 mod chat;
+mod decisions;
 mod discord;
+mod memory;
 mod model;
 mod store;
+mod tools;
 use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
