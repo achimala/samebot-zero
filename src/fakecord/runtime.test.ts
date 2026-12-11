@@ -87,6 +87,24 @@ describe.sequential("Rust worker", () => {
     expect(server.trace.events.find((e) => e.kind === "gemini")?.references).toBe(1);
   });
 
+  it("captions only private Edit form submissions, never an already visible chat request", async () => {
+    const images = () => server.read("general").filter((m) => m.attachments.some((a) => a.filename === "samebot.jpg"));
+    const start = images().length;
+    server.slash("general", "alice", "img", { prompt: "a sunset" });
+    await until(() => images().length === start + 1);
+    server.click("general", "alice", images().at(-1)!.id, "image:edit");
+    await until(() => server.trace.events.some((e) => e.kind === "interaction.modal"));
+    server.editImage("general", "alice", "Make the sky blue");
+    await until(() => images().length === start + 2);
+    server.brain.setScript({
+      replies: [{ steps: [{ tool: "generate_media", input: { kind: "img", prompt: "add stars" } }, { say: "done" }] }],
+    });
+    server.say("general", "alice", "Samebot, add three stars", [], images().at(-1)!.id);
+    await until(() => images().length === start + 3);
+    expect(images().slice(start).map((m) => m.content)).toEqual(["", "Make the sky blue", ""]);
+    expect(server.trace.events.filter((e) => e.kind === "gemini").at(-1)?.references).toBe(1);
+  });
+
   it("allows only the owner to start and merge a reviewed fix with passing checks", async () => {
     server.say("general", "eve", "@samebot fix: example");
     await until(() => says("general", "only the owner"));
