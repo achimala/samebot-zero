@@ -42,6 +42,8 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
     MAIN_CHANNEL_ID: DEFAULT_IDS.mainChannelId,
     SAMEBOT_OWNER_ID: fakecord.discord.user("anshu").id,
     SUPABASE_DB_CONNECTION_URI: fakecord.db.url,
+    SUPABASE_URL: fakecord.url + "/supabase",
+    SUPABASE_SERVICE_ROLE_KEY: "fakecord",
     GITHUB_TOKEN: "fakecord",
     OPENAI_API_KEY: options.brain === "real" ? keys.openai : "fakecord",
     OPENROUTER_API_KEY: "fakecord",

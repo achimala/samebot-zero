@@ -63,6 +63,7 @@ export class Fakecord {
   private inFlight = 0;
   url = "";
   private decisions: Record<string, number>;
+  private references = new Map<string, Buffer>();
   private latency: Record<string, number>;
   unknownRoutes: string[] = [];
 
@@ -271,6 +272,15 @@ export class Fakecord {
         name: command.name,
         type: 1,
         guild_id: this.discord.guildId,
+        resolved: {
+          attachments: Object.fromEntries(
+            this.discord
+              .channelMessages(channel.id)
+              .flatMap((m) => m.attachments)
+              .filter((file) => Object.values(options).includes(file.id))
+              .map((file) => [file.id, file]),
+          ),
+        },
         options: Object.entries(options).map(([key, value]) => {
           const type = defined.find((option) => option.name === key)?.type ?? 3;
           return {
@@ -402,6 +412,7 @@ export class Fakecord {
       } else if (path === "/interactions") {
         const {
           response_format: { type },
+          input,
         } = JSON.parse(body.toString());
         const format =
           type === "video"
@@ -417,7 +428,10 @@ export class Fakecord {
           ...format,
           "pipe:1",
         ]).toString("base64");
-        this.trace.record("gemini", { type });
+        this.trace.record("gemini", {
+          type,
+          references: input.filter((p: { type: string }) => p.type === "image").length,
+        });
         json(response, 200, { status: "completed", steps: [{ type: "model_output", content: [{ type, data }] }] });
       } else if (path.startsWith("/v1/agents/sessions")) {
         this.trace.record("agent", { path });
@@ -463,10 +477,23 @@ export class Fakecord {
         this.answerRender(path.slice("/render/v1".length), url.searchParams, response);
       } else if (path === "/decisions") {
         this.answerDecisions(body, response);
-      } else if (path.startsWith("/supabase/")) {
-        // Empty storage and tables: no reference images, no scrapbook.
-        this.trace.record("supabase", { method: request.method, path });
-        json(response, 200, []);
+      } else if (path.startsWith("/supabase/storage/v1/object/")) {
+        const key = decodeURIComponent(path.slice("/supabase/storage/v1/object/".length));
+        if (key === "list/reference-images") {
+          const { prefix } = JSON.parse(body.toString());
+          const files = [...this.references.keys()].map((k) => k.split("/"));
+          const rows = prefix
+            ? files.filter((parts) => parts[1] === prefix).map((parts) => ({ name: parts[2], id: "file" }))
+            : [...new Set(files.map((parts) => parts[1]))].map((name) => ({ name, id: null }));
+          json(response, 200, rows);
+        } else if (request.method === "POST") {
+          this.references.set(key, body);
+          json(response, 200, { Key: key });
+        } else if (this.references.has(key)) {
+          response.end(this.references.get(key));
+        } else {
+          json(response, 404, { message: "No such reference" });
+        }
       } else {
         this.unknown("other", request.method ?? "GET", path);
         json(response, 404, { message: "fakecord: unknown route" });

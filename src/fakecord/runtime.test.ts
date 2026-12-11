@@ -74,6 +74,19 @@ describe.sequential("Rust worker", () => {
     expect(server.trace.events.some((e) => e.kind === "brain.request" && e.http)).toBe(true);
   });
 
+  it("uploads a reference from a slash command and includes it in a matching image request", async () => {
+    const data = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const m = server.say("general", "alice", "photos", [{ name: "bird.png", contentType: "image/png", data }]);
+    server.slash("general", "alice", "rememberimage", { name: "bird", image: m.attachments[0]!.id });
+    await until(() => says("general", "remembered bird"));
+    server.slash("general", "alice", "img", { prompt: "a tiny bird" });
+    await until(() => server.read("general").some((m) => m.attachments.some((a) => a.filename === "samebot.jpg")));
+    expect(server.trace.events.find((e) => e.kind === "gemini")?.references).toBe(1);
+  });
+
   it("allows only the owner to start and merge a reviewed fix with passing checks", async () => {
     server.say("general", "eve", "@samebot fix: example");
     await until(() => says("general", "only the owner"));

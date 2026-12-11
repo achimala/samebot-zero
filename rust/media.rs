@@ -94,9 +94,6 @@ impl Bot {
             .header("apikey", key))
     }
     async fn references(&self, prompt: &str) -> Result<Vec<Value>> {
-        if self.test {
-            return Ok(vec![]);
-        }
         // Metadata and bytes stay in the existing private Storage bucket.
         let list = |prefix: &str| -> Result<_> {
             Ok(self
