@@ -9,12 +9,25 @@ impl Bot {
     pub async fn command(&self, id: &str, ch: &str, v: &Value) -> Result<bool> {
         let text = s(v, "content");
         let actor = s(&v["author"], "id");
+        const FEEDBACK: &str = "select id, task, pr from samebot.jobs
+            where thread=$1 and status='feedback' and updated>now()-interval '10 minutes'
+            order by updated desc limit 1";
         if self.is_owner(actor)
-            && let Some((old,task,pr))=sqlx::query_as::<_,(String,String,i32)>("select id,task,pr from samebot.jobs where thread=$1 and status='feedback' and updated>now()-interval '10 minutes' order by updated desc limit 1").bind(ch).fetch_optional(&self.db).await?{
- self.enqueue(id,ch,ch,&format!("{task}\nReplace PR #{pr} with a new PR from main including this feedback: {text}"),true).await?;
- sqlx::query("update samebot.jobs set status='superseded' where id=$1").bind(old).execute(&self.db).await?;
- return Ok(true)
- }
+            && let Some((old, task, pr)) = sqlx::query_as::<_, (String, String, i32)>(FEEDBACK)
+                .bind(ch)
+                .fetch_optional(&self.db)
+                .await?
+        {
+            let request = format!(
+                "{task}\nReplace PR #{pr} with a new PR from main including this feedback: {text}"
+            );
+            self.enqueue(id, ch, ch, &request, true).await?;
+            sqlx::query("update samebot.jobs set status='superseded' where id=$1")
+                .bind(old)
+                .execute(&self.db)
+                .await?;
+            return Ok(true);
+        }
         let mention = format!("<@{}>", self.discord.id);
         let Some(cmd) = text
             .trim()
@@ -107,6 +120,7 @@ impl Bot {
             .await?)
     }
     async fn start_job(&self, id: &str, task: &str, code: bool) -> Result<()> {
+        self.check_budget().await?;
         let mut env = json!({"type":"openai_hosted","network":{"access":"disabled"},"container_size":"small"});
         let mut parent = None;
         let mut agent = json!({"model":"gpt-6.3-astra","tools":[{"type":"web_search"}],"instructions":"Research the question. Return a concise answer with citations. Write requested files to /workspace/outputs."});
@@ -136,7 +150,18 @@ impl Bot {
         } else {
             200
         };
-        let session=self.agents(Method::POST,"")?.json(&json!({"environment":env,"agent":agent,"input":task,"spend_control":{"limit":cap},"metadata":{"samebot_job":id}})).send().await?.error_for_status()?.json::<Value>().await?;
+        let body = json!({
+            "environment":env, "agent":agent, "input":task,
+            "spend_control":{"limit":cap}, "metadata":{"samebot_job":id}
+        });
+        let session = self
+            .agents(Method::POST, "")?
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await?;
         let session_id = session["id"].as_str().context("missing session id")?;
         sqlx::query(
             "update samebot.jobs set status='running',session=$2,sha=$3,updated=now() where id=$1",
@@ -185,7 +210,29 @@ impl Bot {
         let id: &str = row.get("id");
         let ch: &str = row.get("thread");
         let code = row.get::<Option<String>, _>("branch").is_some();
-        let files = self.agent_get(&format!("/{session}/artifacts")).await?;
+        // Hosted artifacts can become visible a few seconds after the session goes idle.
+        let path = format!("/{session}/artifacts");
+        let mut files = self.agent_get(&path).await?;
+        for _ in 0..if code { 6 } else { 2 } {
+            let listed = files["data"].as_array().context("missing artifact list")?;
+            let ready = if code {
+                ["before.html", "after.html", "change.json"]
+                    .iter()
+                    .all(|name| {
+                        listed
+                            .iter()
+                            .any(|item| s(item, "path") == format!("/workspace/outputs/{name}"))
+                    })
+            } else {
+                !listed.is_empty()
+            };
+            if ready {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(if self.test { 10 } else { 2000 })).await;
+            files = self.agent_get(&path).await?;
+        }
+        let mut evidence = std::collections::BTreeMap::new();
         let mut change = None;
         for item in files["data"].as_array().into_iter().flatten().take(8) {
             let name = s(item, "path").rsplit('/').next().unwrap_or("");
@@ -206,10 +253,27 @@ impl Bot {
             if code && name == "change.json" {
                 change = Some(serde_json::from_slice::<Value>(&bytes)?);
             } else {
-                self.discord.file(ch, name, bytes.to_vec(), "").await?;
+                let message = self.discord.file(ch, name, bytes.to_vec(), "").await?;
+                if code {
+                    evidence.insert(
+                        name,
+                        format!(
+                            "[{name}](https://discord.com/channels/{}/{ch}/{})",
+                            self.guild,
+                            s(&message, "id")
+                        ),
+                    );
+                }
             }
         }
-        if let Some(change) = change {
+        if let Some(mut change) = change {
+            ensure!(evidence.len() == 2, "both fakecord recordings are required");
+            change["summary"] = json!(format!(
+                "{}\n\nFakecord recordings in Discord · {} · {}",
+                s(&change, "summary"),
+                evidence["before.html"],
+                evidence["after.html"]
+            ));
             let pull = self.publish(id, row.get("sha"), &change).await?;
             self.track_pull(id, ch, &pull).await?;
         } else {
@@ -220,8 +284,12 @@ impl Bot {
                 .iter()
                 .find(|v| v["role"] == "assistant" && v["phase"] != "commentary")
                 .context("no final result")?;
-            self.say(id, ch, &model::text(&json!({"output":[last]})))
-                .await?;
+            self.say(
+                &format!("j{id}"),
+                ch,
+                &model::text(&json!({"output":[last]})),
+            )
+            .await?;
             self.set_job(id, if code { "blocked" } else { "done" })
                 .await?;
         }
@@ -268,17 +336,28 @@ impl Bot {
         }
     }
     pub async fn jobs(self) {
+        const PENDING: &str = "select * from samebot.jobs where status in
+            ('queued','starting','running','publishing') order by created";
         loop {
-            match sqlx::query("select * from samebot.jobs where status in ('queued','starting','running','publishing') order by created").fetch_all(&self.db).await{
- Ok(rows)=>for row in rows{
- if let Err(e)=self.advance(&row).await{
- let id:&str=row.get("id");log(50,"job failed",json!({"id":id,"error":e.to_string()}));
- let _=self.set_job(id,"failed").await;
- let _=self.say(&format!("err{id}"),row.get("thread"),"job stopped. check the run and any open PR before retrying.").await;
- }
- },
- Err(e)=>log(50,"job queue unavailable",json!({"error":e.to_string()}))
- }
+            match sqlx::query(PENDING).fetch_all(&self.db).await {
+                Ok(rows) => {
+                    for row in rows {
+                        if let Err(e) = self.advance(&row).await {
+                            let id: &str = row.get("id");
+                            log(50, "job failed", json!({"id":id,"error":e.to_string()}));
+                            let _ = self.set_job(id, "failed").await;
+                            let _ = self
+                                .say(
+                                    &format!("e{id}"),
+                                    row.get("thread"),
+                                    "job stopped. check the run and any open PR before retrying.",
+                                )
+                                .await;
+                        }
+                    }
+                }
+                Err(e) => log(50, "job queue unavailable", json!({"error":e.to_string()})),
+            }
             tokio::time::sleep(Duration::from_millis(if self.test { 200 } else { 5000 })).await;
         }
     }

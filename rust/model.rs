@@ -76,23 +76,21 @@ impl Model {
                     .await??;
             }
             tokio::select! {
-            message=rx.recv()=>{send=Some(message.context("shutdown")?);}
-            frame=ws.next()=>{
-            let frame=frame.context("socket ended")??;
-            if frame.is_close(){return Ok(())}
-            if !frame.is_text(){continue}
-            let v:Value=serde_json::from_str(frame.to_text()?)?;
-            let lane=s(&v,"stream_id");
-            match s(&v,"type"){
-            "response.completed"|"response.failed"|"response.incomplete"|"error"=>{
-            if let Some(reply)=pending.remove(lane){
-            let _=reply.send(Ok(v));
-            }else{anyhow::bail!("unroutable terminal event")}
-            }
-            _=>{}
-            }
-            }
-            _=tokio::time::sleep(Duration::from_secs(100))=>return Ok(())
+                message=rx.recv()=>send=Some(message.context("shutdown")?),
+                frame=ws.next()=>{
+                    let frame=frame.context("socket ended")??;
+                    if frame.is_close(){return Ok(())}
+                    if !frame.is_text(){continue}
+                    let v:Value=serde_json::from_str(frame.to_text()?)?;
+                    match s(&v,"type"){
+                        "response.completed"|"response.failed"|"response.incomplete"|"error"=>{
+                            let reply=pending.remove(s(&v,"stream_id")).context("unroutable terminal event")?;
+                            let _=reply.send(Ok(v));
+                        }
+                        _=>{}
+                    }
+                }
+                _=tokio::time::sleep(Duration::from_secs(100))=>return Ok(())
             }
         }
     }
@@ -157,6 +155,12 @@ impl Model {
     }
 }
 impl Bot {
+    pub async fn check_budget(&self) -> Result<()> {
+        let limit: f64 = env_or("MONTHLY_USD", "180").parse()?;
+        let spent:f64=sqlx::query_scalar("select coalesce(sum(usd),0) from samebot.usage where created>=date_trunc('month',now())").fetch_one(&self.db).await?;
+        ensure!(spent < limit, "monthly model limit reached");
+        Ok(())
+    }
     pub async fn response(
         &self,
         channel: &str,
@@ -168,9 +172,7 @@ impl Bot {
         body["model"] = json!(model);
         body["store"] = json!(false);
         body["prompt_cache_options"] = json!({"mode":"explicit","ttl":"30m"});
-        let limit: f64 = env_or("MONTHLY_USD", "180").parse()?;
-        let spent:f64=sqlx::query_scalar("select coalesce(sum(usd),0) from samebot.usage where created>=date_trunc('month',now())").fetch_one(&self.db).await?;
-        ensure!(spent < limit, "monthly model limit reached");
+        self.check_budget().await?;
         let r = self.model.generate(lane, body, prev).await?;
         let cost = dollars(&r["usage"]);
         sqlx::query("insert into samebot.usage(id,channel,model,tokens,usd) values($1,$2,$3,$4,$5) on conflict do nothing")
