@@ -1,0 +1,87 @@
+{
+  "scenario": "vault-restart",
+  "passed": false,
+  "expectations": [
+    {
+      "step": 2,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "first reply"
+        }
+      },
+      "passed": true,
+      "detail": "found 1581045658427588639: first reply."
+    },
+    {
+      "step": 6,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "second reply",
+          "channel": "random"
+        }
+      },
+      "passed": false,
+      "detail": "no such message"
+    }
+  ],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "/Users/anshu/Code/samebot-zero/.claude/worktrees/memory/fakecord-out/vault-restart/bug/trace.jsonl",
+  "summary": {
+    "scenario": "vault-restart",
+    "durationMs": 6668,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1581045658427588639",
+        "channelId": "1100000000000000003",
+        "t": 1824,
+        "text": "first reply.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 2,
+    "typingRequests": [
+      {
+        "channelId": "1100000000000000003",
+        "sent": 1616,
+        "landed": 1616
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 1616,
+        "end": 1823,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [
+      "Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+      "(node:39048) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)",
+      "Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+      "(node:39055) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)",
+      "Failed to reach the brain: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Failed to parse request body: unknown field \\\"secret_name\\\"\"}}"
+    ],
+    "expectations": [
+      {
+        "passed": true,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"first reply\"}} (found 1581045658427588639: first reply.)"
+      },
+      {
+        "passed": false,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"second reply\",\"channel\":\"random\"}} (no such message)"
+      }
+    ]
+  },
+  "summaryText": "scenario vault-restart: 6.67s, 2 user messages, 1 samebot messages, 1 typing requests\nsamebot message 1 at 1.82s \"first reply.\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 1 messages\n✓ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"first reply\"}} (found 1581045658427588639: first reply.)\n✗ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"second reply\",\"channel\":\"random\"}} (no such message)\nsamebot logged 5 errors, first: Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+  "replayPath": "/Users/anshu/Code/samebot-zero/.claude/worktrees/memory/fakecord-out/vault-restart/bug/replay.html"
+}

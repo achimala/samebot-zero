@@ -1,0 +1,7 @@
+scenario vault-restart: 6.67s, 2 user messages, 1 samebot messages, 1 typing requests
+samebot message 1 at 1.82s "first reply.": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 1 messages
+✓ expect {"message":{"from":"samebot","contains":"first reply"}} (found 1581045658427588639: first reply.)
+✗ expect {"message":{"from":"samebot","contains":"second reply","channel":"random"}} (no such message)
+samebot logged 5 errors, first: Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.

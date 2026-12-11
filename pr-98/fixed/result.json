@@ -1,0 +1,106 @@
+{
+  "scenario": "vault-restart",
+  "passed": true,
+  "expectations": [
+    {
+      "step": 2,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "first reply"
+        }
+      },
+      "passed": true,
+      "detail": "found 1581045811536461855: first reply."
+    },
+    {
+      "step": 6,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "second reply",
+          "channel": "random"
+        }
+      },
+      "passed": true,
+      "detail": "found 1581045825860010046: second reply."
+    }
+  ],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "/Users/anshu/Code/samebot-zero/.claude/worktrees/memory/fakecord-out/vault-restart/fixed/trace.jsonl",
+  "summary": {
+    "scenario": "vault-restart",
+    "durationMs": 6789,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1581045811536461855",
+        "channelId": "1100000000000000003",
+        "t": 1731,
+        "text": "first reply.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1581045825860010046",
+        "channelId": "1581045824832405564",
+        "t": 5147,
+        "text": "second reply.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 2,
+    "typingRequests": [
+      {
+        "channelId": "1100000000000000003",
+        "sent": 1525,
+        "landed": 1525
+      },
+      {
+        "channelId": "1581045824832405564",
+        "sent": 4938,
+        "landed": 4938
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 1525,
+        "end": 1731,
+        "reason": "message"
+      },
+      {
+        "channelId": "1581045824832405564",
+        "userId": "1100000000000000001",
+        "start": 4938,
+        "end": 5146,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [
+      "Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+      "(node:39531) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)",
+      "Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+      "(node:39539) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)"
+    ],
+    "expectations": [
+      {
+        "passed": true,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"first reply\"}} (found 1581045811536461855: first reply.)"
+      },
+      {
+        "passed": true,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"second reply\",\"channel\":\"random\"}} (found 1581045825860010046: second reply.)"
+      }
+    ]
+  },
+  "summaryText": "scenario vault-restart: 6.79s, 2 user messages, 2 samebot messages, 2 typing requests\nsamebot message 1 at 1.73s \"first reply.\": typing visible 0.00s after it ✓\nsamebot message 2 at 5.15s \"second reply.\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 2 messages\n✓ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"first reply\"}} (found 1581045811536461855: first reply.)\n✓ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"second reply\",\"channel\":\"random\"}} (found 1581045825860010046: second reply.)\nsamebot logged 4 errors, first: Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+  "replayPath": "/Users/anshu/Code/samebot-zero/.claude/worktrees/memory/fakecord-out/vault-restart/fixed/replay.html"
+}

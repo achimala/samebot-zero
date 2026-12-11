@@ -1,0 +1,70 @@
+{
+  "name": "vault-restart",
+  "description": "After a restart, when samebot's vault credential already exists, a channel with no session yet still gets a reply.",
+  "decisions": {
+    "should_respond": 1
+  },
+  "brain": {
+    "replies": [
+      {
+        "match": "first",
+        "steps": [
+          {
+            "delay": 200
+          },
+          {
+            "say": "first reply."
+          }
+        ]
+      },
+      {
+        "match": "second",
+        "steps": [
+          {
+            "delay": 200
+          },
+          {
+            "say": "second reply."
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "say": "samebot first",
+      "as": "alice"
+    },
+    {
+      "waitIdle": true
+    },
+    {
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "first reply"
+        }
+      }
+    },
+    {
+      "restart": "deploy"
+    },
+    {
+      "say": "samebot second",
+      "as": "alice",
+      "channel": "random"
+    },
+    {
+      "waitIdle": true
+    },
+    {
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "second reply",
+          "channel": "random"
+        }
+      }
+    }
+  ]
+}
