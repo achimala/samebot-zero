@@ -1,3 +1,5 @@
+import ffmpeg from "@ffmpeg-installer/ffmpeg";
+import { execFileSync } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { ScriptedBrain, type BrainScript } from "./brain";
@@ -42,10 +44,14 @@ export const DEFAULT_IDS = {
 
 /**
  * fakecord: a local Discord (REST under /api/v10, gateway at /gateway), a
- * scripted Claude API under /anthropic, stubs for Supabase and decisions, and
+ * Responses simulator under /v1, stubs for Supabase and decisions, and
  * a control API under /_fakecord for agents and scenarios.
  */
 export class Fakecord {
+  db?: Awaited<ReturnType<typeof import("./database").temporaryDb>>;
+  async startDb() {
+    this.db = await (await import("./database")).temporaryDb();
+  }
   readonly trace: Trace;
   discord!: FakeDiscord;
   gateway!: FakeGateway;
@@ -57,6 +63,7 @@ export class Fakecord {
   private inFlight = 0;
   url = "";
   private decisions: Record<string, number>;
+  private references = new Map<string, Buffer>();
   private latency: Record<string, number>;
   unknownRoutes: string[] = [];
 
@@ -79,7 +86,9 @@ export class Fakecord {
       });
     });
     this.server = server;
-    await new Promise<void>((resolve) => server.listen(this.options.port ?? 0, this.options.host ?? "127.0.0.1", resolve));
+    await new Promise<void>((resolve) =>
+      server.listen(this.options.port ?? 0, this.options.host ?? "127.0.0.1", resolve),
+    );
     const { port } = server.address() as AddressInfo;
     this.url = `http://127.0.0.1:${port}`;
 
@@ -97,6 +106,8 @@ export class Fakecord {
     server.on("upgrade", (request, socket, head) => {
       if (request.url?.startsWith("/gateway")) {
         this.gateway.handleUpgrade(request, socket, head);
+      } else if (request.url === "/v1/responses") {
+        this.brain.upgrade(request, socket, head);
       } else {
         socket.destroy();
       }
@@ -113,6 +124,7 @@ export class Fakecord {
 
   async stop() {
     this.trace.record("fakecord.stop");
+    await this.db?.stop();
     this.brain.close();
     this.gateway.close();
     await new Promise<void>((resolve) => {
@@ -147,7 +159,12 @@ export class Fakecord {
     const user = this.discord.user(userRef);
     const attachments = files.map((file) => this.discord.storeFile(channel.id, file.name, file.data, file.contentType));
     const reply_to = replyTo ? this.resolveMessageId(channel.id, replyTo) : undefined;
-    this.trace.record("user.say", { channelId: channel.id, user: user.username, content, ...(reply_to && { replyTo: reply_to }) });
+    this.trace.record("user.say", {
+      channelId: channel.id,
+      user: user.username,
+      content,
+      ...(reply_to && { replyTo: reply_to }),
+    });
     this.touch();
     return this.discord.createMessage(channel.id, user, { content, attachments, ...(reply_to && { reply_to }) });
   }
@@ -157,13 +174,23 @@ export class Fakecord {
     const channel = this.discord.channelOrCreate(channelRef);
     const user = this.discord.user(userRef);
     this.touch();
-    return this.discord.startThread(channel.id, name, user.id, fromRef ? this.resolveMessageId(channel.id, fromRef) : undefined);
+    return this.discord.startThread(
+      channel.id,
+      name,
+      user.id,
+      fromRef ? this.resolveMessageId(channel.id, fromRef) : undefined,
+    );
   }
 
   react(channelRef: string, userRef: string, messageId: string, emoji: string) {
     const channel = this.discord.channelOrCreate(channelRef);
     this.touch();
-    return this.discord.addReaction(channel.id, this.resolveMessageId(channel.id, messageId), this.discord.user(userRef), emoji);
+    return this.discord.addReaction(
+      channel.id,
+      this.resolveMessageId(channel.id, messageId),
+      this.discord.user(userRef),
+      emoji,
+    );
   }
 
   /** A fake user clicks a button (or picks from a select) on a message. */
@@ -175,7 +202,13 @@ export class Fakecord {
       throw new Error(`no message ${messageRef} in #${channel.name}`);
     }
     const interaction = this.newInteraction(channel.id, user, customId, message.id);
-    this.trace.record("interaction", { kind: "component", channelId: channel.id, user: user.username, customId, messageId: message.id });
+    this.trace.record("interaction", {
+      kind: "component",
+      channelId: channel.id,
+      user: user.username,
+      customId,
+      messageId: message.id,
+    });
     this.touch();
     this.discord.emit("dispatch", "INTERACTION_CREATE", {
       ...this.interactionBase(interaction.id, interaction.token, channel.id, user),
@@ -184,6 +217,33 @@ export class Fakecord {
       data: { custom_id: customId, component_type: values ? 3 : 2, ...(values && { values }) },
     });
     return interaction;
+  }
+
+  /** Submit the last Edit image modal from this user. */
+  editImage(channelRef: string, userRef: string, prompt: string) {
+    const channel = this.discord.channelOrCreate(channelRef);
+    const user = this.discord.user(userRef);
+    const last = [...this.trace.events]
+      .reverse()
+      .find(
+        (event) =>
+          event.kind === "interaction.modal" &&
+          [...this.rest.interactions.values()].some(
+            (i) => i.user.id === user.id && i.channelId === channel.id && i.id === event.interactionId,
+          ),
+      );
+    const key = (last?.modal as { custom_id?: string })?.custom_id;
+    if (!key) throw new Error("No open edit modal");
+    const interaction = this.newInteraction(channel.id, user, key);
+    this.touch();
+    this.discord.emit("dispatch", "INTERACTION_CREATE", {
+      ...this.interactionBase(interaction.id, interaction.token, channel.id, user),
+      type: 5,
+      data: {
+        custom_id: key,
+        components: [{ type: 1, components: [{ type: 4, custom_id: "prompt", value: prompt }] }],
+      },
+    });
   }
 
   /** A fake user runs a slash command the bot registered. */
@@ -196,7 +256,13 @@ export class Fakecord {
     }
     const defined = (command.options ?? []) as Array<{ name: string; type: number }>;
     const interaction = this.newInteraction(channel.id, user, String(command.name));
-    this.trace.record("interaction", { kind: "slash", channelId: channel.id, user: user.username, command: command.name, options });
+    this.trace.record("interaction", {
+      kind: "slash",
+      channelId: channel.id,
+      user: user.username,
+      command: command.name,
+      options,
+    });
     this.touch();
     this.discord.emit("dispatch", "INTERACTION_CREATE", {
       ...this.interactionBase(interaction.id, interaction.token, channel.id, user),
@@ -206,9 +272,22 @@ export class Fakecord {
         name: command.name,
         type: 1,
         guild_id: this.discord.guildId,
+        resolved: {
+          attachments: Object.fromEntries(
+            this.discord
+              .channelMessages(channel.id)
+              .flatMap((m) => m.attachments)
+              .filter((file) => Object.values(options).includes(file.id))
+              .map((file) => [file.id, file]),
+          ),
+        },
         options: Object.entries(options).map(([key, value]) => {
           const type = defined.find((option) => option.name === key)?.type ?? 3;
-          return { name: key, type, value: type === 4 || type === 10 ? Number(value) : type === 5 ? value === "true" : value };
+          return {
+            name: key,
+            type,
+            value: type === 4 || type === 10 ? Number(value) : type === 5 ? value === "true" : value,
+          };
         }),
       },
     });
@@ -230,7 +309,8 @@ export class Fakecord {
     const quiet = options.quietMs ?? 1500;
     const deadline = Date.now() + (options.timeoutMs ?? 120_000);
     for (;;) {
-      const botTyping = !options.ignoreTyping && this.discord.typingNow().some((key) => key.endsWith(`:${this.discord.bot.id}`));
+      const botTyping =
+        !options.ignoreTyping && this.discord.typingNow().some((key) => key.endsWith(`:${this.discord.bot.id}`));
       if (this.inFlight === 0 && this.brain.busy === 0 && !botTyping && Date.now() - this.lastActivityAt >= quiet) {
         return true;
       }
@@ -249,7 +329,9 @@ export class Fakecord {
     if (ref.startsWith("button:")) {
       // The newest message carrying a button with this custom id.
       const customId = ref.slice("button:".length);
-      const withButton = list.filter((message) => JSON.stringify(message.components).includes(JSON.stringify(customId))).at(-1);
+      const withButton = list
+        .filter((message) => JSON.stringify(message.components).includes(JSON.stringify(customId)))
+        .at(-1);
       return withButton?.id ?? list.filter((message) => message.author.bot).at(-1)?.id ?? "";
     }
     if (ref === "last-bot") {
@@ -258,7 +340,12 @@ export class Fakecord {
     return ref;
   }
 
-  private newInteraction(channelId: string, user: ReturnType<FakeDiscord["user"]>, name: string, sourceMessageId?: string) {
+  private newInteraction(
+    channelId: string,
+    user: ReturnType<FakeDiscord["user"]>,
+    name: string,
+    sourceMessageId?: string,
+  ) {
     const interaction = {
       id: snowflake(),
       token: `fakecord-token-${snowflake()}`,
@@ -318,17 +405,62 @@ export class Fakecord {
         if (!file) {
           response.writeHead(404).end();
         } else {
-          response.writeHead(200, { "content-type": file.contentType, "content-length": file.data.length }).end(file.data);
+          response
+            .writeHead(200, { "content-type": file.contentType, "content-length": file.data.length })
+            .end(file.data);
         }
-      } else if (path.startsWith("/anthropic/")) {
-        const handled = await this.brain.handle(
-          { method: request.method ?? "GET", path: path.slice("/anthropic".length), query: url.searchParams, body },
-          response,
-        );
-        if (!handled) {
-          this.unknown("anthropic", request.method ?? "GET", path);
-          json(response, 404, { type: "error", error: { type: "not_found_error", message: "fakecord: unknown route" } });
-        }
+      } else if (path === "/interactions") {
+        const {
+          response_format: { type },
+          input,
+        } = JSON.parse(body.toString());
+        const format =
+          type === "video"
+            ? ["-t", "2", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4"]
+            : ["-frames:v", "1", "-vcodec", "png", "-f", "image2pipe"];
+        const data = execFileSync(ffmpeg.path, [
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "testsrc2=s=64x64:r=12",
+          ...format,
+          "pipe:1",
+        ]).toString("base64");
+        this.trace.record("gemini", {
+          type,
+          references: input.filter((p: { type: string }) => p.type === "image").length,
+        });
+        json(response, 200, { status: "completed", steps: [{ type: "model_output", content: [{ type, data }] }] });
+      } else if (path.startsWith("/v1/agents/sessions")) {
+        this.trace.record("agent", { path });
+        if (path.endsWith("/sessions")) {
+          const { metadata, environment } = JSON.parse(body.toString());
+          json(response, 200, { id: (environment.files ? "code_" : "research_") + metadata.samebot_job });
+        } else if (path.endsWith("/artifacts")) {
+          json(response, 200, {
+            data: path.includes("code_")
+              ? ["before.html", "after.html", "change.json"].map((id) => ({ id, path: "/workspace/outputs/" + id }))
+              : [],
+          });
+        } else if (path.endsWith("/items")) {
+          json(response, 200, {
+            data: [
+              { role: "assistant", type: "message", content: [{ type: "output_text", text: "research finished" }] },
+            ],
+          });
+        } else if (path.endsWith("/change.json/content")) {
+          json(response, 200, {
+            title: "sample fix",
+            summary: "tested",
+            files: [{ path: "rust/main.rs", content: "fn main(){}" }],
+          });
+        } else if (path.endsWith(".html/content")) {
+          response.end("<html>replay</html>");
+        } else json(response, 200, { status: "idle", usage: {}, spend_control: { consumed: 3 } });
+      } else if (path === "/v1/responses") {
+        json(response, 200, await this.brain.reply(JSON.parse(body.toString()), true));
       } else if (path.startsWith("/github/")) {
         const method = request.method ?? "GET";
         const answer = this.github.handle(method, path.slice("/github".length), url.searchParams, body);
@@ -345,10 +477,23 @@ export class Fakecord {
         this.answerRender(path.slice("/render/v1".length), url.searchParams, response);
       } else if (path === "/decisions") {
         this.answerDecisions(body, response);
-      } else if (path.startsWith("/supabase/")) {
-        // Empty storage and tables: no reference images, no scrapbook.
-        this.trace.record("supabase", { method: request.method, path });
-        json(response, 200, []);
+      } else if (path.startsWith("/supabase/storage/v1/object/")) {
+        const key = decodeURIComponent(path.slice("/supabase/storage/v1/object/".length));
+        if (key === "list/reference-images") {
+          const { prefix } = JSON.parse(body.toString());
+          const files = [...this.references.keys()].map((k) => k.split("/"));
+          const rows = prefix
+            ? files.filter((parts) => parts[1] === prefix).map((parts) => ({ name: parts[2], id: "file" }))
+            : [...new Set(files.map((parts) => parts[1]))].map((name) => ({ name, id: null }));
+          json(response, 200, rows);
+        } else if (request.method === "POST") {
+          this.references.set(key, body);
+          json(response, 200, { Key: key });
+        } else if (this.references.has(key)) {
+          response.end(this.references.get(key));
+        } else {
+          json(response, 404, { message: "No such reference" });
+        }
       } else {
         this.unknown("other", request.method ?? "GET", path);
         json(response, 404, { message: "fakecord: unknown route" });
@@ -433,7 +578,16 @@ export class Fakecord {
         .reverse();
       json(response, 200, { hasMore: false, logs });
     } else if (/^\/services\/[^/]+\/events$/.test(path)) {
-      json(response, 200, [{ event: { id: "evt-1", timestamp: new Date(now - 3_600_000).toISOString(), type: "deploy_ended", details: { status: "succeeded" } } }]);
+      json(response, 200, [
+        {
+          event: {
+            id: "evt-1",
+            timestamp: new Date(now - 3_600_000).toISOString(),
+            type: "deploy_ended",
+            details: { status: "succeeded" },
+          },
+        },
+      ]);
     } else {
       this.unknown("render", "GET", path);
       json(response, 404, { message: "fakecord: unknown Render route" });
@@ -467,18 +621,24 @@ export class Fakecord {
           json(response, 200, {
             url: this.url,
             ready: this.gateway.identifiedAt !== null,
-            channels: [...this.discord.channels.values()].map((channel) => ({ id: channel.id, name: channel.name, type: channel.type })),
+            channels: [...this.discord.channels.values()].map((channel) => ({
+              id: channel.id,
+              name: channel.name,
+              type: channel.type,
+            })),
             typing: this.discord.typingNow(),
             commands: [...this.discord.commands.keys()],
             unknownRoutes: this.unknownRoutes,
           });
           return;
         case "say": {
-          const files = ((input.files ?? []) as Array<{ name: string; base64: string; contentType: string }>).map((file) => ({
-            name: file.name,
-            data: Buffer.from(file.base64, "base64"),
-            contentType: file.contentType,
-          }));
+          const files = ((input.files ?? []) as Array<{ name: string; base64: string; contentType: string }>).map(
+            (file) => ({
+              name: file.name,
+              data: Buffer.from(file.base64, "base64"),
+              contentType: file.contentType,
+            }),
+          );
           const message = this.say(text("channel"), text("user"), text("content"), files);
           json(response, 200, this.discord.forTrace(message));
           return;
@@ -493,12 +653,23 @@ export class Fakecord {
           return;
         }
         case "slash": {
-          const interaction = this.slash(text("channel"), text("user"), text("command"), (input.options ?? {}) as Record<string, string>);
+          const interaction = this.slash(
+            text("channel"),
+            text("user"),
+            text("command"),
+            (input.options ?? {}) as Record<string, string>,
+          );
           json(response, 200, { interactionId: interaction.id });
           return;
         }
         case "read":
-          json(response, 200, this.read(text("channel"), Number(query.get("limit") ?? input.limit ?? 20)).map((message) => this.discord.forTrace(message)));
+          json(
+            response,
+            200,
+            this.read(text("channel"), Number(query.get("limit") ?? input.limit ?? 20)).map((message) =>
+              this.discord.forTrace(message),
+            ),
+          );
           return;
         case "wait-idle": {
           const idle = await this.waitIdle({
@@ -510,7 +681,10 @@ export class Fakecord {
           return;
         }
         case "ready":
-          await Promise.race([this.gateway.ready, new Promise((resolve) => setTimeout(resolve, Number(query.get("timeout") ?? 60_000)))]);
+          await Promise.race([
+            this.gateway.ready,
+            new Promise((resolve) => setTimeout(resolve, Number(query.get("timeout") ?? 60_000))),
+          ]);
           json(response, this.gateway.identifiedAt ? 200 : 408, { ready: this.gateway.identifiedAt !== null });
           return;
         case "brain":

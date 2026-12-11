@@ -1,16 +1,12 @@
-# The checks the Merge button in Discord waits for: a self-fix PR is merged
-# only once this has passed on the PR's head commit.
 name: ci
-
 on:
   pull_request:
   push:
     branches: [main]
-
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -18,7 +14,15 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked
       - run: pnpm exec tsc --noEmit
       - run: pnpm lint
       - run: pnpm test --run

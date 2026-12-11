@@ -91,7 +91,12 @@ export class FakeGitHub {
   }
 
   /** Answers /github/<path>; null when the route isn't one this fakes. */
-  handle(method: string, path: string, query: URLSearchParams, body: Buffer): { status: number; body: unknown; raw?: Buffer } | null {
+  handle(
+    method: string,
+    path: string,
+    query: URLSearchParams,
+    body: Buffer,
+  ): { status: number; body: unknown; raw?: Buffer } | null {
     const prefix = `/repos/${REPO}`;
     if (!path.startsWith(prefix)) {
       return null;
@@ -100,6 +105,12 @@ export class FakeGitHub {
     const input = body.length ? (JSON.parse(body.toString("utf8")) as Record<string, unknown>) : {};
     let match: RegExpMatchArray | null;
 
+    if (method === "GET" && route.startsWith("/tarball/"))
+      return { status: 200, body: null, raw: Buffer.from("fixture") };
+    if (method === "POST" && route === "/git/trees") return { status: 201, body: { sha: this.sha("tree") } };
+    if (method === "POST" && route === "/issues")
+      return { status: 201, body: { html_url: "https://github.com/achimala/samebot-zero/issues/42" } };
+    if (method === "GET" && route === "/issues/42") return { status: 200, body: { title: "bug", body: "fix please" } };
     if (method === "GET" && (match = route.match(/^\/pulls\/(\d+)$/))) {
       const pull = this.pulls.get(Number(match[1]));
       return pull ? { status: 200, body: this.publicPull(pull) } : notFound();
@@ -181,12 +192,22 @@ export class FakeGitHub {
     }
     if (method === "GET" && (match = route.match(/^\/git\/ref\/heads\/(.+)$/))) {
       const sha = this.refs.get(match[1] ?? "");
-      return sha ? { status: 200, body: { ref: `refs/heads/${match[1]}`, object: { sha, type: "commit" } } } : notFound();
+      return sha
+        ? { status: 200, body: { ref: `refs/heads/${match[1]}`, object: { sha, type: "commit" } } }
+        : notFound();
     }
     if (method === "GET" && (match = route.match(/^\/git\/commits\/([^/]+)$/))) {
       const commit = this.commits.get(match[1] ?? "");
       return commit
-        ? { status: 200, body: { sha: commit.sha, message: commit.message, tree: { sha: commit.tree }, parents: commit.parents.map((sha) => ({ sha })) } }
+        ? {
+            status: 200,
+            body: {
+              sha: commit.sha,
+              message: commit.message,
+              tree: { sha: commit.tree },
+              parents: commit.parents.map((sha) => ({ sha })),
+            },
+          }
         : notFound();
     }
     if (method === "POST" && route === "/git/commits") {

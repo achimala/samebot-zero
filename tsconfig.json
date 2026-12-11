@@ -9,12 +9,17 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "outDir": "dist",
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "useUnknownInCatchVariables": true
   },
-  "include": ["src"],
+  "include": [
+    "src",
+    "scripts"
+  ],
   "ts-node": {
     "transpileOnly": true
   }

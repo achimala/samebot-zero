@@ -1,8 +1,8 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { BrainScript } from "./brain";
-import { botEnv, startBot, stopBot, type BrainMode } from "./bot";
+import { startBot, stopBot, type BrainMode } from "./bot";
 import type { FakeChecks, FakeGitHubOptions } from "./github";
 import { buildReplayHtml } from "./replay";
 import { formatSummary, summarize, type TraceSummary } from "./summary";
@@ -17,6 +17,7 @@ export type ScenarioStep =
   | { wait: number }
   | { waitIdle: true | { quiet?: number; timeout?: number; ignoreTyping?: boolean } }
   | { click: string; message?: string; as?: string; channel?: string; values?: string[] }
+  | { editImage: string; as?: string; channel?: string }
   | { slash: string; options?: Record<string, string>; as?: string; channel?: string }
   | { react: string; message?: string; as?: string; channel?: string }
   | { mark: string }
@@ -99,13 +100,6 @@ export async function loadScenario(path: string): Promise<Scenario> {
   for (const [path, file] of Object.entries(recordings)) {
     recordings[path] = near(file);
   }
-  for (const reply of scenario.brain?.replies ?? []) {
-    for (const step of reply.steps) {
-      if ("file" in step) {
-        step.file = near(step.file);
-      }
-    }
-  }
   return scenario;
 }
 
@@ -125,18 +119,21 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     ...(scenario.github && { github: scenario.github }),
   });
   await fakecord.start();
-  fakecord.trace.record("scenario.start", { name: scenario.name, description: scenario.description, latency: scenario.latency ?? {} });
+  await fakecord.startDb();
+  fakecord.trace.record("scenario.start", {
+    name: scenario.name,
+    description: scenario.description,
+    latency: scenario.latency ?? {},
+  });
 
-  const brain: BrainMode = options.brain ?? (scenario.brain ? "scripted" : "real");
+  const brain: BrainMode = options.brain ?? "scripted";
   const botOptions = {
     brain,
-    fakeDecisions: scenario.decisions !== undefined,
     ...(options.botDir && { botDir: options.botDir }),
     ...(outDir && { logPath: join(outDir, "bot.log") }),
     ...(options.logLevel && { logLevel: options.logLevel }),
   };
-  // Each run starts with no self-fixes on record.
-  rmSync(String(botEnv(fakecord, botOptions).SELF_FIXES_FILE), { force: true });
+
   let bot = startBot(fakecord, botOptions);
   let exited = false;
   let restarting = false;
@@ -160,7 +157,9 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     await Promise.race([
       fakecord.gateway.ready,
       new Promise((_, reject) => setTimeout(() => reject(new Error("samebot never connected to fakecord")), 60_000)),
-      new Promise((_, reject) => bot.once("exit", (code) => reject(new Error(`samebot exited (${String(code)}) before connecting`)))),
+      new Promise((_, reject) =>
+        bot.once("exit", (code) => reject(new Error(`samebot exited (${String(code)}) before connecting`))),
+      ),
     ]);
     // Let startup finish: slash commands, emoji, the main channel backfill.
     await fakecord.waitIdle({ quietMs: 1000, timeoutMs: 30_000 });
@@ -199,6 +198,8 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
         }
       } else if ("click" in step) {
         fakecord.click(channel, as, step.message ?? `button:${step.click}`, step.click, step.values);
+      } else if ("editImage" in step) {
+        fakecord.editImage(channel, as, step.editImage);
       } else if ("slash" in step) {
         fakecord.slash(channel, as, step.slash, step.options ?? {});
       } else if ("react" in step) {
@@ -237,7 +238,11 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     result.unknownRoutes = [...new Set(fakecord.unknownRoutes)];
     await fakecord.stop();
   }
-  if (result.botExitedEarly) {
+  if (
+    result.botExitedEarly ||
+    result.unknownRoutes.length ||
+    fakecord.trace.events.some((e) => e.kind === "bot.log" && Number(e.level) >= 50)
+  ) {
     result.passed = false;
   }
   result.summary = summarize(fakecord.trace.events);
@@ -290,6 +295,7 @@ export function describeStep(step: ScenarioStep): string {
   if ("wait" in step) return `wait ${step.wait}ms`;
   if ("waitIdle" in step) return "wait until idle";
   if ("click" in step) return `click ${step.click}`;
+  if ("editImage" in step) return "submit image edit";
   if ("slash" in step) return `/${step.slash.replace(/^\//, "")}`;
   if ("react" in step) return `react ${step.react}`;
   if ("mark" in step) return step.mark;

@@ -2,7 +2,7 @@
  * fakecord: run samebot against a fake Discord and drive it from the terminal.
  *
  *   pnpm fakecord up [--brain scripted|real] [--script brain.json] [--latency typing=400] [--port 3999]
- *       start fakecord and samebot (src/index.ts, unchanged) against it; Ctrl-C stops both
+ *       start fakecord and samebot (the Rust binary) against it; Ctrl-C stops both
  *   pnpm fakecord serve [--port 3999]           fakecord only, for a bot you start yourself
  *   pnpm fakecord say <channel> <user> <text> [--file path]
  *   pnpm fakecord react <channel> <user> <message-id|last> <emoji>
@@ -28,7 +28,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileS
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { BrainScript } from "../src/fakecord/brain";
-import { startBot, stopBot, type BrainMode } from "../src/fakecord/bot";
+import { botEnv, startBot, stopBot, type BrainMode } from "../src/fakecord/bot";
 import { publishRecordings } from "../src/fakecord/publish";
 import { renderReplay, snapshot } from "../src/fakecord/render";
 import { buildReplayHtml } from "../src/fakecord/replay";
@@ -139,9 +139,14 @@ function printMessages(messages: TraceMessage[]) {
     if (message.reactions?.length) {
       line += `\n    ${message.reactions.map((reaction) => `${reaction.emoji}×${reaction.count}`).join(" ")}`;
     }
-    const buttons = (message.components as Array<{ components?: Array<{ label?: string; custom_id?: string; url?: string }> }>)
+    const buttons = (
+      message.components as Array<{ components?: Array<{ label?: string; custom_id?: string; url?: string }> }>
+    )
       .flatMap((row) => row.components ?? [])
-      .map((button) => `[${button.label ?? "?"}${button.custom_id ? ` → ${button.custom_id}` : button.url ? ` → ${button.url}` : ""}]`);
+      .map(
+        (button) =>
+          `[${button.label ?? "?"}${button.custom_id ? ` → ${button.custom_id}` : button.url ? ` → ${button.url}` : ""}]`,
+      );
     if (buttons.length > 0) {
       line += `\n    ${buttons.join(" ")}`;
     }
@@ -164,16 +169,21 @@ async function up(serveOnly: boolean) {
     ...(values.script && { brainScript: JSON.parse(readFileSync(values.script, "utf8")) as BrainScript }),
   });
   const url = await fakecord.start();
+  await fakecord.startDb();
   console.error(`fakecord listening on ${url} (REST ${url}/api, gateway ${url.replace("http", "ws")}/gateway)`);
   if (serveOnly) {
-    console.error(`point a bot at it with SAMEBOT_TEST=1 DISCORD_API_URL=${url}/api`);
+    const { PATH: _path, ...env } = botEnv(fakecord, { brain: "scripted" });
+    console.error(
+      Object.entries(env)
+        .map(([key, value]) => key + "='" + value + "'")
+        .join(" ") + " cargo run",
+    );
   }
   let bot: ReturnType<typeof startBot> | undefined;
   if (!serveOnly) {
-    const brain = (values.brain as BrainMode | undefined) ?? (process.env.ANTHROPIC_API_KEY ? "real" : "scripted");
+    const brain = (values.brain as BrainMode | undefined) ?? "scripted";
     bot = startBot(fakecord, {
       brain,
-      fakeDecisions: values.decisions !== undefined,
       ...(values["bot-dir"] && { botDir: values["bot-dir"] }),
       ...(values["log-level"] && { logLevel: values["log-level"] }),
       logPath: resolve(".fakecord", "bot.log"),
@@ -213,7 +223,11 @@ async function main() {
       const files = (values.file ?? []).map((path) => ({
         name: basename(path),
         base64: readFileSync(path).toString("base64"),
-        contentType: path.endsWith(".png") ? "image/png" : path.match(/\.jpe?g$/) ? "image/jpeg" : "application/octet-stream",
+        contentType: path.endsWith(".png")
+          ? "image/png"
+          : path.match(/\.jpe?g$/)
+            ? "image/jpeg"
+            : "application/octet-stream",
       }));
       printMessages([(await control("say", { channel, user, content: words.join(" "), files })) as TraceMessage]);
       return;
@@ -350,7 +364,12 @@ async function main() {
       return;
     }
     default:
-      console.error(readFileSync(new URL(import.meta.url), "utf8").split("*/")[0]?.replace(/^\/\*\*\n/, "").replace(/^ \* ?/gm, ""));
+      console.error(
+        readFileSync(new URL(import.meta.url), "utf8")
+          .split("*/")[0]
+          ?.replace(/^\/\*\*\n/, "")
+          .replace(/^ \* ?/gm, ""),
+      );
       process.exitCode = command ? 1 : 0;
   }
 }
