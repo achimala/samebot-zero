@@ -50,6 +50,14 @@ export class ResponseDecision {
       return true;
     }
 
+    if (message.repliesToBot) {
+      this.options.logger?.info(
+        { messageId: message.id },
+        "Responding: message is a reply to samebot",
+      );
+      return true;
+    }
+
     const previousMessage = context.history[context.history.length - 2];
     if (!previousMessage || previousMessage.role !== "assistant") {
       this.options.logger?.debug(

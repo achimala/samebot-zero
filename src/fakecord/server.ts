@@ -135,13 +135,21 @@ export class Fakecord {
 
   // ---- what fake users do -------------------------------------------------
 
-  say(channelRef: string, userRef: string, content: string, files: Array<{ name: string; data: Buffer; contentType: string }> = []) {
+  /** replyTo ("last", "last-bot" or an id) makes it a Discord reply, without pinging the replied user. */
+  say(
+    channelRef: string,
+    userRef: string,
+    content: string,
+    files: Array<{ name: string; data: Buffer; contentType: string }> = [],
+    replyTo?: string,
+  ) {
     const channel = this.discord.channelOrCreate(channelRef);
     const user = this.discord.user(userRef);
     const attachments = files.map((file) => this.discord.storeFile(channel.id, file.name, file.data, file.contentType));
-    this.trace.record("user.say", { channelId: channel.id, user: user.username, content });
+    const reply_to = replyTo ? this.resolveMessageId(channel.id, replyTo) : undefined;
+    this.trace.record("user.say", { channelId: channel.id, user: user.username, content, ...(reply_to && { replyTo: reply_to }) });
     this.touch();
-    return this.discord.createMessage(channel.id, user, { content, attachments });
+    return this.discord.createMessage(channel.id, user, { content, attachments, ...(reply_to && { reply_to }) });
   }
 
   react(channelRef: string, userRef: string, messageId: string, emoji: string) {

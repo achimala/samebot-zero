@@ -25,6 +25,7 @@ export interface IncomingMessage {
   images: string[];
   isDm: boolean;
   mentionsBotId: boolean;
+  repliesToBot: boolean;
 }
 
 export type ToolResult =

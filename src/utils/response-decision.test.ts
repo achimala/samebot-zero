@@ -23,6 +23,7 @@ function createMockIncomingMessage(options: {
     images: [],
     isDm: options.isDm || false,
     mentionsBotId: options.mentionsBot || false,
+    repliesToBot: false,
   };
 }
 
