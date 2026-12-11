@@ -1,0 +1,9 @@
+scenario Caption only the Edit form: 9.65s, 1 user messages, 6 samebot messages, 1 typing requests
+samebot message 1 at 3.25s "": typing visible 0.00s after it ✓
+samebot message 2 at 3.31s "[samebot.jpg]": typing visible 0.00s after it ✓
+samebot message 3 at 6.39s "": typing visible 0.00s after it ✓
+samebot message 4 at 6.42s "Make the sky blue": typing visible 0.00s after it ✓
+samebot message 5 at 8.13s "[samebot.jpg]": typing visible 0.00s after it ✓
+samebot message 6 at 8.14s "done": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 6 messages
