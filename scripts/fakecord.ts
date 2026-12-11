@@ -167,7 +167,7 @@ async function up(serveOnly: boolean) {
   await fakecord.startDb();
   console.error(`fakecord listening on ${url} (REST ${url}/api, gateway ${url.replace("http", "ws")}/gateway)`);
   if (serveOnly) {
-    const { PATH: _path, ...env }=botEnv(fakecord,{brain:"scripted",fakeDecisions:true});
+    const { PATH: _path, ...env }=botEnv(fakecord,{brain:"scripted"});
     console.error(Object.entries(env).map(([key,value])=>key+"='"+value+"'").join(" ")+" cargo run");
   }
   let bot: ReturnType<typeof startBot> | undefined;
@@ -175,7 +175,6 @@ async function up(serveOnly: boolean) {
     const brain = (values.brain as BrainMode | undefined) ?? "scripted";
     bot = startBot(fakecord, {
       brain,
-      fakeDecisions: values.decisions !== undefined,
       ...(values["bot-dir"] && { botDir: values["bot-dir"] }),
       ...(values["log-level"] && { logLevel: values["log-level"] }),
       logPath: resolve(".fakecord", "bot.log"),

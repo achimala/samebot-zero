@@ -124,7 +124,6 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
   const brain: BrainMode = options.brain ?? "scripted";
   const botOptions = {
     brain,
-    fakeDecisions: true,
     ...(options.botDir && { botDir: options.botDir }),
     ...(outDir && { logPath: join(outDir, "bot.log") }),
     ...(options.logLevel && { logLevel: options.logLevel }),

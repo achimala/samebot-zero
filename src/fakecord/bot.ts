@@ -11,8 +11,6 @@ export interface BotOptions {
   /** The samebot checkout to run (default: this one). Needs node_modules. */
   botDir?: string;
   brain: BrainMode;
-  /** Answer decisions from fakecord instead of OpenRouter. */
-  fakeDecisions: boolean;
   logPath?: string;
   logLevel?: string;
   /** Extra environment, e.g. RENDER_GIT_COMMIT. */
