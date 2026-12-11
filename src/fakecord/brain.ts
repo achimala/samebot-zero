@@ -3,65 +3,111 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import type { Trace } from "./trace";
 
-type Step = { delay: number } | { say: string } | { tool: string; input?: Record<string, unknown> } | { disconnect: true };
+type Step =
+  { delay: number } | { say: string } | { tool: string; input?: Record<string, unknown> } | { disconnect: true };
 export interface BrainScript {
   replies?: Array<{ match?: string; steps: Step[]; once?: boolean }>;
 }
 interface Request {
   stream_id: string;
   previous_response_id?: string;
-  input: Array<{ role?: string; content?: string | Array<{text?:string}>; type?:string; output?:string; call_id?:string }>;
+  input: Array<{
+    role?: string;
+    content?: string | Array<{ text?: string }>;
+    type?: string;
+    output?: string;
+    call_id?: string;
+  }>;
 }
 export class ScriptedBrain {
   private ws = new WebSocketServer({ noServer: true });
-  private next = new Map<string,Step[]>();
+  private next = new Map<string, Step[]>();
   private counter = 0;
   busy = 0;
-  constructor(private script:BrainScript, private trace:Trace, private touch:()=>void) {}
-  setScript(script:BrainScript) {this.script=script;}
-  close(){for(const client of this.ws.clients)client.terminate(); this.ws.close();}
-  upgrade(req:IncomingMessage,socket:Duplex,head:Buffer) {
-    this.ws.handleUpgrade(req,socket,head,(ws)=>{
-      ws.on("message",async(raw)=>{
-        const body=JSON.parse(raw.toString()) as Request;
-        try{
-          const response=await this.reply(body,false);
-          if(!response){ws.terminate();return;}
-          ws.send(JSON.stringify({type:"response.completed",stream_id:body.stream_id,response}));
-        }catch(e){ws.send(JSON.stringify({type:"error",stream_id:body.stream_id,error:{code:String(e)}}));}
+  constructor(
+    private script: BrainScript,
+    private trace: Trace,
+    private touch: () => void,
+  ) {}
+  setScript(script: BrainScript) {
+    this.script = script;
+  }
+  close() {
+    for (const client of this.ws.clients) client.terminate();
+    this.ws.close();
+  }
+  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
+    this.ws.handleUpgrade(req, socket, head, (ws) => {
+      ws.on("message", async (raw) => {
+        const body = JSON.parse(raw.toString()) as Request;
+        try {
+          const response = await this.reply(body, false);
+          if (!response) {
+            ws.terminate();
+            return;
+          }
+          ws.send(JSON.stringify({ type: "response.completed", stream_id: body.stream_id, response }));
+        } catch (e) {
+          ws.send(JSON.stringify({ type: "error", stream_id: body.stream_id, error: { code: String(e) } }));
+        }
       });
     });
   }
-  async reply(req:Request,http:boolean){
+  async reply(req: Request, http: boolean) {
     this.busy++;
     this.touch();
-    try{
-      const id="resp_"+(++this.counter);
-      const content=req.input.filter(i=>i.role==="user").at(-1)?.content;
-      const text=typeof content==="string"?content:content?.map(i=>i.text).join("\n")??"";
-      const trigger=triggerOf(text);
-      const last=req.input.at(-1);
-      this.trace.record("brain.request",{http,lane:req.stream_id,previous:req.previous_response_id,items:req.input.length});
-      let steps=this.next.get(req.previous_response_id??last?.call_id??"");
-      if(!steps){
-        const reply=this.script.replies?.find(r=>!r.match||new RegExp(r.match,"i").test(trigger.content));
-        if(reply?.once)this.script.replies=this.script.replies?.filter(r=>r!==reply)??[];
-        steps=reply?.steps.slice()??[{say:"(no scripted reply)"}];
+    try {
+      const id = "resp_" + ++this.counter;
+      const content = req.input.filter((i) => i.role === "user").at(-1)?.content;
+      const text = typeof content === "string" ? content : (content?.map((i) => i.text).join("\n") ?? "");
+      const trigger = triggerOf(text);
+      const last = req.input.at(-1);
+      this.trace.record("brain.request", {
+        http,
+        lane: req.stream_id,
+        previous: req.previous_response_id,
+        items: req.input.length,
+      });
+      let steps = this.next.get(req.previous_response_id ?? last?.call_id ?? "");
+      if (!steps) {
+        const reply = this.script.replies?.find((r) => !r.match || new RegExp(r.match, "i").test(trigger.content));
+        if (reply?.once) this.script.replies = this.script.replies?.filter((r) => r !== reply) ?? [];
+        steps = reply?.steps.slice() ?? [{ say: "(no scripted reply)" }];
       }
-      const output: unknown[]=[];
-      for(;;){
-        const step=steps.shift();
-        if(!step)break;
-        if("delay" in step)await sleep(step.delay);
-        if("disconnect" in step && !http)return null;
-        if("say" in step)output.push({type:"message",role:"assistant",content:[{type:"output_text",text:step.say.replaceAll("$result",last?.output??"").replaceAll("$trigger",trigger.id)}]});
-        if("tool" in step){
-          this.next.set(id,steps);this.next.set("call_"+id,steps);
-          output.push({type:"function_call",name:step.tool,arguments:JSON.stringify(step.input??{}).replaceAll("$trigger",trigger.id),call_id:"call_"+id});break;
+      const output: unknown[] = [];
+      for (;;) {
+        const step = steps.shift();
+        if (!step) break;
+        if ("delay" in step) await sleep(step.delay);
+        if ("disconnect" in step && !http) return null;
+        if ("say" in step)
+          output.push({
+            type: "message",
+            role: "assistant",
+            content: [
+              {
+                type: "output_text",
+                text: step.say.replaceAll("$result", last?.output ?? "").replaceAll("$trigger", trigger.id),
+              },
+            ],
+          });
+        if ("tool" in step) {
+          this.next.set(id, steps);
+          this.next.set("call_" + id, steps);
+          output.push({
+            type: "function_call",
+            name: step.tool,
+            arguments: JSON.stringify(step.input ?? {}).replaceAll("$trigger", trigger.id),
+            call_id: "call_" + id,
+          });
+          break;
         }
       }
-      return {id,status:"completed",output,usage:{input_tokens:10,output_tokens:5}};
-    }finally{this.busy--;this.touch();}
+      return { id, status: "completed", output, usage: { input_tokens: 10, output_tokens: 5 } };
+    } finally {
+      this.busy--;
+      this.touch();
+    }
   }
 }
 /** The message samebot was called for: the line before "→ reply to this". */
@@ -78,4 +124,3 @@ export function triggerOf(text: string): { id: string; content: string } {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-

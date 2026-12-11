@@ -17,7 +17,7 @@ export type ScenarioStep =
   | { wait: number }
   | { waitIdle: true | { quiet?: number; timeout?: number; ignoreTyping?: boolean } }
   | { click: string; message?: string; as?: string; channel?: string; values?: string[] }
-  | { editImage:string; as?:string;channel?:string }
+  | { editImage: string; as?: string; channel?: string }
   | { slash: string; options?: Record<string, string>; as?: string; channel?: string }
   | { react: string; message?: string; as?: string; channel?: string }
   | { mark: string }
@@ -120,7 +120,11 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
   });
   await fakecord.start();
   await fakecord.startDb();
-  fakecord.trace.record("scenario.start", { name: scenario.name, description: scenario.description, latency: scenario.latency ?? {} });
+  fakecord.trace.record("scenario.start", {
+    name: scenario.name,
+    description: scenario.description,
+    latency: scenario.latency ?? {},
+  });
 
   const brain: BrainMode = options.brain ?? "scripted";
   const botOptions = {
@@ -153,7 +157,9 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     await Promise.race([
       fakecord.gateway.ready,
       new Promise((_, reject) => setTimeout(() => reject(new Error("samebot never connected to fakecord")), 60_000)),
-      new Promise((_, reject) => bot.once("exit", (code) => reject(new Error(`samebot exited (${String(code)}) before connecting`)))),
+      new Promise((_, reject) =>
+        bot.once("exit", (code) => reject(new Error(`samebot exited (${String(code)}) before connecting`))),
+      ),
     ]);
     // Let startup finish: slash commands, emoji, the main channel backfill.
     await fakecord.waitIdle({ quietMs: 1000, timeoutMs: 30_000 });
@@ -193,7 +199,7 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
       } else if ("click" in step) {
         fakecord.click(channel, as, step.message ?? `button:${step.click}`, step.click, step.values);
       } else if ("editImage" in step) {
-        fakecord.editImage(channel,as,step.editImage);
+        fakecord.editImage(channel, as, step.editImage);
       } else if ("slash" in step) {
         fakecord.slash(channel, as, step.slash, step.options ?? {});
       } else if ("react" in step) {
@@ -232,7 +238,11 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
     result.unknownRoutes = [...new Set(fakecord.unknownRoutes)];
     await fakecord.stop();
   }
-  if (result.botExitedEarly) {
+  if (
+    result.botExitedEarly ||
+    result.unknownRoutes.length ||
+    fakecord.trace.events.some((e) => e.kind === "bot.log" && Number(e.level) >= 50)
+  ) {
     result.passed = false;
   }
   result.summary = summarize(fakecord.trace.events);

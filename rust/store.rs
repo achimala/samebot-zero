@@ -39,6 +39,7 @@ impl Bot {
             return Ok(());
         }
         sqlx::query("insert into samebot.events(id,channel,kind,data) values ($1,$2,$3,$4) on conflict do nothing").bind(&id).bind(channel).bind(kind).bind(&data).execute(&self.db).await?;
+        self.queued.notify_one();
         Ok(())
     }
     pub async fn record(&self, id: &str, channel: &str, author: &str, body: &str) -> Result<()> {
@@ -62,9 +63,20 @@ impl Bot {
                 done??;
             }
             if tasks.len() < 16 {
-                let rows=sqlx::query("update samebot.events set state='running',updated=now() where seq in
- (select e.seq from samebot.events e where e.state='queued' and not exists(select 1 from samebot.events x where x.channel=e.channel and x.seq<e.seq and x.state in ('running','queued')) order by e.seq limit $1) returning *")
- .bind((16-tasks.len()) as i64).fetch_all(&self.db).await?;
+                let rows = sqlx::query(
+                    "update samebot.events set state='running', updated=now()
+                     where seq in (
+                         select e.seq from samebot.events e
+                         where e.state='queued' and not exists (
+                             select 1 from samebot.events x
+                             where x.channel=e.channel and x.seq<e.seq
+                                 and x.state in ('running','queued')
+                         ) order by e.seq limit $1
+                     ) returning *",
+                )
+                .bind((16 - tasks.len()) as i64)
+                .fetch_all(&self.db)
+                .await?;
                 for row in rows {
                     let bot = self.clone();
                     tasks.spawn(async move {
@@ -92,7 +104,11 @@ impl Bot {
                     });
                 }
             }
-            tokio::time::sleep(Duration::from_millis(150)).await;
+            tokio::select! {
+                _=self.queued.notified()=>{},
+                Some(done)=tasks.join_next(), if !tasks.is_empty()=>done??,
+                _=tokio::time::sleep(Duration::from_secs(30))=>{}
+            }
         }
     }
 }

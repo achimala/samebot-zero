@@ -139,9 +139,14 @@ function printMessages(messages: TraceMessage[]) {
     if (message.reactions?.length) {
       line += `\n    ${message.reactions.map((reaction) => `${reaction.emoji}×${reaction.count}`).join(" ")}`;
     }
-    const buttons = (message.components as Array<{ components?: Array<{ label?: string; custom_id?: string; url?: string }> }>)
+    const buttons = (
+      message.components as Array<{ components?: Array<{ label?: string; custom_id?: string; url?: string }> }>
+    )
       .flatMap((row) => row.components ?? [])
-      .map((button) => `[${button.label ?? "?"}${button.custom_id ? ` → ${button.custom_id}` : button.url ? ` → ${button.url}` : ""}]`);
+      .map(
+        (button) =>
+          `[${button.label ?? "?"}${button.custom_id ? ` → ${button.custom_id}` : button.url ? ` → ${button.url}` : ""}]`,
+      );
     if (buttons.length > 0) {
       line += `\n    ${buttons.join(" ")}`;
     }
@@ -167,8 +172,12 @@ async function up(serveOnly: boolean) {
   await fakecord.startDb();
   console.error(`fakecord listening on ${url} (REST ${url}/api, gateway ${url.replace("http", "ws")}/gateway)`);
   if (serveOnly) {
-    const { PATH: _path, ...env }=botEnv(fakecord,{brain:"scripted"});
-    console.error(Object.entries(env).map(([key,value])=>key+"='"+value+"'").join(" ")+" cargo run");
+    const { PATH: _path, ...env } = botEnv(fakecord, { brain: "scripted" });
+    console.error(
+      Object.entries(env)
+        .map(([key, value]) => key + "='" + value + "'")
+        .join(" ") + " cargo run",
+    );
   }
   let bot: ReturnType<typeof startBot> | undefined;
   if (!serveOnly) {
@@ -214,7 +223,11 @@ async function main() {
       const files = (values.file ?? []).map((path) => ({
         name: basename(path),
         base64: readFileSync(path).toString("base64"),
-        contentType: path.endsWith(".png") ? "image/png" : path.match(/\.jpe?g$/) ? "image/jpeg" : "application/octet-stream",
+        contentType: path.endsWith(".png")
+          ? "image/png"
+          : path.match(/\.jpe?g$/)
+            ? "image/jpeg"
+            : "application/octet-stream",
       }));
       printMessages([(await control("say", { channel, user, content: words.join(" "), files })) as TraceMessage]);
       return;
@@ -351,7 +364,12 @@ async function main() {
       return;
     }
     default:
-      console.error(readFileSync(new URL(import.meta.url), "utf8").split("*/")[0]?.replace(/^\/\*\*\n/, "").replace(/^ \* ?/gm, ""));
+      console.error(
+        readFileSync(new URL(import.meta.url), "utf8")
+          .split("*/")[0]
+          ?.replace(/^\/\*\*\n/, "")
+          .replace(/^ \* ?/gm, ""),
+      );
       process.exitCode = command ? 1 : 0;
   }
 }

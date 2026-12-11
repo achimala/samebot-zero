@@ -1,8 +1,7 @@
 import ffmpeg from "@ffmpeg-installer/ffmpeg";
-import {dirname,delimiter} from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, delimiter, join, resolve } from "node:path";
 import { parse as parseDotenv } from "dotenv";
 import type { Fakecord } from "./server";
 import { DEFAULT_IDS } from "./server";
@@ -25,7 +24,6 @@ export function realKeys(botDir: string) {
   const pick = (name: string) => process.env[name] || fromFile[name] || undefined;
   return {
     openai: pick("OPENAI_API_KEY"),
-
   };
 }
 
@@ -35,7 +33,7 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
   if (!fakecord.db) throw new Error("Missing temporary database");
   if (options.brain === "real" && !keys.openai) throw new Error("Missing OPENAI_API_KEY");
   return {
-    PATH: dirname(ffmpeg.path)+delimiter+process.env.PATH,
+    PATH: dirname(ffmpeg.path) + delimiter + process.env.PATH,
     SAMEBOT_TEST: "1",
     FAKECORD_URL: fakecord.url,
     DISCORD_TOKEN: "fakecord-token",
@@ -53,7 +51,7 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
 
 export function startBot(fakecord: Fakecord, options: BotOptions): ChildProcess {
   const botDir = resolve(options.botDir ?? ".");
-  const binary = join(process.env.CARGO_TARGET_DIR ?? join(botDir,"target"), "debug", "samebot");
+  const binary = join(process.env.CARGO_TARGET_DIR ?? join(botDir, "target"), "debug", "samebot");
   if (!existsSync(binary)) throw new Error("Run cargo build first");
   mkdirSync(join(botDir, ".fakecord"), { recursive: true });
   const child = spawn(binary, [], {
@@ -102,7 +100,10 @@ function recordLogLine(fakecord: Fakecord, line: string) {
     return;
   }
   try {
-    const record = JSON.parse(line) as { level?: number; msg?: string; err?: { message?: string } } & Record<string, unknown>;
+    const record = JSON.parse(line) as { level?: number; msg?: string; err?: { message?: string } } & Record<
+      string,
+      unknown
+    >;
     const { level, msg, err, time: _time, pid: _pid, hostname: _hostname, ...rest } = record;
     fakecord.trace.record("bot.log", {
       level,

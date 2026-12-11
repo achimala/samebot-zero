@@ -8,15 +8,45 @@ fn tool(name: &str, description: &str, fields: &[&str]) -> Value {
     json!({"type":"function","name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":fields,"additionalProperties":false},"strict":true})
 }
 pub fn definitions() -> Value {
-    json!([{"type":"web_search"},
- tool("generate_media","Post img, emoji, gif, gifemoji or video. Use the current or replied image for edits.",&["kind","prompt"]),
- tool("react","React to the latest message with one Unicode emoji",&["emoji"]),
- tool("remember","Save or replace a short durable channel note. Use a stable name.",&["name","text"]),
- tool("search_memory","Find prior quotes or notes from this channel",&["query"]),
- tool("file_issue","Record a bug or suggestion on GitHub on explicit request. Omit private details.",&["title","description"]),
- tool("research","Start a longer research or analysis job. Returns immediately.",&["task"]),
- tool("job_status","Inspect jobs in this conversation",&[]),
- tool("scrapbook","Find a saved group quote by keywords, empty for random",&["query"])])
+    Value::Array(vec![
+        json!({"type":"web_search"}),
+        tool(
+            "generate_media",
+            "Post img, emoji, gif, gifemoji or video. Use the current or replied image for edits.",
+            &["kind", "prompt"],
+        ),
+        tool(
+            "react",
+            "React to the latest message with one Unicode emoji",
+            &["emoji"],
+        ),
+        tool(
+            "remember",
+            "Save or replace a short durable channel note. Use a stable name.",
+            &["name", "text"],
+        ),
+        tool(
+            "search_memory",
+            "Find prior quotes or notes from this channel",
+            &["query"],
+        ),
+        tool(
+            "file_issue",
+            "Record a bug or suggestion on GitHub on explicit request. Omit private details.",
+            &["title", "description"],
+        ),
+        tool(
+            "research",
+            "Start a longer research or analysis job. Returns immediately.",
+            &["task"],
+        ),
+        tool("job_status", "Inspect jobs in this conversation", &[]),
+        tool(
+            "scrapbook",
+            "Find a saved group quote by keywords, empty for random",
+            &["query"],
+        ),
+    ])
 }
 impl Bot {
     pub async fn react(&self, ch: &str, id: &str, emoji: &str) -> Result<Value> {

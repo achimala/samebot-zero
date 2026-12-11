@@ -46,6 +46,7 @@ fn log(level: i32, msg: &str, fields: Value) {
 #[derive(Clone)]
 struct Bot {
     db: PgPool,
+    queued: std::sync::Arc<tokio::sync::Notify>,
     model: model::Model,
     http: reqwest::Client,
     discord: discord::Discord,
@@ -193,6 +194,7 @@ async fn main() -> Result<()> {
     let bot = Bot {
         model: model::Model::new(http.clone(), test)?,
         db: db.clone(),
+        queued: Default::default(),
         discord: discord::Discord::new(http.clone(), test)?,
         http,
         test,

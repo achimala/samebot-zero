@@ -23,7 +23,16 @@ const { values, positionals } = parseArgs({
 });
 const RENDER_API = "https://api.render.com/v1";
 /** Settings worth knowing about. Only whether they're set is shown, never values. */
-const SETTINGS = ["OPENAI_API_KEY","GOOGLE_API_KEY","OPENROUTER_API_KEY","SUPABASE_DB_CONNECTION_URI", "DISCORD_TOKEN", "GITHUB_TOKEN", "RENDER_API_KEY", "SELF_FIX_BUDGET_CENTS"];
+const SETTINGS = [
+  "OPENAI_API_KEY",
+  "GOOGLE_API_KEY",
+  "OPENROUTER_API_KEY",
+  "SUPABASE_DB_CONNECTION_URI",
+  "DISCORD_TOKEN",
+  "GITHUB_TOKEN",
+  "RENDER_API_KEY",
+  "SELF_FIX_BUDGET_CENTS",
+];
 
 const renderKey = process.env.RENDER_API_KEY ?? renderCliKey();
 const logs = new RenderLogs(renderKey, pino({ level: "silent" }));
@@ -59,7 +68,7 @@ switch (command) {
   case "memory":
   case "usage":
   case "jobs":
-    await inspect(command,arg);
+    await inspect(command, arg);
     break;
   default:
     console.error(`unknown command ${command}; see the top of scripts/prod.ts`);
@@ -130,27 +139,31 @@ async function waitForDeploy(sha = originMain()) {
   process.exit(1);
 }
 
-async function inspect(kind:string, channel?:string) {
-  const uri=process.env.SUPABASE_DB_CONNECTION_URI;
+async function inspect(kind: string, channel?: string) {
+  const uri = process.env.SUPABASE_DB_CONNECTION_URI;
   if (!uri) throw new Error("Set SUPABASE_DB_CONNECTION_URI to inspect Postgres");
-  if (kind==="session"&&!channel) throw new Error("Pass a channel ID");
-  const queries:Record<string,string>={
-    sessions:"select channel,count(*),max(created) as last from samebot.chat group by channel order by last desc",
-    session:"select created,author,body from samebot.chat where channel=$1 order by seq desc",
-    memory:"select channel,name,body,source from samebot.notes where $1::text is null or channel=$1 order by updated desc",
-    usage:"select channel,model,count(*),sum(usd) as estimated_usd, sum((tokens->>'input_tokens')::bigint) as input,sum((tokens->'input_tokens_details'->>'cached_tokens')::bigint) as cached from samebot.usage where created>=date_trunc('month',now()) group by channel,model order by estimated_usd desc",
-    jobs:"select channel,thread,status,pr,updated from samebot.jobs order by updated desc",
+  if (kind === "session" && !channel) throw new Error("Pass a channel ID");
+  const queries: Record<string, string> = {
+    sessions: "select channel,count(*),max(created) as last from samebot.chat group by channel order by last desc",
+    session: "select created,author,body from samebot.chat where channel=$1 order by seq desc",
+    memory:
+      "select channel,name,body,source from samebot.notes where $1::text is null or channel=$1 order by updated desc",
+    usage:
+      "select channel,model,count(*),sum(usd) as estimated_usd, sum((tokens->>'input_tokens')::bigint) as input,sum((tokens->'input_tokens_details'->>'cached_tokens')::bigint) as cached from samebot.usage where created>=date_trunc('month',now()) group by channel,model order by estimated_usd desc",
+    jobs: "select channel,thread,status,pr,updated from samebot.jobs order by updated desc",
   };
-  const sql=queries[kind]!;
-  const args: (string|number|null)[]=sql.includes("$1")?[channel??null]:[];
-  args.push(limit??40);
-  const client=new Client({connectionString:uri.replace("postgresql+psycopg://","postgresql://")});
+  const sql = queries[kind]!;
+  const args: (string | number | null)[] = sql.includes("$1") ? [channel ?? null] : [];
+  args.push(limit ?? 40);
+  const client = new Client({ connectionString: uri.replace("postgresql+psycopg://", "postgresql://") });
   await client.connect();
-  try{
+  try {
     await client.query("begin read only");
-    const result=await client.query(sql+" limit $"+args.length,args);
+    const result = await client.query(sql + " limit $" + args.length, args);
     console.table(result.rows);
-  } finally {await client.end();}
+  } finally {
+    await client.end();
+  }
 }
 
 interface Deploy {
@@ -189,7 +202,9 @@ function renderCliKey(): string | undefined {
 
 function originMain(): string | undefined {
   try {
-    return execFileSync("git", ["ls-remote", "origin", "refs/heads/main"], { encoding: "utf8" }).split(/\s/)[0] || undefined;
+    return (
+      execFileSync("git", ["ls-remote", "origin", "refs/heads/main"], { encoding: "utf8" }).split(/\s/)[0] || undefined
+    );
   } catch {
     return undefined;
   }

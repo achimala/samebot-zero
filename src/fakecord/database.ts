@@ -13,6 +13,9 @@ export async function temporaryDb() {
   await server.start();
   return {
     url: `postgresql://postgres@127.0.0.1:${port}/postgres?sslmode=disable`,
-    async stop() { await server.stop(); await db.close(); },
+    async stop() {
+      await server.stop();
+      await db.close();
+    },
   };
 }

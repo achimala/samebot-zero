@@ -98,7 +98,9 @@ export class FakeRest {
     );
     this.add("GET", /^\/guilds\/(\d+)$/, "guild", () => ok(d.guildPayload()));
     this.add("GET", /^\/guilds\/(\d+)\/channels$/, "guild", () => ok(d.guildPayload().channels));
-    this.add("POST", /^\/guilds\/(\d+)\/emojis$/, "emoji.create", (_req,_,body)=>ok({id:"123",name:body.json.name}));
+    this.add("POST", /^\/guilds\/(\d+)\/emojis$/, "emoji.create", (_req, _, body) =>
+      ok({ id: "123", name: body.json.name }),
+    );
     this.add("GET", /^\/guilds\/(\d+)\/emojis$/, "emojis", () => ok(d.guildPayload().emojis));
     this.add("GET", /^\/guilds\/(\d+)\/members\/(\d+)$/, "member", (_req, [, userId]) => {
       const user = d.users.get(userId ?? "");
@@ -145,10 +147,15 @@ export class FakeRest {
       (_req, [channelId, messageId, emoji]) =>
         d.removeReaction(channelId ?? "", messageId ?? "", d.bot, emoji ?? "") ? ok() : notFound("Message", 10008),
     );
-    this.add("POST", /^\/channels\/(\d+)\/messages\/(\d+)\/threads$/, "thread.create", (_req, [channelId, messageId], body) => {
-      const name = typeof body.json.name === "string" ? body.json.name : "thread";
-      return ok(d.startThread(channelId ?? "", name, d.bot.id, messageId));
-    });
+    this.add(
+      "POST",
+      /^\/channels\/(\d+)\/messages\/(\d+)\/threads$/,
+      "thread.create",
+      (_req, [channelId, messageId], body) => {
+        const name = typeof body.json.name === "string" ? body.json.name : "thread";
+        return ok(d.startThread(channelId ?? "", name, d.bot.id, messageId));
+      },
+    );
     this.add("POST", /^\/channels\/(\d+)\/threads$/, "thread.create", (_req, [channelId], body) => {
       const name = typeof body.json.name === "string" ? body.json.name : "thread";
       return ok(d.startThread(channelId ?? "", name, d.bot.id));
@@ -157,17 +164,30 @@ export class FakeRest {
     this.add("POST", /^\/interactions\/(\d+)\/([^/]+)\/callback$/, "interaction.callback", (req, [, token], body) =>
       this.interactionCallback(token ?? "", req.query, body),
     );
-    this.add("GET", /^\/webhooks\/(\d+)\/([^/]+)\/messages\/(?:@|%40)original$/, "interaction.original", (_req, [, token]) => {
-      const reply = this.interactionReply(token ?? "");
-      return reply ? ok(d.publicMessage(reply)) : notFound("Message", 10008);
-    });
-    this.add("PATCH", /^\/webhooks\/(\d+)\/([^/]+)\/messages\/(?:@|%40)original$/, "interaction.edit", (_req, [, token], body) =>
-      this.editInteractionReply(token ?? "", body),
+    this.add(
+      "GET",
+      /^\/webhooks\/(\d+)\/([^/]+)\/messages\/(?:@|%40)original$/,
+      "interaction.original",
+      (_req, [, token]) => {
+        const reply = this.interactionReply(token ?? "");
+        return reply ? ok(d.publicMessage(reply)) : notFound("Message", 10008);
+      },
     );
-    this.add("DELETE", /^\/webhooks\/(\d+)\/([^/]+)\/messages\/(?:@|%40)original$/, "interaction.delete", (_req, [, token]) => {
-      const reply = this.interactionReply(token ?? "");
-      return reply && d.deleteMessage(reply.channel_id, reply.id) ? ok() : notFound("Message", 10008);
-    });
+    this.add(
+      "PATCH",
+      /^\/webhooks\/(\d+)\/([^/]+)\/messages\/(?:@|%40)original$/,
+      "interaction.edit",
+      (_req, [, token], body) => this.editInteractionReply(token ?? "", body),
+    );
+    this.add(
+      "DELETE",
+      /^\/webhooks\/(\d+)\/([^/]+)\/messages\/(?:@|%40)original$/,
+      "interaction.delete",
+      (_req, [, token]) => {
+        const reply = this.interactionReply(token ?? "");
+        return reply && d.deleteMessage(reply.channel_id, reply.id) ? ok() : notFound("Message", 10008);
+      },
+    );
     this.add("POST", /^\/webhooks\/(\d+)\/([^/]+)$/, "interaction.followup", (_req, [, token], body) => {
       const interaction = this.interactions.get(token ?? "");
       if (!interaction) {
@@ -359,7 +379,13 @@ export class FakeRest {
     }
     if (query.get("with_response") === "true") {
       return ok({
-        interaction: { id: interaction.id, type: 3, response_message_id: message?.id, response_message_loading: type === 5, response_message_ephemeral: false },
+        interaction: {
+          id: interaction.id,
+          type: 3,
+          response_message_id: message?.id,
+          response_message_loading: type === 5,
+          response_message_ephemeral: false,
+        },
         resource: { type, ...(message && { message: this.discord.publicMessage(message) }) },
       });
     }
