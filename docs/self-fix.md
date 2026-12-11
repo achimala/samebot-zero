@@ -1,8 +1,8 @@
 # Samebot fixes
 
-Anyone can ask in the main channel to file a public GitHub issue. Omit private details. The model has no tool for starting a code change or shipping one.
+Anyone can ask in the main channel to file a public GitHub issue. Omit private details. The model can request a coding job with `start_fix`. It cannot merge or revert.
 
-The owner starts work by sending `@samebot fix #42` or `@samebot fix: explain the bug`. The gateway checks the sender's Discord ID before fetching the issue or starting a hosted Agents job. Research jobs use a separate prompt and return answers and files only. Both use the OpenAI API project.
+The owner asks naturally for an implementation, directly or in a reply. The model supplies a task and an optional issue number. Rust checks the author ID on the triggering Discord message before fetching the issue or starting a hosted Agents job. Research jobs use a separate prompt and return answers and files only. Both use the OpenAI API project.
 
 ## Hosted job
 

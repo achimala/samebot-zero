@@ -6,7 +6,7 @@ impl Bot {
     pub fn is_owner(&self, user: &str) -> bool {
         !user.is_empty() && owner_digest(user) == self.owner_digest
     }
-    pub async fn command(&self, id: &str, ch: &str, v: &Value) -> Result<bool> {
+    pub async fn handle_feedback(&self, id: &str, ch: &str, v: &Value) -> Result<bool> {
         let text = s(v, "content");
         let actor = s(&v["author"], "id");
         const FEEDBACK: &str = "select id, task, pr from samebot.jobs
@@ -22,48 +22,40 @@ impl Bot {
                 "{task}\nReplace PR #{pr} with a new PR from main including this feedback: {text}"
             );
             self.enqueue(id, ch, ch, &request, true).await?;
+            self.say(id, ch, "on it. i'll post the change here for review.")
+                .await?;
             sqlx::query("update samebot.jobs set status='superseded' where id=$1")
                 .bind(old)
                 .execute(&self.db)
                 .await?;
             return Ok(true);
         }
-        let mention = format!("<@{}>", self.discord.id);
-        let Some(cmd) = text
-            .trim()
-            .strip_prefix(&mention)
-            .or_else(|| text.trim().strip_prefix("samebot"))
-        else {
-            return Ok(false);
-        };
-        let cmd = cmd.trim_start();
-        let Some(task) = cmd
-            .strip_prefix("fix:")
-            .or_else(|| cmd.strip_prefix("fix "))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            return Ok(false);
-        };
+        Ok(false)
+    }
+
+    pub async fn start_fix(&self, id: &str, ch: &str, actor: &str, args: &Value) -> Result<Value> {
         if !self.is_owner(actor) {
-            self.say(
-                id,
-                ch,
-                "only the owner can start a fix. ask me to file an issue instead.",
-            )
-            .await?;
-            return Ok(true);
+            return Ok(json!("only the owner can start a fix. no job was started."));
         }
-        let mut request = task.to_owned();
-        if let Some(digits) = task.strip_prefix('#') {
-            let issue: u32 = digits.parse()?;
-            let info = self.gh(&format!("issues/{issue}"), Value::Null).await?;
-            request = format!(
-                "Fix #{issue}: {}\n{}",
-                s(&info, "title"),
-                clip(s(&info, "body"), 5000)
-            );
-        }
+        let task = s(args, "task").trim();
+        let request = match &args["issue"] {
+            Value::Null => {
+                ensure!(!task.is_empty(), "missing task");
+                task.to_owned()
+            }
+            number => {
+                let issue = number
+                    .as_u64()
+                    .filter(|n| *n > 0)
+                    .context("invalid issue")?;
+                let info = self.gh(&format!("issues/{issue}"), Value::Null).await?;
+                format!(
+                    "Fix #{issue}: {}\n{}\n{task}",
+                    s(&info, "title"),
+                    clip(s(&info, "body"), 5000)
+                )
+            }
+        };
         let thread = self
             .once(
                 &format!("thread-{id}"),
@@ -77,8 +69,9 @@ impl Bot {
             .unwrap_or_default();
         let target = thread["id"].as_str().unwrap_or(ch);
         self.enqueue(id, ch, target, &request, true).await?;
-        Ok(true)
+        Ok(json!({"status":"queued","thread":target}))
     }
+
     pub async fn enqueue(
         &self,
         id: &str,
@@ -87,11 +80,18 @@ impl Bot {
         task: &str,
         code: bool,
     ) -> Result<()> {
-        sqlx::query("insert into samebot.jobs(id,channel,thread,task,status,branch) values($1,$2,$3,$4,'queued',$5) on conflict do nothing").bind(id).bind(ch).bind(thread).bind(clip(task,8000)).bind(code.then_some("main")).execute(&self.db).await?;
-        if code {
-            self.say(id, thread, "on it. i'll post the change here for review.")
-                .await?;
-        }
+        let inserted = sqlx::query(
+            "insert into samebot.jobs(id,channel,thread,task,status,branch)
+            values($1,$2,$3,$4,'queued',$5) on conflict do nothing",
+        )
+        .bind(id)
+        .bind(ch)
+        .bind(thread)
+        .bind(clip(task, 8000))
+        .bind(code.then_some("main"))
+        .execute(&self.db)
+        .await?;
+        ensure!(inserted.rows_affected() == 1, "message already has a job");
         Ok(())
     }
     pub async fn status(&self, ch: &str) -> Result<Value> {

@@ -60,7 +60,7 @@ impl Discord {
 }
 impl Discord {
     pub async fn file(&self, ch: &str, name: &str, data: Vec<u8>, caption: &str) -> Result<Value> {
-        self.upload(ch, name, data, caption, json!([])).await
+        self.upload(ch, name, data, caption, "", json!([])).await
     }
     pub async fn upload(
         &self,
@@ -68,14 +68,18 @@ impl Discord {
         name: &str,
         data: Vec<u8>,
         caption: &str,
+        description: &str,
         components: Value,
     ) -> Result<Value> {
         let part = reqwest::multipart::Part::bytes(data).file_name(name.to_string());
-        let form = reqwest::multipart::Form::new().part("files[0]", part).text(
-            "payload_json",
-            json!({"content":caption,"components":components,"allowed_mentions":{"parse":[]}})
-                .to_string(),
-        );
+        let mut payload =
+            json!({"content":caption,"components":components,"allowed_mentions":{"parse":[]}});
+        if !description.is_empty() {
+            payload["attachments"] = json!([{"id":0,"filename":name,"description":description}]);
+        }
+        let form = reqwest::multipart::Form::new()
+            .part("files[0]", part)
+            .text("payload_json", payload.to_string());
         let res = self
             .http
             .post(format!("{}/channels/{ch}/messages", self.base))

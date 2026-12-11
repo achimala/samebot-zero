@@ -83,7 +83,7 @@ impl Bot {
         }
         Ok(())
     }
-    async fn turn(&self, id: &str, ch: &str, trigger: &str, _v: &Value) -> Result<String> {
+    async fn turn(&self, id: &str, ch: &str, trigger: &str, v: &Value) -> Result<String> {
         let saved: Option<Value> =
             sqlx::query_scalar("select items from samebot.turns where id=$1")
                 .bind(id)
@@ -91,7 +91,7 @@ impl Bot {
                 .await?;
         let mut items: Vec<Value> = match saved {
             Some(v) => serde_json::from_value(v)?,
-            None => self.context(ch, id, trigger, _v).await?,
+            None => self.context(ch, id, trigger, v).await?,
         };
         let mut prev: Option<String> = None;
         for step in 0..9 {
@@ -111,7 +111,7 @@ impl Bot {
             }
             for call in calls.iter().rev() {
                 let key = format!("{id}-{}", s(call, "call_id"));
-                let output = match self.once(&key, self.tool(ch, id, call)).await {
+                let output = match self.once(&key, self.tool(ch, id, v, call)).await {
                     Ok(value) => value.to_string(),
                     Err(e) => {
                         log(
