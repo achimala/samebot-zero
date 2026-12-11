@@ -64,3 +64,9 @@ The worker uses existing scrapbook rows and reference images directly. Start cha
 ```
 
 Run `pnpm run import 123 /path/to/export.json` for validation. Append `--apply` to insert in a transaction. Existing message IDs and note names are skipped. Imported notes initially have no vector. The import makes no model calls. There is no automatic sync with the previous services.
+
+### Existing Honcho workspace
+
+When both schemas share a database, set `SUPABASE_DB_CONNECTION_URI` and `HONCHO_WORKSPACE_ID`. Run `pnpm exec tsx scripts/honcho.ts` for read-only counts and scope checks. For cutover, stop the old writer, rerun with `--apply` before the Rust worker starts, then start the worker. History order depends on insertion order. Existing message IDs are skipped on retry.
+
+The copy checks each Discord channel ID and DM flag against the Honcho session name. It keeps the last recorded body for repeated IDs, including synthetic assistant IDs. Honcho rows stay intact. Shared notes and inferred conclusions are excluded because they can mix channels. Use the scoped JSON importer above for individually reviewed notes.
