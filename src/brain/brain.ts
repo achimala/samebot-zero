@@ -40,8 +40,8 @@ const AGENT_TOOLS = [
 
 const version = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 12);
 /** Recorded in each session's metadata, to tell when a live session needs updating. */
-const INSTRUCTIONS_VERSION = version(INSTRUCTIONS);
-const TOOLS_VERSION = version(AGENT_TOOLS);
+export const INSTRUCTIONS_VERSION = version(INSTRUCTIONS);
+export const TOOLS_VERSION = version(AGENT_TOOLS);
 
 /**
  * Secrets the sandbox can use without seeing them. Render's key is not one of
