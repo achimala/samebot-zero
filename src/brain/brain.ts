@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import type { AgentCreateParams } from "@anthropic-ai/sdk/resources/beta/agents/agents";
+import type {
+  BetaManagedAgentsEnvironmentVariableCreateParams,
+  BetaManagedAgentsEnvironmentVariableUpdateParams,
+} from "@anthropic-ai/sdk/resources/beta/vaults/credentials";
 import Anthropic, { type ClientOptions } from "@anthropic-ai/sdk";
 import type { Logger } from "pino";
 import { Agent as HttpAgent, fetch as undiciFetch } from "undici";
@@ -287,7 +292,7 @@ export class Brain {
         type: "multiagent_20261001" as const,
         workflows: { type: "enabled" as const },
       },
-    };
+    } satisfies AgentCreateParams;
 
     let agent;
     for await (const candidate of this.client.beta.agents.list()) {
@@ -386,12 +391,14 @@ export class Brain {
       return null;
     }
     for (const secret of wanted) {
+      // `satisfies` makes the compiler reject fields the API doesn't take (a
+      // plain object in a variable would slip extra fields past it).
       const settings = {
-        type: "environment_variable" as const,
+        type: "environment_variable",
         secret_value: secret.value,
-        networking: { type: "limited" as const, allowed_hosts: secret.hosts },
+        networking: { type: "limited", allowed_hosts: secret.hosts },
         injection_location: { header: true, body: false },
-      };
+      } satisfies BetaManagedAgentsEnvironmentVariableUpdateParams;
       const credentialId = existing.get(secret.name);
       if (credentialId) {
         // An update can't rename the secret: the API rejects secret_name here.
@@ -402,7 +409,7 @@ export class Brain {
       } else {
         await this.client.beta.vaults.credentials.create(vault.id, {
           display_name: secret.name,
-          auth: { ...settings, secret_name: secret.name },
+          auth: { ...settings, secret_name: secret.name } satisfies BetaManagedAgentsEnvironmentVariableCreateParams,
         });
       }
     }

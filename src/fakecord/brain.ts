@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { basename } from "node:path";
 import { BRAIN_MODEL } from "../brain/config";
+import { bodyError, CREDENTIAL_CREATE, CREDENTIAL_UPDATE, VAULT_CREATE, type Shape } from "./strict";
 import type { Trace } from "./trace";
 
 /**
@@ -68,6 +69,11 @@ const id = (prefix: string) => `${prefix}_fake${(++counter).toString().padStart(
  */
 export class ScriptedBrain {
   private readonly sessions = new Map<string, Session>();
+  /**
+   * Vaults and their credentials, kept for the life of the server (across
+   * samebot restarts), so a second startup sees what the first one made.
+   */
+  private readonly vaults = new Map<string, { vault: Record<string, unknown>; credentials: Array<Record<string, unknown>> }>();
   private readonly used = new Set<BrainReply>();
   /** Turns started but not finished, for wait-idle. */
   busy = 0;
@@ -148,10 +154,78 @@ export class ScriptedBrain {
         ? send({ type: "memory", id: match[1], path: entry[0], content: entry[1] })
         : send({ type: "error", error: { type: "not_found_error", message: "no such memory" } }, 404);
     }
-    if (method === "GET" && /^\/v1\/(agents|environments|memory_stores|vaults)$/.test(path)) {
+    // Vaults are faked strictly: bodies the real API would reject get its 400.
+    const strict = (shape: Shape): Record<string, unknown> | null => {
+      const body = json();
+      const error = bodyError(body, shape);
+      if (error) {
+        this.trace.record("brain.api_error", { method, path, error });
+        send({ type: "error", error: { type: "invalid_request_error", message: error } }, 400);
+        return null;
+      }
+      return body;
+    };
+    if (method === "GET" && path === "/v1/vaults") {
+      return page([...this.vaults.values()].map((entry) => entry.vault));
+    }
+    if (method === "POST" && path === "/v1/vaults") {
+      const body = strict(VAULT_CREATE);
+      if (!body) {
+        return true;
+      }
+      const vault = { id: id("vlt"), type: "vault", created_at: now, updated_at: now, metadata: {}, ...body };
+      this.vaults.set(vault.id, { vault, credentials: [] });
+      return send(vault);
+    }
+    if ((match = /^\/v1\/vaults\/([^/]+)\/credentials(?:\/([^/]+))?$/.exec(path))) {
+      const entry = this.vaults.get(match[1] ?? "");
+      if (!entry) {
+        return send({ type: "error", error: { type: "not_found_error", message: "no such vault" } }, 404);
+      }
+      const credentialId = match[2];
+      const credential = credentialId ? entry.credentials.find((candidate) => candidate.id === credentialId) : undefined;
+      if (credentialId && !credential) {
+        return send({ type: "error", error: { type: "not_found_error", message: "no such credential" } }, 404);
+      }
+      // Like the API, never return a secret's value.
+      const view = (item: Record<string, unknown>) => {
+        const { secret_value: _secret, ...auth } = item.auth as Record<string, unknown>;
+        return { ...item, auth };
+      };
+      if (method === "GET" && !credential) {
+        return page(entry.credentials.map(view));
+      }
+      if (method === "GET" && credential) {
+        return send(view(credential));
+      }
+      if (method === "POST" && !credential) {
+        const body = strict(CREDENTIAL_CREATE);
+        if (!body) {
+          return true;
+        }
+        const created = { id: id("vcrd"), type: "vault_credential", vault_id: entry.vault.id, created_at: now, updated_at: now, ...body };
+        entry.credentials.push(created);
+        return send(view(created));
+      }
+      if (method === "POST" && credential) {
+        const body = strict(CREDENTIAL_UPDATE);
+        if (!body) {
+          return true;
+        }
+        const { auth, ...rest } = body;
+        Object.assign(credential, rest, { updated_at: now });
+        credential.auth = { ...(credential.auth as Record<string, unknown>), ...(auth as Record<string, unknown> | undefined) };
+        return send(view(credential));
+      }
+      if (method === "DELETE" && credential) {
+        entry.credentials.splice(entry.credentials.indexOf(credential), 1);
+        return send({ id: credential.id, type: "vault_credential_deleted" });
+      }
+    }
+    if (method === "GET" && /^\/v1\/(agents|environments|memory_stores)$/.test(path)) {
       return page();
     }
-    if (method === "POST" && (match = /^\/v1\/(agents|environments|memory_stores|vaults)$/.exec(path))) {
+    if (method === "POST" && (match = /^\/v1\/(agents|environments|memory_stores)$/.exec(path))) {
       const body = json();
       return send({ id: id(match[1] ?? "x"), version: 1, created_at: now, updated_at: now, ...body });
     }

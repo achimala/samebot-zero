@@ -82,6 +82,10 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
   if (options.brain === "scripted") {
     env.ANTHROPIC_API_KEY = "fakecord";
     env.ANTHROPIC_BASE_URL = `${fakecord.url}/anthropic`;
+    // A stand-in token, so samebot stores it in its (fake) vault as it does in
+    // prod and that code runs. Only against the fake API: a real-brain run
+    // would put it in a real vault.
+    env.GITHUB_TOKEN = "fakecord-github-token";
   } else {
     if (!keys.anthropic) {
       throw new Error("--brain real needs ANTHROPIC_API_KEY (in the environment or .env)");

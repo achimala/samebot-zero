@@ -234,6 +234,13 @@ which is where `post_fix` fetches a PR's clip and diagram.
   with their checks and files, plus squash merges, compare, and the git data
   calls a revert uses. `main` is a chain of fake commits. samebot gets
   `GITHUB_API_URL` pointing here, so a test never touches the real repo.
+- **Vaults**, strictly: vaults and their credentials last for the server's
+  life (across a `restart`), and bodies with fields the real API doesn't take
+  get its 400 (`unknown field ...`), recorded in the trace as
+  `brain.api_error`. Scripted runs give samebot a stand-in `GITHUB_TOKEN` so
+  that its vault code runs. The shapes are in `src/fakecord/strict.ts`;
+  update them when the SDK's change. Other Managed Agents bodies aren't
+  checked.
 - **Unknown routes** are answered with a 404, printed in red on stderr, kept in
   `fakecord state` and `result.json`, and recorded in the trace. When samebot
   starts using a new endpoint, that's how you find out.
