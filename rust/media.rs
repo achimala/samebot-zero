@@ -300,6 +300,28 @@ impl Bot {
         } else {
             json!([])
         };
+        let destination;
+        let ch = if emoji && self.emoji_guild != self.guild {
+            ensure!(!actor.is_empty(), "missing requester");
+            let channels = self
+                .discord
+                .api(
+                    Method::GET,
+                    &format!("/guilds/{}/channels", self.emoji_guild),
+                    Value::Null,
+                )
+                .await?;
+            let general = channels
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|x| x["name"] == "general" && x["type"] == 0)
+                .context("missing emoji channel")?;
+            destination = s(general, "id").to_owned();
+            &destination
+        } else {
+            ch
+        };
         let posted = self
             .discord
             .upload(ch, &format!("samebot.{ext}"), &bytes, "", components)
@@ -342,7 +364,7 @@ impl Bot {
                     self.discord
                         .api(
                             Method::POST,
-                            &format!("/guilds/{}/emojis", self.guild),
+                            &format!("/guilds/{}/emojis", self.emoji_guild),
                             json!({"name":asset["name"],"image":asset["image"]}),
                         )
                         .await?;

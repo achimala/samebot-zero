@@ -3,7 +3,11 @@ use sqlx::Row;
 impl Bot {
     pub async fn ingest(&self, kind: &str, data: Value) -> Result<()> {
         let guild = s(&data, "guild_id");
-        if (!guild.is_empty() && guild != self.guild)
+        if (!guild.is_empty()
+            && guild != self.guild
+            && !(guild == self.emoji_guild
+                && kind == "INTERACTION_CREATE"
+                && s(&data["data"], "custom_id").starts_with("emoji:")))
             || data["author"]["bot"] == true
             || s(&data, "user_id") == self.discord.id
         {
@@ -71,7 +75,7 @@ impl Bot {
                         } else {
                             "done"
                         };
-                        sqlx::query("update samebot.events set state=$2,updated=now() where id=$1")
+                        sqlx::query("with cleared as (delete from samebot.turns where id=$1) update samebot.events set state=$2,updated=now(),data='{}' where id=$1")
                             .bind(id)
                             .bind(state)
                             .execute(&bot.db)

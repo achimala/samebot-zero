@@ -3,9 +3,11 @@ mod decisions;
 mod discord;
 mod github;
 mod jobs;
+mod lease;
 mod media;
 mod memory;
 mod model;
+mod schedule;
 mod store;
 mod tools;
 use anyhow::{Context, Result, ensure};
@@ -15,6 +17,11 @@ use sqlx::PgPool;
 use std::{env, time::Duration};
 use twilight_gateway::{ConfigBuilder, Intents, Message, Shard, ShardId};
 
+// Keep the group owner's numeric ID out of this public repository.
+fn owner_digest(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(id.as_bytes()))
+}
 fn env_or(key: &str, fallback: &str) -> String {
     env::var(key).unwrap_or_else(|_| fallback.into())
 }
@@ -42,15 +49,18 @@ struct Bot {
     model: model::Model,
     http: reqwest::Client,
     discord: discord::Discord,
-    owner: String,
+    owner_digest: String,
     guild: String,
+    emoji_guild: String,
     home: String,
     test: bool,
 }
 
 impl Bot {
     async fn process(&self, id: &str, channel: &str, kind: &str, v: Value) -> Result<()> {
-        if kind == "MESSAGE_CREATE" {
+        if kind == "SCHEDULE" {
+            self.scheduled(id, channel, &v).await?;
+        } else if kind == "MESSAGE_CREATE" {
             if !self.command(id, channel, &v).await? {
                 self.chat(id, channel, &v).await?;
             }
@@ -129,6 +139,9 @@ impl Bot {
                     ready = true;
                     log(30, "Connected to Discord", json!({}));
                     tokio::spawn(self.clone().jobs());
+                    if !self.test {
+                        tokio::spawn(self.clone().schedule());
+                    }
                     let bot = self.clone();
                     tokio::spawn(async move {
                         bot.dispatch().await;
@@ -159,8 +172,10 @@ async fn main() -> Result<()> {
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(100))
         .build()?;
-    let options: sqlx::postgres::PgConnectOptions =
-        required("SUPABASE_DB_CONNECTION_URI")?.parse()?;
+    let options: sqlx::postgres::PgConnectOptions = required("SUPABASE_DB_CONNECTION_URI")?
+        .replace("postgresql+psycopg://", "postgresql://")
+        .parse::<sqlx::postgres::PgConnectOptions>()?
+        .statement_cache_capacity(0);
     let db = if test {
         sqlx::postgres::PgPoolOptions::new()
             .max_connections(1)
@@ -169,35 +184,44 @@ async fn main() -> Result<()> {
     } else {
         PgPool::connect_with(options).await?
     };
-    let mut lock = if test {
+    if test {
         sqlx::raw_sql("deallocate all").execute(&db).await?;
-        None
-    } else {
-        let mut c = db.acquire().await?;
-        sqlx::query("select pg_advisory_lock(721800312)")
-            .execute(&mut *c)
-            .await?;
-        Some(c)
-    };
+    }
     sqlx::raw_sql(include_str!("schema.sql"))
         .execute(&db)
         .await?;
     let bot = Bot {
         model: model::Model::new(http.clone(), test)?,
-        db,
+        db: db.clone(),
         discord: discord::Discord::new(http.clone(), test)?,
         http,
         test,
-        owner: env_or("SAMEBOT_OWNER_ID", ""),
+        owner_digest: if test {
+            owner_digest(&required("SAMEBOT_OWNER_ID")?)
+        } else {
+            "e18aa08cf51e3af6b1ecb0627b1d99e86daebf97dd66b25b10acafa4099bf76c".into()
+        },
+        emoji_guild: env_or("EMOJI_GUILD_ID", &required("MAIN_GUILD_ID")?),
         guild: required("MAIN_GUILD_ID")?,
         home: required("MAIN_CHANNEL_ID")?,
     };
-    bot.discord.register(&bot.guild).await?;
+    let owner = if test {
+        String::new()
+    } else {
+        lease::acquire(&db).await?
+    };
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    tokio::select! {
-    result=bot.gateway()=>result,
-    _=term.recv()=>Ok(()),
-    _=tokio::signal::ctrl_c()=>Ok(()),
-    lost=async {loop{tokio::time::sleep(Duration::from_secs(10)).await;if let Some(c)=lock.as_mut(){sqlx::query("select 1").execute(&mut **c).await?;}}}=>lost
+    let result = tokio::select! {
+        result=async{bot.discord.register(&bot.guild).await?;bot.gateway().await}=>result,
+        _=term.recv()=>Ok(()),
+        _=tokio::signal::ctrl_c()=>Ok(()),
+        lost=lease::renew(&db,&owner),if !test=>lost
+    };
+    if !test {
+        sqlx::query("delete from public.samebot_runtime_locks where owner_id=$1")
+            .bind(owner)
+            .execute(&db)
+            .await?;
     }
+    result
 }

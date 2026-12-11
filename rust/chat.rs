@@ -22,11 +22,32 @@ impl Bot {
             && !text.to_lowercase().contains("samebot")
             && !text.contains(&format!("<@{}>", self.discord.id))
             && !replied
-            && !self.participate(id, ch, text).await?
         {
+            let lower = text.to_lowercase();
+            if lower.contains("dank") || lower.split_whitespace().any(|word| word == "usa") {
+                let dank = lower.contains("dank");
+                let instructions = if dank {
+                    "Answer with a single contextually relevant portmanteau containing dank."
+                } else {
+                    "Draw a funny ASCII cowboy about this conversation. Only art, no fences, max 35 columns."
+                };
+                let mut answer = self
+                    .simple(ch, id, instructions, &self.history(ch, "").await?)
+                    .await?;
+                if !dank {
+                    answer = format!("```\n{answer}\n```")
+                }
+                return self.say(id, ch, &answer).await;
+            }
+            if self.participate(id, ch, text).await? {
+                return self.run_chat(id, ch, &trigger, v).await;
+            }
             return Ok(());
         }
-        let future = self.turn(id, ch, &trigger, v);
+        self.run_chat(id, ch, &trigger, v).await
+    }
+    async fn run_chat(&self, id: &str, ch: &str, trigger: &str, v: &Value) -> Result<()> {
+        let future = self.turn(id, ch, trigger, v);
         tokio::pin!(future);
         let mut timer = tokio::time::interval(Duration::from_secs(8));
         let result = loop {
@@ -72,7 +93,7 @@ impl Bot {
             Some(v) => serde_json::from_value(v)?,
             None => self.context(ch, id, trigger, _v).await?,
         };
-        let mut prev: Option<(String, usize)> = None;
+        let mut prev: Option<String> = None;
         for step in 0..9 {
             let start = items.len();
             let mut calls = vec![];
@@ -110,7 +131,7 @@ impl Bot {
                     ch,
                     id,
                     req,
-                    prev.as_ref().map(|(p, _)| (p.as_str(), &items[start..])),
+                    prev.as_ref().map(|p| (p.as_str(), &items[start..])),
                 )
                 .await?;
             let output = r["output"].as_array().context("missing output")?;
@@ -119,7 +140,7 @@ impl Bot {
             if !output.iter().any(|i| i["type"] == "function_call") {
                 return Ok(model::text(&r));
             }
-            prev = Some((s(&r, "id").into(), start));
+            prev = Some(s(&r, "id").into());
         }
         anyhow::bail!("turn limit")
     }

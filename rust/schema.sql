@@ -41,3 +41,7 @@ create table if not exists public.scrapbook_memories(
 create table if not exists samebot.summaries(
  channel text primary key, through bigint not null, body text not null
 );
+create table if not exists public.samebot_runtime_locks (
+    lock_name text primary key, owner_id text not null,
+    expires_at timestamptz not null, updated_at timestamptz not null default now()
+);

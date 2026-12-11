@@ -51,6 +51,10 @@ impl Bot {
                 .bind(ch)
                 .fetch_one(&self.db)
                 .await?;
+                ensure!(
+                    !kind.ends_with("emoji") || v["guild_id"] == self.guild,
+                    "server emoji unavailable in DMs"
+                );
                 let url = [&v, &v["referenced_message"]]
                     .iter()
                     .map(|m| s(&m["attachments"][0], "url"))

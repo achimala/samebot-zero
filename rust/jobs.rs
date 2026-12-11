@@ -4,7 +4,7 @@ use reqwest::Method;
 use sqlx::Row;
 impl Bot {
     pub fn is_owner(&self, user: &str) -> bool {
-        !self.owner.is_empty() && user == self.owner
+        !user.is_empty() && owner_digest(user) == self.owner_digest
     }
     pub async fn command(&self, id: &str, ch: &str, v: &Value) -> Result<bool> {
         let text = s(v, "content");
