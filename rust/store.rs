@@ -13,8 +13,16 @@ impl Bot {
         {
             return Ok(());
         }
+        if kind == "MESSAGE_REACTION_ADD"
+            && (data["emoji"]["name"] != "🤖" || data["member"]["user"]["bot"] == true)
+        {
+            return Ok(());
+        }
         let channel = s(&data, "channel_id");
         if kind == "INTERACTION_CREATE" {
+            if data["data"]["custom_id"] == "image:edit" {
+                return self.discord.edit_form(&data).await;
+            }
             self.discord.acknowledge(&data).await?;
         }
         let id = if kind == "MESSAGE_REACTION_ADD" {

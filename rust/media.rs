@@ -297,6 +297,8 @@ impl Bot {
             {"type":2,"style":3,"label":"Save","custom_id":"emoji:save"},
             {"type":2,"style":1,"label":"Reroll","custom_id":"emoji:reroll"},
             {"type":2,"style":2,"label":"Cancel","custom_id":"emoji:cancel"}]}])
+        } else if kind == "img" {
+            json!([{"type":1,"components":[{"type":2,"style":2,"label":"Edit","custom_id":"image:edit"}]}])
         } else {
             json!([])
         };
@@ -322,18 +324,25 @@ impl Bot {
         } else {
             ch
         };
+        let encoded = emoji.then(|| STANDARD.encode(&bytes));
         let posted = self
             .discord
-            .upload(ch, &format!("samebot.{ext}"), &bytes, "", components)
+            .upload(
+                ch,
+                &format!("samebot.{ext}"),
+                bytes,
+                s(data, "caption"),
+                components,
+            )
             .await?;
-        if emoji {
+        if let Some(encoded) = encoded {
             let name = prompt
                 .chars()
                 .filter(char::is_ascii_alphanumeric)
                 .take(22)
                 .collect::<String>()
                 .to_lowercase();
-            let asset = json!({"actor":actor,"data":data,"url":url,"name":format!("sb_{name}"),"image":format!("data:image/{ext};base64,{}",STANDARD.encode(bytes))});
+            let asset = json!({"actor":actor,"data":data,"url":url,"name":format!("sb_{name}"),"image":format!("data:image/{ext};base64,{encoded}")});
             sqlx::query("insert into samebot.assets values($1,$2,now())")
                 .bind(s(&posted, "id"))
                 .bind(asset)
@@ -345,6 +354,29 @@ impl Bot {
     pub async fn media(&self, ch: &str, actor: &str, v: &Value) -> Result<String> {
         let data = &v["data"];
         let button = s(data, "custom_id");
+        if let Some(id) = button.strip_prefix("image:submit:") {
+            let id: u64 = id.parse()?;
+            let original = self
+                .discord
+                .api(
+                    Method::GET,
+                    &format!("/channels/{ch}/messages/{id}"),
+                    Value::Null,
+                )
+                .await?;
+            ensure!(
+                original["author"]["id"] == self.discord.id,
+                "invalid source"
+            );
+            let prompt = s(&data["components"][0]["components"][0], "value");
+            let url = s(&original["attachments"][0], "url");
+            ensure!(
+                !url.is_empty() && !prompt.is_empty(),
+                "missing image or prompt"
+            );
+            self.draw(ch, actor, &request("img", prompt), url).await?;
+            return Ok("posted the edit".into());
+        }
         if button.starts_with("emoji:") {
             let id = s(&v["message"], "id");
             let asset: Option<Value> = sqlx::query_scalar(
@@ -432,13 +464,6 @@ impl Bot {
                 s(&message["attachments"][0], "url"),
             )
             .await?;
-        } else {
-            let code = if let Some(custom) = emoji["id"].as_str() {
-                format!("{name}:{custom}")
-            } else {
-                name.into()
-            };
-            self.react(ch, id, &code).await?;
         }
         Ok(())
     }

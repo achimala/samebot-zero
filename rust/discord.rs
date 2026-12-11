@@ -60,17 +60,17 @@ impl Discord {
 }
 impl Discord {
     pub async fn file(&self, ch: &str, name: &str, data: Vec<u8>, caption: &str) -> Result<Value> {
-        self.upload(ch, name, &data, caption, json!([])).await
+        self.upload(ch, name, data, caption, json!([])).await
     }
     pub async fn upload(
         &self,
         ch: &str,
         name: &str,
-        data: &[u8],
+        data: Vec<u8>,
         caption: &str,
         components: Value,
     ) -> Result<Value> {
-        let part = reqwest::multipart::Part::bytes(data.to_vec()).file_name(name.to_string());
+        let part = reqwest::multipart::Part::bytes(data).file_name(name.to_string());
         let form = reqwest::multipart::Form::new().part("files[0]", part).text(
             "payload_json",
             json!({"content":caption,"components":components,"allowed_mentions":{"parse":[]}})
@@ -85,6 +85,22 @@ impl Discord {
             .await?
             .error_for_status()?;
         Ok(res.json().await?)
+    }
+    pub async fn edit_form(&self, v: &Value) -> Result<()> {
+        let form = json!({"type":9,"data":{
+            "custom_id":format!("image:submit:{}",s(&v["message"],"id")),
+            "title":"Edit image",
+            "components":[{"type":1,"components":[{
+                "type":4,"style":2,"custom_id":"prompt","label":"What should change?","required":true,"max_length":1500
+            }]}]
+        }});
+        self.api(
+            Method::POST,
+            &format!("/interactions/{}/{}/callback", s(v, "id"), s(v, "token")),
+            form,
+        )
+        .await?;
+        Ok(())
     }
     pub async fn acknowledge(&self, v: &Value) -> Result<()> {
         self.api(

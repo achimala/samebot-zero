@@ -1,3 +1,4 @@
+import ffmpeg from "@ffmpeg-installer/ffmpeg";
 import { execFileSync } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -194,6 +195,22 @@ export class Fakecord {
     return interaction;
   }
 
+  /** Submit the last Edit image modal from this user. */
+  editImage(channelRef:string, userRef:string,prompt:string) {
+    const channel=this.discord.channelOrCreate(channelRef);
+    const user=this.discord.user(userRef);
+    const last=[...this.trace.events].reverse().find(event=>event.kind==="interaction.modal" &&
+      [...this.rest.interactions.values()].some(i=>i.user.id===user.id&&i.channelId===channel.id&&i.id===event.interactionId));
+    const key=(last?.modal as {custom_id?:string})?.custom_id;
+    if (!key) throw new Error("No open edit modal");
+    const interaction=this.newInteraction(channel.id,user,key);
+    this.touch();
+    this.discord.emit("dispatch","INTERACTION_CREATE",{
+      ...this.interactionBase(interaction.id,interaction.token,channel.id,user),type:5,
+      data:{custom_id:key,components:[{type:1,components:[{type:4,custom_id:"prompt",value:prompt}]}]},
+    });
+  }
+
   /** A fake user runs a slash command the bot registered. */
   slash(channelRef: string, userRef: string, name: string, options: Record<string, string> = {}) {
     const channel = this.discord.channelOrCreate(channelRef);
@@ -331,7 +348,7 @@ export class Fakecord {
       } else if (path === "/interactions") {
         const {response_format:{type}}=JSON.parse(body.toString());
         const format=type==="video"?["-t","2","-movflags","frag_keyframe+empty_moov","-f","mp4"]:["-frames:v","1","-vcodec","png","-f","image2pipe"];
-        const data=execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","testsrc2=s=64x64:r=12",...format,"pipe:1"]).toString("base64");
+        const data=execFileSync(ffmpeg.path,["-v","error","-f","lavfi","-i","testsrc2=s=64x64:r=12",...format,"pipe:1"]).toString("base64");
         this.trace.record("gemini",{type});
         json(response,200,{status:"completed",steps:[{type:"model_output",content:[{type,data}]}]});
       } else if (path.startsWith("/v1/agents/sessions")) {

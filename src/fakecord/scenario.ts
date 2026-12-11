@@ -17,6 +17,7 @@ export type ScenarioStep =
   | { wait: number }
   | { waitIdle: true | { quiet?: number; timeout?: number; ignoreTyping?: boolean } }
   | { click: string; message?: string; as?: string; channel?: string; values?: string[] }
+  | { editImage:string; as?:string;channel?:string }
   | { slash: string; options?: Record<string, string>; as?: string; channel?: string }
   | { react: string; message?: string; as?: string; channel?: string }
   | { mark: string }
@@ -191,6 +192,8 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
         }
       } else if ("click" in step) {
         fakecord.click(channel, as, step.message ?? `button:${step.click}`, step.click, step.values);
+      } else if ("editImage" in step) {
+        fakecord.editImage(channel,as,step.editImage);
       } else if ("slash" in step) {
         fakecord.slash(channel, as, step.slash, step.options ?? {});
       } else if ("react" in step) {
@@ -282,6 +285,7 @@ export function describeStep(step: ScenarioStep): string {
   if ("wait" in step) return `wait ${step.wait}ms`;
   if ("waitIdle" in step) return "wait until idle";
   if ("click" in step) return `click ${step.click}`;
+  if ("editImage" in step) return "submit image edit";
   if ("slash" in step) return `/${step.slash.replace(/^\//, "")}`;
   if ("react" in step) return `react ${step.react}`;
   if ("mark" in step) return step.mark;

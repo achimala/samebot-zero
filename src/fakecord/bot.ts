@@ -1,3 +1,5 @@
+import ffmpeg from "@ffmpeg-installer/ffmpeg";
+import {dirname,delimiter} from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -33,7 +35,7 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
   if (!fakecord.db) throw new Error("Missing temporary database");
   if (options.brain === "real" && !keys.openai) throw new Error("Missing OPENAI_API_KEY");
   return {
-    PATH: process.env.PATH,
+    PATH: dirname(ffmpeg.path)+delimiter+process.env.PATH,
     SAMEBOT_TEST: "1",
     FAKECORD_URL: fakecord.url,
     DISCORD_TOKEN: "fakecord-token",
