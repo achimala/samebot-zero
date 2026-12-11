@@ -1,0 +1,8 @@
+scenario Self-fix evidence in Discord: 7.22s, 1 user messages, 4 samebot messages, 0 typing requests
+samebot message 1 at 3.91s "on it. i'll post the change here for review.": typing visible 0.00s after it ✓
+samebot message 2 at 4.40s "**Before** · Fakecord": typing visible 0.00s after it ✓
+samebot message 3 at 4.40s "**After** · Fakecord": typing visible 0.00s after it ✓
+samebot message 4 at 4.41s "https://github.com/achimala/samebot-zero/pull/101": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 4 messages
+✓ expect {"message":{"channel":"fix: example","contains":"/pull/101"}} (found 1581096477592125463: https://github.com/achimala/samebot-zero/pull/101)

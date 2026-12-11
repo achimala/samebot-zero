@@ -1,0 +1,1 @@
+{"name":"Self-fix evidence in Discord","as":"anshu","steps":[{"say":"@samebot fix: example"},{"waitIdle":true},{"wait":1300},{"expect":{"message":{"channel":"fix: example","contains":"/pull/101"}}}]}
