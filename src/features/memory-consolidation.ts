@@ -6,7 +6,7 @@ const ZONE = "America/Los_Angeles";
 /** After the day's chat has died down. */
 const HOUR = 4;
 /** On the first start with this feature, the past this-many days are consolidated a week at a time. */
-const BACKFILL_DAYS = Number(process.env.MEMORY_BACKFILL_DAYS ?? 28);
+const BACKFILL_DAYS = Number(process.env.MEMORY_BACKFILL_DAYS ?? 49);
 const BACKFILL_MARKER = "/.samebot/backfilled.md";
 const DAY_MS = 24 * 60 * 60 * 1000;
 

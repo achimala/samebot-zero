@@ -18,7 +18,7 @@ what they don't know they've forgotten.
 Writing: samebot updates notes as it learns things, and a nightly job
 (`src/memory/consolidate.ts`, 4am Pacific) reads the last day of chat in every
 channel and rewrites the people and channel notes. On its first start it also
-backfills the past four weeks, a week at a time (`MEMORY_BACKFILL_DAYS`), and
+backfills the past seven weeks (back to when Honcho stopped deriving), a week at a time (`MEMORY_BACKFILL_DAYS`), and
 leaves `/.samebot/backfilled.md` in the store so that runs once. Honcho keeps
 every message (`syncMessage`) and derives conclusions on its own.
 
