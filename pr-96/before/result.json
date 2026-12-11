@@ -1,0 +1,113 @@
+{
+  "scenario": "memory",
+  "passed": true,
+  "expectations": [],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "/Users/anshu/Code/samebot-zero/.claude/worktrees/memory/fakecord-out/memory/before/trace.jsonl",
+  "summary": {
+    "scenario": "memory",
+    "durationMs": 13013,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1580839096463392799",
+        "channelId": "1100000000000000003",
+        "t": 2019,
+        "text": "pad thai, hold the cilantro.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580839109084053538",
+        "channelId": "1100000000000000003",
+        "t": 5029,
+        "text": "fair. curry then.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580839123403407424",
+        "channelId": "1100000000000000003",
+        "t": 8443,
+        "text": "unfortunately.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580839131418722371",
+        "channelId": "1580839130047184961",
+        "t": 10353,
+        "text": "the thai place on telegraph.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 4,
+    "typingRequests": [
+      {
+        "channelId": "1100000000000000003",
+        "sent": 1713,
+        "landed": 1713
+      },
+      {
+        "channelId": "1100000000000000003",
+        "sent": 3608,
+        "landed": 3608
+      },
+      {
+        "channelId": "1100000000000000003",
+        "sent": 8136,
+        "landed": 8136
+      },
+      {
+        "channelId": "1580839130047184961",
+        "sent": 10047,
+        "landed": 10047
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 1713,
+        "end": 2019,
+        "reason": "message"
+      },
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 3608,
+        "end": 5028,
+        "reason": "message"
+      },
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 8136,
+        "end": 8442,
+        "reason": "message"
+      },
+      {
+        "channelId": "1580839130047184961",
+        "userId": "1100000000000000001",
+        "start": 10047,
+        "end": 10353,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [
+      "Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+      "(node:12931) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)",
+      "Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+      "(node:12974) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)"
+    ],
+    "expectations": []
+  },
+  "summaryText": "scenario memory: 13.01s, 4 user messages, 4 samebot messages, 4 typing requests\nsamebot message 1 at 2.02s \"pad thai, hold the cilantro.\": typing visible 0.00s after it ✓\nsamebot message 2 at 5.03s \"fair. curry then.\": typing visible 0.00s after it ✓\nsamebot message 3 at 8.44s \"unfortunately.\": typing visible 0.00s after it ✓\nsamebot message 4 at 10.35s \"the thai place on telegraph.\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 4 messages\nsamebot logged 4 errors, first: Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+  "replayPath": "/Users/anshu/Code/samebot-zero/.claude/worktrees/memory/fakecord-out/memory/before/replay.html"
+}

@@ -1,0 +1,33 @@
+{
+  "name": "memory",
+  "description": "Core notes reach the brain; replies show what they reply to; a restart doesn't resend old messages; a new thread gets its parent's context.",
+  "decisions": { "should_respond": 1 },
+  "brain": {
+    "memory": {
+      "/README.md": "notes layout: people/<name>.md, channels/<channel>.md, lessons.md",
+      "/people/alice.md": "alice: vegetarian, lives in oakland, hates cilantro",
+      "/people/bob.md": "bob: runs the stock plinko bot, in nyc",
+      "/channels/general.md": "general: the main channel. running bit: bob's plinko losses",
+      "/channels/random.md": "random: should not be loaded in #general",
+      "/lessons.md": "don't suggest tacos to alice"
+    },
+    "replies": [
+      { "match": "eat", "steps": [{ "delay": 300 }, { "say": "pad thai, hold the cilantro." }] },
+      { "match": "wrong", "steps": [{ "delay": 300 }, { "say": "fair. curry then." }] },
+      { "match": "still there", "steps": [{ "delay": 300 }, { "say": "unfortunately." }] },
+      { "match": "pick", "steps": [{ "delay": 300 }, { "say": "the thai place on telegraph." }] }
+    ]
+  },
+  "steps": [
+    { "say": "samebot what should i eat tonight", "as": "alice" },
+    { "waitIdle": true },
+    { "say": "that's wrong samebot", "as": "bob", "replyTo": "last-bot" },
+    { "waitIdle": true },
+    { "restart": "deploy" },
+    { "say": "samebot you still there", "as": "alice" },
+    { "waitIdle": true },
+    { "thread": "dinner plans", "from": "last", "as": "alice" },
+    { "say": "samebot ok pick a place", "as": "alice", "channel": "dinner plans" },
+    { "waitIdle": true }
+  ]
+}

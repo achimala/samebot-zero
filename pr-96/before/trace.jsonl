@@ -1,0 +1,142 @@
+{"t":4,"at":1796971809152,"kind":"channel.create","channel":{"id":"1100000000000000003","type":0,"name":"general","guild_id":"1100000000000000002","position":0,"parent_id":null,"permission_overwrites":[],"nsfw":false,"topic":null,"last_message_id":null,"rate_limit_per_user":0}}
+{"t":4,"at":1796971809152,"kind":"fakecord.start","url":"http://127.0.0.1:57588","latency":{},"botId":"1100000000000000001","guildId":"1100000000000000002","mainChannelId":"1100000000000000003"}
+{"t":4,"at":1796971809152,"kind":"scenario.start","name":"memory","description":"Core notes reach the brain; replies show what they reply to; a restart doesn't resend old messages; a new thread gets its parent's context.","latency":{}}
+{"t":330,"at":1796971809478,"kind":"bot.log","level":30,"msg":"[dotenv@17.2.3] injecting env (0) from .env -- tip: 🔐 encrypt with Dotenvx: https://dotenvx.com"}
+{"t":546,"at":1796971809694,"kind":"bot.log","level":40,"msg":"Test mode: fake Discord, no deployment lock, no Honcho","data":{"discordApiUrl":"http://127.0.0.1:57588/api"}}
+{"t":556,"at":1796971809704,"kind":"bot.log","level":50,"msg":"Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.","stream":"stderr"}
+{"t":559,"at":1796971809707,"kind":"bot.log","level":50,"msg":"(node:12931) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)","stream":"stderr"}
+{"t":562,"at":1796971809710,"kind":"rest","method":"GET","path":"/gateway/bot","route":"gateway","status":200,"latencyMs":0,"sentAt":562,"ms":0}
+{"t":569,"at":1796971809717,"kind":"gateway.connect"}
+{"t":570,"at":1796971809718,"kind":"gateway","dir":"in","op":2,"event":"IDENTIFY"}
+{"t":570,"at":1796971809718,"kind":"gateway","dir":"out","op":0,"event":"READY","s":1}
+{"t":571,"at":1796971809719,"kind":"gateway","dir":"out","op":0,"event":"GUILD_CREATE","s":2}
+{"t":581,"at":1796971809729,"kind":"bot.log","level":30,"msg":"Scheduled next image of the day","data":{"delayMs":32990280}}
+{"t":581,"at":1796971809729,"kind":"bot.log","level":30,"msg":"Discord connected","data":{"bot":"samebot"}}
+{"t":582,"at":1796971809730,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":582,"ms":0}
+{"t":582,"at":1796971809730,"kind":"rest","method":"GET","path":"/guilds/1100000000000000002/emojis","route":"emojis","status":200,"latencyMs":0,"sentAt":582,"ms":0}
+{"t":582,"at":1796971809730,"kind":"bot.log","level":30,"msg":"Fetched custom emoji from all guilds","data":{"count":0}}
+{"t":584,"at":1796971809732,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":584,"ms":0}
+{"t":584,"at":1796971809732,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":586,"at":1796971809734,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":586,"ms":0}
+{"t":586,"at":1796971809734,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":1682,"at":1796971810830,"kind":"scenario.ready"}
+{"t":1682,"at":1796971810830,"kind":"scenario.step","index":0,"label":"alice: samebot what should i eat tonight","step":{"say":"samebot what should i eat tonight","as":"alice"}}
+{"t":1683,"at":1796971810831,"kind":"user.say","channelId":"1100000000000000003","user":"alice","content":"samebot what should i eat tonight"}
+{"t":1684,"at":1796971810832,"kind":"message.create","message":{"id":"1580839095054106654","channelId":"1100000000000000003","author":{"id":"1580839095054106653","name":"alice","bot":false},"content":"samebot what should i eat tonight","display":"samebot what should i eat tonight","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":1684,"at":1796971810832,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":3}
+{"t":1685,"at":1796971810833,"kind":"scenario.step","index":1,"label":"wait until idle","step":{"waitIdle":true}}
+{"t":1689,"at":1796971810837,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":1688,"ms":1}
+{"t":1703,"at":1796971810851,"kind":"bot.log","level":30,"msg":"Created brain agent","data":{"agentId":"agents_fake000002"}}
+{"t":1708,"at":1796971810856,"kind":"brain.session","sessionId":"sesn_fake000011","title":"samebot-brain-test: #general","budget":{"type":"limit","max_list_cost":{"amount":"2500","currency":"USD"}},"resources":[{"type":"memory_store","memory_store_id":"memory_stores_fake000008","access":"read_write","instructions":"samebot's long-term memory, shared across all channels. Keep notes small, one topic per file."}]}
+{"t":1709,"at":1796971810857,"kind":"bot.log","level":30,"msg":"Created brain session","data":{"sessionId":"sesn_fake000011","channelKey":"1100000000000000003"}}
+{"t":1711,"at":1796971810859,"kind":"brain.input","sessionId":"sesn_fake000011","text":"(new session for this channel: your sandbox starts empty. if something was going on here before, your notes in /mnt/memory/samebot-brain-test/ say what.)\n(samebot restarted; some of these you may have seen already.)\n#general, messages since you last looked:\n[msg 1580839095054106654] [just now] alice: samebot what should i eat tonight\n→ reply to this"}
+{"t":1712,"at":1796971810860,"kind":"brain.system","sessionId":"sesn_fake000011","chars":4437}
+{"t":1712,"at":1796971810860,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_running"}
+{"t":1712,"at":1796971810860,"kind":"bot.log","level":30,"msg":"Sent instructions to brain session","data":{"sessionId":"sesn_fake000011","version":"67c5ad990057","updates":0}}
+{"t":1713,"at":1796971810861,"kind":"brain.session_update","sessionId":"sesn_fake000011","update":{"metadata":{"samebot_instructions":"67c5ad990057","samebot_updates":"0"}}}
+{"t":1713,"at":1796971810861,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":1713,"at":1796971810861,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1796971820861}
+{"t":1713,"at":1796971810861,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":4}
+{"t":1713,"at":1796971810861,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":0,"sentAt":1713,"ms":0}
+{"t":2013,"at":1796971811161,"kind":"brain.say","sessionId":"sesn_fake000011","text":"pad thai, hold the cilantro."}
+{"t":2013,"at":1796971811161,"kind":"brain.event","sessionId":"sesn_fake000011","type":"agent.message"}
+{"t":2014,"at":1796971811162,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_idle"}
+{"t":2019,"at":1796971811167,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":2019,"at":1796971811167,"kind":"message.create","message":{"id":"1580839096463392799","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"pad thai, hold the cilantro.","display":"pad thai, hold the cilantro.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":2019,"at":1796971811167,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":5}
+{"t":2019,"at":1796971811167,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":2019,"ms":0}
+{"t":3603,"at":1796971812751,"kind":"scenario.step","index":2,"label":"bob: that's wrong samebot","step":{"say":"that's wrong samebot","as":"bob","replyTo":"last-bot"}}
+{"t":3603,"at":1796971812751,"kind":"user.say","channelId":"1100000000000000003","user":"bob","content":"that's wrong samebot","replyTo":"1580839096463392799"}
+{"t":3603,"at":1796971812751,"kind":"message.create","message":{"id":"1580839103107170337","channelId":"1100000000000000003","author":{"id":"1580839103107170336","name":"bob","bot":false},"content":"that's wrong samebot","display":"that's wrong samebot","attachments":[],"embeds":[],"components":[],"replyTo":"1580839096463392799","edited":false}}
+{"t":3603,"at":1796971812751,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":6}
+{"t":3604,"at":1796971812752,"kind":"scenario.step","index":3,"label":"wait until idle","step":{"waitIdle":true}}
+{"t":3607,"at":1796971812755,"kind":"brain.input","sessionId":"sesn_fake000011","text":"#general, messages since you last looked:\n[msg 1580839103107170337] [just now] bob: that's wrong samebot\n→ reply to this"}
+{"t":3607,"at":1796971812755,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_running"}
+{"t":3608,"at":1796971812756,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":3608,"at":1796971812756,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1796971822756}
+{"t":3608,"at":1796971812756,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":7}
+{"t":3608,"at":1796971812756,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":0,"sentAt":3608,"ms":0}
+{"t":3908,"at":1796971813056,"kind":"brain.say","sessionId":"sesn_fake000011","text":"fair. curry then."}
+{"t":3908,"at":1796971813056,"kind":"brain.event","sessionId":"sesn_fake000011","type":"agent.message"}
+{"t":3909,"at":1796971813057,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_idle"}
+{"t":5028,"at":1796971814176,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":5029,"at":1796971814177,"kind":"message.create","message":{"id":"1580839109084053538","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"fair. curry then.","display":"fair. curry then.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":5029,"at":1796971814177,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":8}
+{"t":5029,"at":1796971814177,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":5028,"ms":1}
+{"t":6532,"at":1796971815680,"kind":"scenario.step","index":4,"label":"deploy: samebot restarts on main","step":{"restart":"deploy"}}
+{"t":6565,"at":1796971815713,"kind":"bot.log","level":30,"msg":"Shutting down Samebot","data":{"signal":"SIGTERM"}}
+{"t":6584,"at":1796971815732,"kind":"gateway.close","code":1006}
+{"t":6588,"at":1796971815736,"kind":"bot.exit","code":143,"signal":null}
+{"t":6588,"at":1796971815736,"kind":"bot.restart","commit":"a8093ba3137d5e0c371e133c8715373843462d35"}
+{"t":6875,"at":1796971816023,"kind":"bot.log","level":30,"msg":"[dotenv@17.2.3] injecting env (0) from .env -- tip: 🔐 prevent building .env in docker: https://dotenvx.com/prebuild"}
+{"t":7051,"at":1796971816199,"kind":"bot.log","level":40,"msg":"Test mode: fake Discord, no deployment lock, no Honcho","data":{"discordApiUrl":"http://127.0.0.1:57588/api"}}
+{"t":7058,"at":1796971816206,"kind":"bot.log","level":50,"msg":"Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.","stream":"stderr"}
+{"t":7061,"at":1796971816209,"kind":"bot.log","level":50,"msg":"(node:12974) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)","stream":"stderr"}
+{"t":7063,"at":1796971816211,"kind":"rest","method":"GET","path":"/gateway/bot","route":"gateway","status":200,"latencyMs":0,"sentAt":7063,"ms":0}
+{"t":7067,"at":1796971816215,"kind":"gateway.connect"}
+{"t":7069,"at":1796971816217,"kind":"gateway","dir":"in","op":2,"event":"IDENTIFY"}
+{"t":7069,"at":1796971816217,"kind":"gateway","dir":"out","op":0,"event":"READY","s":1}
+{"t":7069,"at":1796971816217,"kind":"gateway","dir":"out","op":0,"event":"GUILD_CREATE","s":2}
+{"t":7078,"at":1796971816226,"kind":"bot.log","level":30,"msg":"Scheduled next image of the day","data":{"delayMs":32983782}}
+{"t":7079,"at":1796971816227,"kind":"bot.log","level":30,"msg":"Discord connected","data":{"bot":"samebot"}}
+{"t":7079,"at":1796971816227,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":7079,"ms":0}
+{"t":7080,"at":1796971816228,"kind":"rest","method":"GET","path":"/guilds/1100000000000000002/emojis","route":"emojis","status":200,"latencyMs":0,"sentAt":7080,"ms":0}
+{"t":7080,"at":1796971816228,"kind":"bot.log","level":30,"msg":"Fetched custom emoji from all guilds","data":{"count":0}}
+{"t":7082,"at":1796971816230,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":7082,"ms":0}
+{"t":7082,"at":1796971816230,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":7083,"at":1796971816231,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":7083,"ms":0}
+{"t":7084,"at":1796971816232,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":8107,"at":1796971817255,"kind":"scenario.step","index":5,"label":"alice: samebot you still there","step":{"say":"samebot you still there","as":"alice"}}
+{"t":8107,"at":1796971817255,"kind":"user.say","channelId":"1100000000000000003","user":"alice","content":"samebot you still there"}
+{"t":8108,"at":1796971817256,"kind":"message.create","message":{"id":"1580839122002509887","channelId":"1100000000000000003","author":{"id":"1580839095054106653","name":"alice","bot":false},"content":"samebot you still there","display":"samebot you still there","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":8108,"at":1796971817256,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":3}
+{"t":8109,"at":1796971817257,"kind":"scenario.step","index":6,"label":"wait until idle","step":{"waitIdle":true}}
+{"t":8112,"at":1796971817260,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":8112,"ms":0}
+{"t":8135,"at":1796971817283,"kind":"brain.input","sessionId":"sesn_fake000011","text":"(samebot restarted; some of these you may have seen already.)\n#general, messages since you last looked:\n[msg 1580839095054106654] [just now] alice: samebot what should i eat tonight\n[msg 1580839096463392799] [just now] samebot (you): pad thai, hold the cilantro.\n[msg 1580839103107170337] [just now] bob: that's wrong samebot\n[msg 1580839109084053538] [just now] samebot (you): fair. curry then.\n[msg 1580839122002509887] [just now] alice: samebot you still there\n→ reply to this"}
+{"t":8135,"at":1796971817283,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_running"}
+{"t":8136,"at":1796971817284,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":8136,"at":1796971817284,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1796971827284}
+{"t":8136,"at":1796971817284,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":4}
+{"t":8136,"at":1796971817284,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":0,"sentAt":8136,"ms":0}
+{"t":8437,"at":1796971817585,"kind":"brain.say","sessionId":"sesn_fake000011","text":"unfortunately."}
+{"t":8437,"at":1796971817585,"kind":"brain.event","sessionId":"sesn_fake000011","type":"agent.message"}
+{"t":8437,"at":1796971817585,"kind":"brain.event","sessionId":"sesn_fake000011","type":"session.status_idle"}
+{"t":8442,"at":1796971817590,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":8443,"at":1796971817591,"kind":"message.create","message":{"id":"1580839123403407424","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"unfortunately.","display":"unfortunately.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":8443,"at":1796971817591,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":5}
+{"t":8443,"at":1796971817591,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":8442,"ms":1}
+{"t":10025,"at":1796971819173,"kind":"scenario.step","index":7,"label":"alice starts thread dinner plans","step":{"thread":"dinner plans","from":"last","as":"alice"}}
+{"t":10026,"at":1796971819174,"kind":"gateway","dir":"out","op":0,"event":"THREAD_CREATE","s":6}
+{"t":10026,"at":1796971819174,"kind":"thread.create","channel":{"id":"1580839130047184961","type":11,"name":"dinner plans","guild_id":"1100000000000000002","position":1,"parent_id":"1100000000000000003","permission_overwrites":[],"nsfw":false,"topic":null,"last_message_id":null,"rate_limit_per_user":0,"owner_id":"1580839095054106653","thread_metadata":{"archived":false,"auto_archive_duration":1440,"archive_timestamp":"2026-12-11T06:50:19.174Z","locked":false}}}
+{"t":10026,"at":1796971819174,"kind":"message.update","message":{"id":"1580839123403407424","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"unfortunately.","display":"unfortunately.","attachments":[],"embeds":[],"components":[],"threadId":"1580839130047184961","edited":false}}
+{"t":10026,"at":1796971819174,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_UPDATE","s":7}
+{"t":10027,"at":1796971819175,"kind":"scenario.step","index":8,"label":"alice: samebot ok pick a place","step":{"say":"samebot ok pick a place","as":"alice","channel":"dinner plans"}}
+{"t":10027,"at":1796971819175,"kind":"user.say","channelId":"1580839130047184961","user":"alice","content":"samebot ok pick a place"}
+{"t":10027,"at":1796971819175,"kind":"message.create","message":{"id":"1580839130051379266","channelId":"1580839130047184961","author":{"id":"1580839095054106653","name":"alice","bot":false},"content":"samebot ok pick a place","display":"samebot ok pick a place","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":10027,"at":1796971819175,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":8}
+{"t":10027,"at":1796971819175,"kind":"scenario.step","index":9,"label":"wait until idle","step":{"waitIdle":true}}
+{"t":10031,"at":1796971819179,"kind":"rest","method":"GET","path":"/channels/1580839130047184961/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":10031,"ms":0}
+{"t":10037,"at":1796971819185,"kind":"bot.log","level":30,"msg":"Created brain agent","data":{"agentId":"agents_fake000037"}}
+{"t":10043,"at":1796971819191,"kind":"brain.session","sessionId":"sesn_fake000046","title":"samebot-brain-test: #dinner plans","budget":{"type":"limit","max_list_cost":{"amount":"2500","currency":"USD"}},"resources":[{"type":"memory_store","memory_store_id":"memory_stores_fake000043","access":"read_write","instructions":"samebot's long-term memory, shared across all channels. Keep notes small, one topic per file."}]}
+{"t":10045,"at":1796971819193,"kind":"bot.log","level":30,"msg":"Created brain session","data":{"sessionId":"sesn_fake000046","channelKey":"1580839130047184961"}}
+{"t":10047,"at":1796971819195,"kind":"brain.input","sessionId":"sesn_fake000046","text":"(new session for this channel: your sandbox starts empty. if something was going on here before, your notes in /mnt/memory/samebot-brain-test/ say what.)\n(samebot restarted; some of these you may have seen already.)\n#dinner plans, messages since you last looked:\n[msg 1580839130051379266] [just now] alice: samebot ok pick a place\n→ reply to this"}
+{"t":10047,"at":1796971819195,"kind":"brain.system","sessionId":"sesn_fake000046","chars":4437}
+{"t":10047,"at":1796971819195,"kind":"brain.event","sessionId":"sesn_fake000046","type":"session.status_running"}
+{"t":10047,"at":1796971819195,"kind":"typing.request","channelId":"1580839130047184961","userId":"1100000000000000001","user":"samebot"}
+{"t":10047,"at":1796971819195,"kind":"typing.start","channelId":"1580839130047184961","userId":"1100000000000000001","user":"samebot","until":1796971829195}
+{"t":10047,"at":1796971819195,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":9}
+{"t":10047,"at":1796971819195,"kind":"rest","method":"POST","path":"/channels/1580839130047184961/typing","route":"typing","status":204,"latencyMs":0,"sentAt":10047,"ms":0}
+{"t":10047,"at":1796971819195,"kind":"bot.log","level":30,"msg":"Sent instructions to brain session","data":{"sessionId":"sesn_fake000046","version":"67c5ad990057","updates":0}}
+{"t":10048,"at":1796971819196,"kind":"brain.session_update","sessionId":"sesn_fake000046","update":{"metadata":{"samebot_instructions":"67c5ad990057","samebot_updates":"0"}}}
+{"t":10348,"at":1796971819496,"kind":"brain.say","sessionId":"sesn_fake000046","text":"the thai place on telegraph."}
+{"t":10348,"at":1796971819496,"kind":"brain.event","sessionId":"sesn_fake000046","type":"agent.message"}
+{"t":10349,"at":1796971819497,"kind":"brain.event","sessionId":"sesn_fake000046","type":"session.status_idle"}
+{"t":10353,"at":1796971819501,"kind":"typing.stop","channelId":"1580839130047184961","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":10353,"at":1796971819501,"kind":"message.create","message":{"id":"1580839131418722371","channelId":"1580839130047184961","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"the thai place on telegraph.","display":"the thai place on telegraph.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":10353,"at":1796971819501,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":10}
+{"t":10353,"at":1796971819501,"kind":"rest","method":"POST","path":"/channels/1580839130047184961/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":10352,"ms":1}
+{"t":12959,"at":1796971822107,"kind":"scenario.end"}
+{"t":12993,"at":1796971822141,"kind":"bot.log","level":30,"msg":"Shutting down Samebot","data":{"signal":"SIGTERM"}}
+{"t":13009,"at":1796971822157,"kind":"gateway.close","code":1006}
+{"t":13013,"at":1796971822161,"kind":"bot.exit","code":143,"signal":null}
+{"t":13013,"at":1796971822161,"kind":"fakecord.stop"}

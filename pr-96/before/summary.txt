@@ -1,0 +1,8 @@
+scenario memory: 13.01s, 4 user messages, 4 samebot messages, 4 typing requests
+samebot message 1 at 2.02s "pad thai, hold the cilantro.": typing visible 0.00s after it ✓
+samebot message 2 at 5.03s "fair. curry then.": typing visible 0.00s after it ✓
+samebot message 3 at 8.44s "unfortunately.": typing visible 0.00s after it ✓
+samebot message 4 at 10.35s "the thai place on telegraph.": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 4 messages
+samebot logged 4 errors, first: Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.
