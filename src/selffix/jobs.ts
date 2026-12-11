@@ -58,6 +58,7 @@ export class SelfFixJobs {
       .send(jobKey(thread.id), `fix: ${request.request.slice(0, 60)}`, text, this.io(thread.id), {
         budgetCents: this.deps.budgetCents,
         onBudget: "stop",
+        mountRepo: true,
       })
       .catch(async (error: unknown) => {
         this.deps.logger.error({ err: error, threadId: thread.id }, "Failed to start self-fix job");
@@ -80,7 +81,7 @@ export class SelfFixJobs {
       `fix thread ${message.channelId}`,
       text,
       this.io(message.channelId),
-      { budgetCents: this.deps.budgetCents, onBudget: "stop" },
+      { budgetCents: this.deps.budgetCents, onBudget: "stop", mountRepo: true },
     );
   }
 
@@ -89,6 +90,7 @@ export class SelfFixJobs {
     await this.deps.brain.send(jobKey(threadId), `fix thread ${threadId}`, text, this.io(threadId), {
       budgetCents: this.deps.budgetCents,
       onBudget: "stop",
+        mountRepo: true,
     });
   }
 

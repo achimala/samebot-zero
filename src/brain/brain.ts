@@ -1,14 +1,16 @@
+import { createHash } from "node:crypto";
 import Anthropic, { type ClientOptions } from "@anthropic-ai/sdk";
 import type { Logger } from "pino";
 import { Agent as HttpAgent, fetch as undiciFetch } from "undici";
 import {
+  AGENT_SYSTEM,
   BRAIN_MODEL,
   BRAIN_NAME,
   CUSTOM_TOOLS,
+  INSTRUCTIONS,
   REPO_PATH,
   REPO_URL,
   SESSION_BUDGET_CENTS,
-  SYSTEM_PROMPT,
 } from "./config";
 import type { SessionStore } from "./session-store";
 
@@ -17,6 +19,29 @@ const TYPING_INTERVAL_MS = 8000;
 /** Stop showing "typing" if nothing comes back for this long. */
 const TYPING_TIMEOUT_MS = 3 * 60_000;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
+/**
+ * Each instruction update is appended to a session's context, so after this
+ * many the session is rolled over (with a handoff) instead.
+ */
+const MAX_INSTRUCTION_UPDATES = 8;
+/** How long a session being replaced gets to save its notes. */
+const HANDOFF_TIMEOUT_MS = 3 * 60_000;
+const MEMORY_PATH = `/mnt/memory/${BRAIN_NAME}`;
+
+const AGENT_TOOLS = [
+  {
+    type: "agent_toolset_20260401" as const,
+    // Unattended: nobody is there to approve tool calls, and the
+    // sandbox holds no secrets (vault credentials are injected at egress).
+    default_config: { enabled: true, permission_policy: { type: "always_allow" as const } },
+  },
+  ...CUSTOM_TOOLS,
+];
+
+const version = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 12);
+/** Recorded in each session's metadata, to tell when a live session needs updating. */
+const INSTRUCTIONS_VERSION = version(INSTRUCTIONS);
+const TOOLS_VERSION = version(AGENT_TOOLS);
 
 /**
  * Secrets the sandbox can use without seeing them. Render's key is not one of
@@ -35,6 +60,8 @@ export interface SessionOptions {
   budgetCents?: string;
   /** What to do when the cap is hit: start a fresh session (chat channels) or stop (jobs). */
   onBudget?: "replace" | "stop";
+  /** Mount the samebot repo in the sandbox (self-fix jobs). Fixed when the session is created. */
+  mountRepo?: boolean;
 }
 
 export interface OutputFile {
@@ -71,6 +98,13 @@ interface Setup {
  * user.message events; a stream that stays open for the session's lifetime
  * posts whatever the agent says, whenever it says it (including results of
  * background work that finishes later).
+ *
+ * Sessions outlive deploys. A session keeps the agent version it was created
+ * with, so the agent's own prompt only points at the instructions, which are
+ * sent into the session as a system message and sent again when they change.
+ * New tools are swapped into live sessions. Only a model change, or too many
+ * instruction updates, replaces a session, and the old one first saves what
+ * matters to long-term memory.
  */
 export class Brain {
   readonly client: Anthropic;
@@ -118,15 +152,17 @@ export class Brain {
     return this.store.get(channelKey);
   }
 
-  async createSession(channelKey: string, title: string, budgetCents = SESSION_BUDGET_CENTS): Promise<string> {
+  async createSession(channelKey: string, title: string, options: SessionOptions = {}): Promise<string> {
     const { agentId, environmentId, memoryStoreId, vaultId } = await this.ensureSetup();
     const session = await this.client.beta.sessions.create({
       agent: agentId,
       environment_id: environmentId,
       title: `${BRAIN_NAME}: ${title}`,
+      // Instructions go in with the first message (see ChannelSession.send).
+      metadata: { samebot_tools: TOOLS_VERSION, samebot_instructions: "none", samebot_updates: "0" },
       budget: {
         type: "limit",
-        max_list_cost: { amount: budgetCents, currency: "USD" },
+        max_list_cost: { amount: options.budgetCents ?? SESSION_BUDGET_CENTS, currency: "USD" },
       },
       ...(vaultId && { vault_ids: [vaultId] }),
       resources: [
@@ -137,7 +173,7 @@ export class Brain {
           instructions:
             "samebot's long-term memory, shared across all channels. Keep notes small, one topic per file.",
         },
-        ...(this.secrets.githubToken
+        ...(options.mountRepo && this.secrets.githubToken
           ? [
               {
                 type: "github_repository" as const,
@@ -167,16 +203,8 @@ export class Brain {
     const agentConfig = {
       name: BRAIN_NAME,
       model: { id: BRAIN_MODEL, effort: "medium" as const },
-      system: SYSTEM_PROMPT,
-      tools: [
-        {
-          type: "agent_toolset_20260401" as const,
-          // Unattended: nobody is there to approve tool calls, and the
-          // sandbox holds no secrets (vault credentials are injected at egress).
-          default_config: { enabled: true, permission_policy: { type: "always_allow" as const } },
-        },
-        ...CUSTOM_TOOLS,
-      ],
+      system: AGENT_SYSTEM,
+      tools: AGENT_TOOLS,
       multiagent: {
         type: "multiagent_20261001" as const,
         workflows: { type: "enabled" as const },
@@ -311,6 +339,12 @@ export class Brain {
  */
 class ChannelSession {
   private sessionId: string | null = null;
+  /** What the live session has, from its metadata. */
+  private instructionsVersion = "none";
+  private instructionUpdates = 0;
+  private toolsVersion = TOOLS_VERSION;
+  /** Created by this process and not yet sent anything. */
+  private fresh = false;
   private streaming = false;
   private readonly seenEvents = new Set<string>();
   private readonly sentFiles = new Set<string>();
@@ -334,25 +368,87 @@ class ChannelSession {
 
   async send(text: string) {
     const sessionId = await this.ensureSession();
+    await this.updateTools(sessionId);
     this.startTyping();
+    const updating = this.instructionsVersion !== INSTRUCTIONS_VERSION;
+    const message = this.fresh
+      ? `(new session for this channel: your sandbox starts empty. if something was going on here before, your notes in ${MEMORY_PATH}/ say what.)\n${text}`
+      : text;
     await this.brain.client.beta.sessions.events.send(sessionId, {
-      events: [{ type: "user.message", content: [{ type: "text", text }] }],
+      events: [
+        { type: "user.message", content: [{ type: "text", text: message }] },
+        // Must come straight after the message it goes with.
+        ...(updating ? [{ type: "system.message" as const, content: [{ type: "text" as const, text: INSTRUCTIONS }] }] : []),
+      ],
     });
+    this.fresh = false;
+    if (updating) {
+      // A session's first set isn't an update.
+      if (this.instructionsVersion !== "none") {
+        this.instructionUpdates += 1;
+      }
+      this.instructionsVersion = INSTRUCTIONS_VERSION;
+      this.logger.info({ sessionId, version: INSTRUCTIONS_VERSION, updates: this.instructionUpdates }, "Sent instructions to brain session");
+      await this.brain.client.beta.sessions
+        .update(sessionId, {
+          metadata: { samebot_instructions: INSTRUCTIONS_VERSION, samebot_updates: String(this.instructionUpdates) },
+        })
+        .catch((error: unknown) => {
+          this.logger.warn({ err: error, sessionId }, "Failed to record brain session's instructions");
+        });
+    }
+  }
+
+  /** Swaps the current tools into a session created with older ones. */
+  private async updateTools(sessionId: string) {
+    if (this.toolsVersion === TOOLS_VERSION) {
+      return;
+    }
+    try {
+      await this.brain.client.beta.sessions.update(sessionId, {
+        agent: { tools: AGENT_TOOLS },
+        metadata: { samebot_tools: TOOLS_VERSION },
+      });
+      this.toolsVersion = TOOLS_VERSION;
+      this.logger.info({ sessionId, version: TOOLS_VERSION }, "Updated brain session's tools");
+    } catch (error) {
+      // Not while it's mid-turn, for one. The next message tries again.
+      this.logger.warn({ err: error, sessionId }, "Failed to update brain session's tools");
+    }
   }
 
   private async ensureSession(): Promise<string> {
     if (!this.sessionId) {
       const existing = await this.brain.findSession(this.channelKey);
-      if (existing) {
-        const session = await this.brain.client.beta.sessions
-          .retrieve(existing)
-          .catch(() => null);
-        if (session && session.status !== "terminated" && !session.archived_at) {
-          this.sessionId = existing;
+      const session = existing ? await this.brain.client.beta.sessions.retrieve(existing).catch(() => null) : null;
+      if (session && session.status !== "terminated" && !session.archived_at) {
+        const metadata = session.metadata ?? {};
+        const instructions = metadata.samebot_instructions ?? "none";
+        const updates = Number(metadata.samebot_updates ?? 0);
+        const model = typeof session.agent.model === "string" ? session.agent.model : session.agent.model.id;
+        const replaceBecause =
+          model !== BRAIN_MODEL
+            ? `model changed from ${model}`
+            : instructions !== INSTRUCTIONS_VERSION && updates >= MAX_INSTRUCTION_UPDATES
+              ? `${updates} instruction updates`
+              : null;
+        if (replaceBecause) {
+          await this.handOff(session.id, replaceBecause);
+        } else {
+          this.sessionId = session.id;
+          this.instructionsVersion = instructions;
+          this.instructionUpdates = updates;
+          this.toolsVersion = metadata.samebot_tools ?? "none";
           await this.markExistingFilesSent();
         }
       }
-      this.sessionId ??= await this.brain.createSession(this.channelKey, this.title, this.options.budgetCents);
+      if (!this.sessionId) {
+        this.sessionId = await this.brain.createSession(this.channelKey, this.title, this.options);
+        this.instructionsVersion = "none";
+        this.instructionUpdates = 0;
+        this.toolsVersion = TOOLS_VERSION;
+        this.fresh = true;
+      }
     }
     if (!this.streaming) {
       this.streaming = true;
@@ -487,7 +583,7 @@ class ChannelSession {
           await this.io.say("-# hit my spending cap for this channel, starting a fresh session next time");
           // Replace it now so the stored id never points at the spent session.
           this.sessionId = null;
-          await this.brain.createSession(this.channelKey, this.title, this.options.budgetCents).catch((error: unknown) => {
+          await this.brain.createSession(this.channelKey, this.title, this.options).catch((error: unknown) => {
             this.logger.error({ err: error }, "Failed to replace brain session");
           });
           return true;
@@ -504,6 +600,56 @@ class ChannelSession {
       default:
         return false;
     }
+  }
+
+  /**
+   * Before a session is replaced: asks it to save what the next session will
+   * need to long-term memory (nothing it says is posted), then archives it.
+   */
+  private async handOff(sessionId: string, reason: string) {
+    this.logger.info({ sessionId, channelKey: this.channelKey, reason }, "Handing off brain session");
+    const client = this.brain.newClient();
+    try {
+      const stream = await client.beta.sessions.events.stream(sessionId);
+      const timeout = setTimeout(() => stream.controller.abort(), HANDOFF_TIMEOUT_MS);
+      try {
+        await this.brain.client.beta.sessions.events.send(sessionId, {
+          events: [{ type: "user.message", content: [{ type: "text", text: handoffMessage(this.title) }] }],
+        });
+        // Ignore anything from before the handoff turn started.
+        let started = false;
+        for await (const event of stream) {
+          if (event.type === "session.status_running" || event.type.startsWith("agent.")) {
+            started = true;
+          }
+          if (event.type === "agent.custom_tool_use") {
+            await this.brain.client.beta.sessions.events.send(sessionId, {
+              events: [
+                {
+                  type: "user.custom_tool_result",
+                  custom_tool_use_id: event.id,
+                  content: [{ type: "text", text: "not available while handing off; only save notes" }],
+                },
+              ],
+            });
+          }
+          if (
+            event.type === "session.status_terminated" ||
+            (started && event.type === "session.status_idle" && event.stop_reason.type !== "requires_action")
+          ) {
+            break;
+          }
+        }
+      } finally {
+        clearTimeout(timeout);
+        stream.controller.abort();
+      }
+    } catch (error) {
+      this.logger.warn({ err: error, sessionId }, "Brain session handoff failed");
+    }
+    await this.brain.client.beta.sessions.archive(sessionId).catch((error: unknown) => {
+      this.logger.warn({ err: error, sessionId }, "Failed to archive replaced brain session");
+    });
   }
 
   private async markExistingFilesSent() {
@@ -572,4 +718,12 @@ class ChannelSession {
     clearInterval(this.typingTimer);
     this.typingTimer = undefined;
   }
+}
+
+function handoffMessage(title: string): string {
+  return [
+    `(from samebot's code, not the chat: this session is being replaced, and it ends after this turn, sandbox included. the next session for ${title} starts with an empty sandbox and none of this conversation.`,
+    `before it ends, save what the next one will need in ${MEMORY_PATH}/: what's going on in ${title} right now, anything you promised or are in the middle of, and anything in your sandbox worth keeping (copy small files over; for big ones, note where they came from). update existing notes rather than adding duplicates.`,
+    `nothing you write now is posted to the chat, so don't write a message, just save the notes.)`,
+  ].join("\n\n");
 }
