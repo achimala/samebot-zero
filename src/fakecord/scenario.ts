@@ -10,7 +10,8 @@ import { Fakecord, type FakeRenderLog } from "./server";
 
 /** Who says what, where. channel and as default to the scenario's. */
 export type ScenarioStep =
-  | { say: string; as?: string; channel?: string; files?: string[] }
+  /** replyTo ("last", "last-bot" or a message id) sends it as a Discord reply with ping off. */
+  | { say: string; as?: string; channel?: string; files?: string[]; replyTo?: string }
   | { wait: number }
   | { waitIdle: true | { quiet?: number; timeout?: number; ignoreTyping?: boolean } }
   | { click: string; message?: string; as?: string; channel?: string; values?: string[] }
@@ -179,7 +180,7 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
           data: readFileSync(resolve(file)),
           contentType: contentTypeOf(file),
         }));
-        fakecord.say(channel, as, step.say, files);
+        fakecord.say(channel, as, step.say, files, step.replyTo);
       } else if ("wait" in step) {
         await new Promise((resolveWait) => setTimeout(resolveWait, step.wait));
       } else if ("waitIdle" in step) {
@@ -280,7 +281,7 @@ function check(fakecord: Fakecord, expect: Expectation, defaultChannel: string):
 }
 
 export function describeStep(step: ScenarioStep): string {
-  if ("say" in step) return `${step.as ?? "user"}: ${step.say}`;
+  if ("say" in step) return `${step.as ?? "user"}${step.replyTo ? ` (reply to ${step.replyTo})` : ""}: ${step.say}`;
   if ("wait" in step) return `wait ${step.wait}ms`;
   if ("waitIdle" in step) return "wait until idle";
   if ("click" in step) return `click ${step.click}`;
