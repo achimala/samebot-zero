@@ -69,10 +69,10 @@ impl Bot {
         let mut index = 0;
         while !rest.is_empty() {
             let mut end = rest.chars().take(1800).map(char::len_utf8).sum();
-            if end < rest.len() {
-                if let Some(i) = rest[..end].rfind(char::is_whitespace).filter(|i| *i > 0) {
-                    end = i;
-                }
+            if end < rest.len()
+                && let Some(i) = rest[..end].rfind(char::is_whitespace).filter(|i| *i > 0)
+            {
+                end = i;
             }
             let chunk = &rest[..end];
             let nonce = format!("{id}-{index}");

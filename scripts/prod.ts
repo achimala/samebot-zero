@@ -1,28 +1,13 @@
-/**
- * Read-only look at prod samebot: what's deployed, its logs, and what its
- * brain sessions are doing. Nothing here changes anything.
- *
- *   pnpm prod                         status: deploy, settings, restarts, recent problems
- *   pnpm prod logs [-m 60] [-w] [-q text] [-n 100] [--start ISO --end ISO]
- *   pnpm prod events [-n 20]          deploys, crashes (oomKilled vs nonZeroExit), restarts
- *   pnpm prod wait [sha]              wait until a commit (default origin/main) is live and connected
- *   pnpm prod sessions [--all]        brain sessions: channel, status, instructions and tools
- *   pnpm prod session <channel|id> [-n 40] [--full]   a session's recent turns
- *   pnpm prod memory [file]           samebot's long-term notes, or one of them
- *
- * Add --test to look at the samebot-brain-test agent's sessions and notes.
- * Needs RENDER_API_KEY (or the Render CLI's key in ~/.render/cli.yaml) and
- * ANTHROPIC_API_KEY.
- */
+/** Read-only access to the Render worker and Postgres. See AGENTS.md. */
 import "dotenv/config";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import Anthropic from "@anthropic-ai/sdk";
+import { Client } from "pg";
 import pino from "pino";
-import { RENDER_SERVICE_ID, type ReadLogsInput, RenderLogs } from "../src/selffix/render-logs";
+import { RENDER_SERVICE_ID, type ReadLogsInput, RenderLogs } from "./render-logs";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -34,20 +19,11 @@ const { values, positionals } = parseArgs({
     limit: { type: "string", short: "n" },
     start: { type: "string" },
     end: { type: "string" },
-    all: { type: "boolean" },
-    full: { type: "boolean" },
-    test: { type: "boolean" },
   },
 });
-if (values.test) {
-  process.env.BRAIN_NAME = "samebot-brain-test";
-}
-const { BRAIN_NAME } = await import("../src/brain/config");
-const { INSTRUCTIONS_VERSION, TOOLS_VERSION } = await import("../src/brain/brain");
-
 const RENDER_API = "https://api.render.com/v1";
 /** Settings worth knowing about. Only whether they're set is shown, never values. */
-const SETTINGS = ["ANTHROPIC_API_KEY", "DISCORD_TOKEN", "GITHUB_TOKEN", "RENDER_API_KEY", "SELF_FIX_BUDGET_CENTS"];
+const SETTINGS = ["OPENAI_API_KEY","GOOGLE_API_KEY","OPENROUTER_API_KEY","SUPABASE_DB_CONNECTION_URI", "DISCORD_TOKEN", "GITHUB_TOKEN", "RENDER_API_KEY", "SELF_FIX_BUDGET_CENTS"];
 
 const renderKey = process.env.RENDER_API_KEY ?? renderCliKey();
 const logs = new RenderLogs(renderKey, pino({ level: "silent" }));
@@ -79,13 +55,11 @@ switch (command) {
     await waitForDeploy(arg);
     break;
   case "sessions":
-    await sessions();
-    break;
   case "session":
-    await transcript(arg);
-    break;
   case "memory":
-    await memory(arg);
+  case "usage":
+  case "jobs":
+    await inspect(command,arg);
     break;
   default:
     console.error(`unknown command ${command}; see the top of scripts/prod.ts`);
@@ -144,8 +118,8 @@ async function waitForDeploy(sha = originMain()) {
   // Live means started, not connected: the new instance waits for the old one's lock.
   const since = deploy.finishedAt ?? new Date().toISOString();
   while (Date.now() < deadline) {
-    const connected = await logs.read({ start: since, end: new Date().toISOString(), query: "Discord connected" });
-    if (connected.includes("Discord connected")) {
+    const connected = await logs.read({ start: since, end: new Date().toISOString(), query: "Connected to Discord" });
+    if (connected.includes("Connected to Discord")) {
       console.log("  connected to Discord");
       console.log(`\n${await logs.read({ start: since, end: new Date().toISOString(), level: "warn" })}`);
       return;
@@ -156,134 +130,27 @@ async function waitForDeploy(sha = originMain()) {
   process.exit(1);
 }
 
-async function sessions() {
-  const client = new Anthropic();
-  const prefix = `${BRAIN_NAME}: `;
-  const rows: string[] = [];
-  for await (const session of client.beta.sessions.list({ limit: 100 })) {
-    if (!session.title?.startsWith(prefix) || (session.archived_at && !values.all)) {
-      continue;
-    }
-    const metadata = session.metadata ?? {};
-    const instructions = metadata.samebot_instructions;
-    const tools = metadata.samebot_tools;
-    rows.push(
-      [
-        session.title.slice(prefix.length).padEnd(28),
-        session.id,
-        (session.archived_at ? "archived" : session.status).padEnd(10),
-        ago(session.updated_at).padEnd(9),
-        `agent v${session.agent.version}`,
-        `instructions ${instructions === INSTRUCTIONS_VERSION ? "current" : (instructions ?? "never sent")}`,
-        `(${metadata.samebot_updates ?? 0} updates)`,
-        `tools ${tools === TOOLS_VERSION ? "current" : (tools ?? "original")}`,
-      ].join("  "),
-    );
-    if (rows.length >= 40) {
-      break;
-    }
-  }
-  console.log(rows.length > 0 ? rows.join("\n") : "no sessions");
-  console.log(`\n"current" means the same as this checkout. A stale session is upgraded on its channel's next message.`);
-}
-
-async function transcript(target?: string) {
-  if (!target) {
-    throw new Error("which session? a channel name like general, a thread title like fix:, or a sesn_ id");
-  }
-  const client = new Anthropic();
-  let sessionId = target.startsWith("sesn_") ? target : undefined;
-  if (!sessionId) {
-    const wanted = target.replace(/^#/, "").toLowerCase();
-    for await (const session of client.beta.sessions.list({ limit: 100 })) {
-      if (!session.archived_at && session.title?.startsWith(`${BRAIN_NAME}: `) && session.title.toLowerCase().includes(wanted)) {
-        sessionId = session.id;
-        console.log(`${session.title} (${session.id})\n`);
-        break;
-      }
-    }
-  }
-  if (!sessionId) {
-    throw new Error(`no live session with "${target}" in its title; try pnpm prod sessions`);
-  }
-  const width = values.full ? Infinity : 400;
-  const lines: string[] = [];
-  for await (const event of client.beta.sessions.events.list(sessionId, { order: "desc", limit: 100 })) {
-    const line = describe(event as unknown as Record<string, unknown>, width);
-    if (line) {
-      lines.push(`${String(event.processed_at ?? "").slice(11, 19)} ${line}`);
-    }
-    if (lines.length >= (limit ?? 40)) {
-      break;
-    }
-  }
-  console.log(lines.reverse().join("\n"));
-}
-
-function describe(event: Record<string, unknown>, width: number): string | null {
-  const raw = (content: unknown) =>
-    ((Array.isArray(content) ? content : []) as Array<{ text?: string }>)
-      .map((block) => block.text ?? "")
-      .join("")
-      .trim();
-  const text = (content: unknown) => clip(raw(content), width);
-  switch (event.type) {
-    case "user.message":
-      return `→ ${text(event.content)}`;
-    case "system.message":
-      return `→ [instructions sent, ${raw(event.content).length} chars]`;
-    case "agent.message":
-      return `← ${text(event.content)}`;
-    case "agent.tool_use":
-    case "agent.custom_tool_use":
-    case "agent.mcp_tool_use":
-      return `  ${String(event.name)} ${clip(JSON.stringify(event.input), Math.min(width, 200))}`;
-    case "user.custom_tool_result":
-      return `  = ${text(event.content)}`;
-    case "workflow_run.created":
-      return `  workflow run started: ${String(event.name ?? event.workflow_run_id)}`;
-    case "workflow_run.status_ended":
-      return `  workflow run ended: ${JSON.stringify((event.result as { type?: string } | undefined)?.type)}`;
-    case "session.error":
-      return `  ERROR ${clip(JSON.stringify(event.error), 300)}`;
-    case "session.status_idle": {
-      const reason = (event.stop_reason as { type?: string } | undefined)?.type;
-      return reason === "end_turn" || reason === "requires_action" ? null : `  (stopped: ${reason})`;
-    }
-    case "session.status_terminated":
-      return "  (session terminated)";
-    default:
-      return null;
-  }
-}
-
-async function memory(path?: string) {
-  const client = new Anthropic();
-  let store;
-  for await (const candidate of client.beta.memoryStores.list()) {
-    if (candidate.name === BRAIN_NAME) {
-      store = candidate;
-      break;
-    }
-  }
-  if (!store) {
-    throw new Error(`no memory store named ${BRAIN_NAME}`);
-  }
-  const memories = client.beta.memoryStores.memories;
-  const wanted = path?.replace(/^\/?/, "/");
-  for await (const entry of memories.list(store.id)) {
-    const item = entry as unknown as { id: string; path?: string; updated_at?: string; size_bytes?: number };
-    if (!wanted) {
-      console.log(`${(item.path ?? item.id).padEnd(40)} ${ago(item.updated_at)}`);
-    } else if (item.path === wanted) {
-      const full = (await memories.retrieve(item.id, { memory_store_id: store.id })) as unknown as { content?: string };
-      console.log(full.content ?? "");
-      return;
-    }
-  }
-  if (wanted) {
-    throw new Error(`no note at ${wanted}; run pnpm prod memory to list them`);
-  }
+async function inspect(kind:string, channel?:string) {
+  const uri=process.env.SUPABASE_DB_CONNECTION_URI;
+  if (!uri) throw new Error("Set SUPABASE_DB_CONNECTION_URI to inspect Postgres");
+  if (kind==="session"&&!channel) throw new Error("Pass a channel ID");
+  const queries:Record<string,string>={
+    sessions:"select channel,count(*),max(created) as last from samebot.chat group by channel order by last desc",
+    session:"select created,author,body from samebot.chat where channel=$1 order by seq desc",
+    memory:"select channel,name,body,source from samebot.notes where $1::text is null or channel=$1 order by updated desc",
+    usage:"select channel,model,count(*),sum(usd) as estimated_usd, sum((tokens->>'input_tokens')::bigint) as input,sum((tokens->'input_tokens_details'->>'cached_tokens')::bigint) as cached from samebot.usage where created>=date_trunc('month',now()) group by channel,model order by estimated_usd desc",
+    jobs:"select channel,thread,status,pr,updated from samebot.jobs order by updated desc",
+  };
+  const sql=queries[kind]!;
+  const args: (string|number|null)[]=sql.includes("$1")?[channel??null]:[];
+  args.push(limit??40);
+  const client=new Client({connectionString:uri.replace("postgresql+psycopg://","postgresql://")});
+  await client.connect();
+  try{
+    await client.query("begin read only");
+    const result=await client.query(sql+" limit $"+args.length,args);
+    console.table(result.rows);
+  } finally {await client.end();}
 }
 
 interface Deploy {

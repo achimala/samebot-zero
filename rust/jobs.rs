@@ -9,13 +9,12 @@ impl Bot {
     pub async fn command(&self, id: &str, ch: &str, v: &Value) -> Result<bool> {
         let text = s(v, "content");
         let actor = s(&v["author"], "id");
-        if self.is_owner(actor) {
-            if let Some((old,task,pr))=sqlx::query_as::<_,(String,String,i32)>("select id,task,pr from samebot.jobs where thread=$1 and status='feedback' and updated>now()-interval '10 minutes' order by updated desc limit 1").bind(ch).fetch_optional(&self.db).await?{
+        if self.is_owner(actor)
+            && let Some((old,task,pr))=sqlx::query_as::<_,(String,String,i32)>("select id,task,pr from samebot.jobs where thread=$1 and status='feedback' and updated>now()-interval '10 minutes' order by updated desc limit 1").bind(ch).fetch_optional(&self.db).await?{
  self.enqueue(id,ch,ch,&format!("{task}\nReplace PR #{pr} with a new PR from main including this feedback: {text}"),true).await?;
  sqlx::query("update samebot.jobs set status='superseded' where id=$1").bind(old).execute(&self.db).await?;
  return Ok(true)
  }
-        }
         let mention = format!("<@{}>", self.discord.id);
         let Some(cmd) = text
             .trim()

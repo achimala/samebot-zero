@@ -25,8 +25,7 @@ export function realKeys(botDir: string) {
   const pick = (name: string) => process.env[name] || fromFile[name] || undefined;
   return {
     openai: pick("OPENAI_API_KEY"),
-    openRouter: pick("OPENROUTER_API_KEY"),
-    google: pick("GOOGLE_API_KEY"),
+
   };
 }
 
@@ -47,7 +46,7 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
     SUPABASE_DB_CONNECTION_URI: fakecord.db.url,
     GITHUB_TOKEN: "fakecord",
     OPENAI_API_KEY: options.brain === "real" ? keys.openai : "fakecord",
-    OPENROUTER_API_KEY: options.fakeDecisions ? "fakecord" : keys.openRouter ?? "fakecord",
+    OPENROUTER_API_KEY: "fakecord",
     ...options.env,
   };
 }

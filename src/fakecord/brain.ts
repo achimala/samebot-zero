@@ -45,7 +45,7 @@ export class ScriptedBrain {
       let steps=this.next.get(req.previous_response_id??last?.call_id??"");
       if(!steps){
         const reply=this.script.replies?.find(r=>!r.match||new RegExp(r.match,"i").test(trigger.content));
-        if(reply?.once)this.script.replies=this.script.replies?.filter(r=>r!==reply);
+        if(reply?.once)this.script.replies=this.script.replies?.filter(r=>r!==reply)??[];
         steps=reply?.steps.slice()??[{say:"(no scripted reply)"}];
       }
       const output: unknown[]=[];

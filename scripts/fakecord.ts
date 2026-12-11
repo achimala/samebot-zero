@@ -2,7 +2,7 @@
  * fakecord: run samebot against a fake Discord and drive it from the terminal.
  *
  *   pnpm fakecord up [--brain scripted|real] [--script brain.json] [--latency typing=400] [--port 3999]
- *       start fakecord and samebot (src/index.ts, unchanged) against it; Ctrl-C stops both
+ *       start fakecord and samebot (the Rust binary) against it; Ctrl-C stops both
  *   pnpm fakecord serve [--port 3999]           fakecord only, for a bot you start yourself
  *   pnpm fakecord say <channel> <user> <text> [--file path]
  *   pnpm fakecord react <channel> <user> <message-id|last> <emoji>
@@ -28,7 +28,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileS
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { BrainScript } from "../src/fakecord/brain";
-import { startBot, stopBot, type BrainMode } from "../src/fakecord/bot";
+import { botEnv, startBot, stopBot, type BrainMode } from "../src/fakecord/bot";
 import { publishRecordings } from "../src/fakecord/publish";
 import { renderReplay, snapshot } from "../src/fakecord/render";
 import { buildReplayHtml } from "../src/fakecord/replay";
@@ -167,7 +167,8 @@ async function up(serveOnly: boolean) {
   await fakecord.startDb();
   console.error(`fakecord listening on ${url} (REST ${url}/api, gateway ${url.replace("http", "ws")}/gateway)`);
   if (serveOnly) {
-    console.error(`point a bot at it with SAMEBOT_TEST=1 DISCORD_API_URL=${url}/api`);
+    const { PATH: _path, ...env }=botEnv(fakecord,{brain:"scripted",fakeDecisions:true});
+    console.error(Object.entries(env).map(([key,value])=>key+"='"+value+"'").join(" ")+" cargo run");
   }
   let bot: ReturnType<typeof startBot> | undefined;
   if (!serveOnly) {

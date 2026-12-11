@@ -1,6 +1,6 @@
 import pino from "pino";
 import { afterEach, describe, expect, it } from "vitest";
-import { Fakecord } from "../fakecord/server";
+import { Fakecord } from "../src/fakecord/server";
 import { RenderLogs, formatLog } from "./render-logs";
 
 const logger = pino({ level: "silent" });
