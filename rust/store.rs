@@ -10,6 +10,9 @@ impl Bot {
             return Ok(());
         }
         let channel = s(&data, "channel_id");
+        if kind == "INTERACTION_CREATE" {
+            self.discord.acknowledge(&data).await?;
+        }
         let id = if kind == "MESSAGE_REACTION_ADD" {
             format!(
                 "{}:{}:{}",

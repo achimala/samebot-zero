@@ -327,6 +327,20 @@ export class Fakecord {
         } else {
           response.writeHead(200, { "content-type": file.contentType, "content-length": file.data.length }).end(file.data);
         }
+      } else if (path.startsWith("/v1/agents/sessions")) {
+        this.trace.record("agent", {path});
+        if (path.endsWith("/sessions")) {
+          const {metadata, environment} = JSON.parse(body.toString());
+          json(response,200,{id:(environment.files ? "code_" : "research_")+metadata.samebot_job});
+        } else if(path.endsWith("/artifacts")){
+          json(response,200,{data:path.includes("code_")?["before.html","after.html","change.json"].map(id=>({id,path:"/workspace/outputs/"+id})):[]});
+        } else if(path.endsWith("/items")){
+          json(response,200,{data:[{role:"assistant",type:"message",content:[{type:"output_text",text:"research finished"}]}]});
+        } else if(path.endsWith("/change.json/content")){
+          json(response,200,{title:"sample fix",summary:"tested",files:[{path:"rust/main.rs",content:"fn main(){}"}]});
+        } else if(path.endsWith(".html/content")){
+          response.end("<html>replay</html>");
+        } else json(response,200,{status:"idle",usage:{},spend_control:{consumed:3}});
       } else if (path === "/v1/responses") {
         json(response,200,await this.brain.reply(JSON.parse(body.toString()),true));
       } else if (path.startsWith("/github/")) {

@@ -100,6 +100,10 @@ export class FakeGitHub {
     const input = body.length ? (JSON.parse(body.toString("utf8")) as Record<string, unknown>) : {};
     let match: RegExpMatchArray | null;
 
+    if (method === "GET" && route.startsWith("/tarball/")) return {status:200,body:null,raw:Buffer.from("fixture")};
+    if (method === "POST" && route === "/git/trees") return {status:201,body:{sha:this.sha("tree")}};
+    if (method === "POST" && route === "/issues") return {status:201,body:{html_url:"https://github.com/achimala/samebot-zero/issues/42"}};
+    if (method === "GET" && route === "/issues/42") return {status:200,body:{title:"bug",body:"fix please"}};
     if (method === "GET" && (match = route.match(/^\/pulls\/(\d+)$/))) {
       const pull = this.pulls.get(Number(match[1]));
       return pull ? { status: 200, body: this.publicPull(pull) } : notFound();

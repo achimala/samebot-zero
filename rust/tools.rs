@@ -12,6 +12,9 @@ pub fn definitions() -> Value {
  tool("react","React to the latest message with one Unicode emoji",&["emoji"]),
  tool("remember","Save or replace a short durable channel note. Use a stable name.",&["name","text"]),
  tool("search_memory","Find prior quotes or notes from this channel",&["query"]),
+ tool("file_issue","Record a bug or suggestion on GitHub on explicit request. Omit private details.",&["title","description"]),
+ tool("research","Start a longer research or analysis job. Returns immediately.",&["task"]),
+ tool("job_status","Inspect jobs in this conversation",&[]),
  tool("scrapbook","Find a saved group quote by keywords, empty for random",&["query"])])
 }
 impl Bot {
@@ -34,6 +37,14 @@ impl Bot {
     pub async fn tool(&self, ch: &str, id: &str, call: &Value) -> Result<Value> {
         let args: Value = serde_json::from_str(s(call, "arguments"))?;
         match s(call, "name") {
+            "job_status" => self.status(ch).await,
+            "research" => {
+                self.enqueue(id, ch, ch, s(&args, "task"), false).await?;
+                Ok(json!("queued"))
+            }
+            "file_issue" if ch == self.home => {
+                self.issue(s(&args, "title"), s(&args, "description")).await
+            }
             "react" => self.react(ch, id, s(&args, "emoji")).await,
             "remember" => {
                 self.remember(ch, s(&args, "name"), s(&args, "text"), id)

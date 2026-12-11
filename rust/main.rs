@@ -1,6 +1,8 @@
 mod chat;
 mod decisions;
 mod discord;
+mod github;
+mod jobs;
 mod memory;
 mod model;
 mod store;
@@ -48,9 +50,34 @@ struct Bot {
 impl Bot {
     async fn process(&self, id: &str, channel: &str, kind: &str, v: Value) -> Result<()> {
         if kind == "MESSAGE_CREATE" {
-            self.chat(id, channel, &v).await?;
+            if !self.command(id, channel, &v).await? {
+                self.chat(id, channel, &v).await?;
+            }
+        } else if kind == "INTERACTION_CREATE" {
+            let outcome = self.interact(channel, &v).await;
+            self.discord
+                .edit(
+                    &v,
+                    outcome
+                        .as_deref()
+                        .unwrap_or("couldn't complete that request."),
+                )
+                .await?;
+            outcome?;
         }
         Ok(())
+    }
+    async fn interact(&self, ch: &str, v: &Value) -> Result<String> {
+        let actor = s(&v["member"]["user"], "id");
+        let data = &v["data"];
+        let button = s(data, "custom_id");
+        if button.starts_with("selffix:") {
+            return self.ship(ch, button, actor).await;
+        }
+        if data["name"] == "debug" {
+            return self.history(ch, "").await;
+        }
+        anyhow::bail!("unknown command")
     }
     async fn gateway(self) -> Result<()> {
         let intents = Intents::GUILDS
@@ -91,6 +118,7 @@ impl Bot {
                 "READY" if !ready => {
                     ready = true;
                     log(30, "Connected to Discord", json!({}));
+                    tokio::spawn(self.clone().jobs());
                     let bot = self.clone();
                     tokio::spawn(async move {
                         bot.dispatch().await;

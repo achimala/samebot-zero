@@ -58,3 +58,39 @@ impl Discord {
         Ok(())
     }
 }
+impl Discord {
+    pub async fn file(&self, ch: &str, name: &str, data: Vec<u8>, caption: &str) -> Result<Value> {
+        let part = reqwest::multipart::Part::bytes(data).file_name(name.to_string());
+        let form = reqwest::multipart::Form::new().part("files[0]", part).text(
+            "payload_json",
+            json!({"content":caption,"allowed_mentions":{"parse":[]}}).to_string(),
+        );
+        let res = self
+            .http
+            .post(format!("{}/channels/{ch}/messages", self.base))
+            .header("Authorization", format!("Bot {}", self.token))
+            .multipart(form)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(res.json().await?)
+    }
+    pub async fn acknowledge(&self, v: &Value) -> Result<()> {
+        self.api(
+            Method::POST,
+            &format!("/interactions/{}/{}/callback", s(v, "id"), s(v, "token")),
+            json!({"type":5,"data":{"flags":64}}),
+        )
+        .await?;
+        Ok(())
+    }
+    pub async fn edit(&self, v: &Value, text: &str) -> Result<()> {
+        self.api(
+            Method::PATCH,
+            &format!("/webhooks/{}/{}/messages/@original", self.id, s(v, "token")),
+            json!({"content":clip(text,1800),"allowed_mentions":{"parse":[]}}),
+        )
+        .await?;
+        Ok(())
+    }
+}

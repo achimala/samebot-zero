@@ -1,0 +1,286 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use reqwest::Method;
+use sqlx::Row;
+impl Bot {
+    pub fn is_owner(&self, user: &str) -> bool {
+        !self.owner.is_empty() && user == self.owner
+    }
+    pub async fn command(&self, id: &str, ch: &str, v: &Value) -> Result<bool> {
+        let text = s(v, "content");
+        let actor = s(&v["author"], "id");
+        if self.is_owner(actor) {
+            if let Some((old,task,pr))=sqlx::query_as::<_,(String,String,i32)>("select id,task,pr from samebot.jobs where thread=$1 and status='feedback' and updated>now()-interval '10 minutes' order by updated desc limit 1").bind(ch).fetch_optional(&self.db).await?{
+ self.enqueue(id,ch,ch,&format!("{task}\nReplace PR #{pr} with a new PR from main including this feedback: {text}"),true).await?;
+ sqlx::query("update samebot.jobs set status='superseded' where id=$1").bind(old).execute(&self.db).await?;
+ return Ok(true)
+ }
+        }
+        let mention = format!("<@{}>", self.discord.id);
+        let Some(cmd) = text
+            .trim()
+            .strip_prefix(&mention)
+            .or_else(|| text.trim().strip_prefix("samebot"))
+        else {
+            return Ok(false);
+        };
+        let cmd = cmd.trim_start();
+        let Some(task) = cmd
+            .strip_prefix("fix:")
+            .or_else(|| cmd.strip_prefix("fix "))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(false);
+        };
+        if !self.is_owner(actor) {
+            self.say(
+                id,
+                ch,
+                "only the owner can start a fix. ask me to file an issue instead.",
+            )
+            .await?;
+            return Ok(true);
+        }
+        let mut request = task.to_owned();
+        if let Some(digits) = task.strip_prefix('#') {
+            let issue: u32 = digits.parse()?;
+            let info = self.gh(&format!("issues/{issue}"), Value::Null).await?;
+            request = format!(
+                "Fix #{issue}: {}\n{}",
+                s(&info, "title"),
+                clip(s(&info, "body"), 5000)
+            );
+        }
+        let thread = self
+            .once(
+                &format!("thread-{id}"),
+                self.discord.api(
+                    Method::POST,
+                    &format!("/channels/{ch}/messages/{id}/threads"),
+                    json!({"name":format!("fix: {}",clip(&request.replace('\n'," "),70))}),
+                ),
+            )
+            .await
+            .unwrap_or_default();
+        let target = thread["id"].as_str().unwrap_or(ch);
+        self.enqueue(id, ch, target, &request, true).await?;
+        Ok(true)
+    }
+    pub async fn enqueue(
+        &self,
+        id: &str,
+        ch: &str,
+        thread: &str,
+        task: &str,
+        code: bool,
+    ) -> Result<()> {
+        sqlx::query("insert into samebot.jobs(id,channel,thread,task,status,branch) values($1,$2,$3,$4,'queued',$5) on conflict do nothing").bind(id).bind(ch).bind(thread).bind(clip(task,8000)).bind(code.then_some("main")).execute(&self.db).await?;
+        if code {
+            self.say(id, thread, "on it. i'll post the change here for review.")
+                .await?;
+        }
+        Ok(())
+    }
+    pub async fn status(&self, ch: &str) -> Result<Value> {
+        let jobs:Vec<Value>=sqlx::query_scalar("select jsonb_build_object('task',left(task,160),'status',status,'pr',pr,'thread',thread) from samebot.jobs where channel=$1 or thread=$1 order by created desc limit 5").bind(ch).fetch_all(&self.db).await?;
+        Ok(json!(jobs))
+    }
+    fn agents(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
+        let (base, key) = if self.test {
+            (required("FAKECORD_URL")?, "fakecord".into())
+        } else {
+            ("https://api.openai.com".into(), required("OPENAI_API_KEY")?)
+        };
+        Ok(self
+            .http
+            .request(method, format!("{base}/v1/agents/sessions{path}"))
+            .bearer_auth(key)
+            .header("OpenAI-Beta", "agents=v1"))
+    }
+    async fn agent_get(&self, path: &str) -> Result<Value> {
+        Ok(self
+            .agents(Method::GET, path)?
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+    async fn start_job(&self, id: &str, task: &str, code: bool) -> Result<()> {
+        let mut env = json!({"type":"openai_hosted","network":{"access":"disabled"},"container_size":"small"});
+        let mut parent = None;
+        let mut agent = json!({"model":"gpt-6.3-astra","tools":[{"type":"web_search"}],"instructions":"Research the question. Return a concise answer with citations. Write requested files to /workspace/outputs."});
+        if code {
+            let head = self.gh("git/ref/heads/main", Value::Null).await?;
+            let sha = s(&head["object"], "sha");
+            let archive = self
+                .gh_request(Method::GET, &format!("tarball/{sha}"))?
+                .send()
+                .await?
+                .error_for_status()?
+                .bytes()
+                .await?;
+            ensure!(
+                archive.len() < 6_000_000,
+                "repo too large for inline transfer"
+            );
+            parent = Some(sha.to_owned());
+            let logs = self.logs().await?;
+            env = json!({"type":"openai_hosted","network":{"access":"enabled"},"container_size":"large","files":[
+ {"type":"inline","path":"/workspace/source.tgz","data":STANDARD.encode(archive)},
+ {"type":"inline","path":"/workspace/logs.json","data":STANDARD.encode(logs.to_string())}]});
+            agent = json!({"model":"gpt-6.3-astra","instructions":include_str!("job.md")});
+        }
+        let cap: i32 = if code {
+            env_or("SELF_FIX_BUDGET_CENTS", "1500").parse()?
+        } else {
+            200
+        };
+        let session=self.agents(Method::POST,"")?.json(&json!({"environment":env,"agent":agent,"input":task,"spend_control":{"limit":cap},"metadata":{"samebot_job":id}})).send().await?.error_for_status()?.json::<Value>().await?;
+        let session_id = session["id"].as_str().context("missing session id")?;
+        sqlx::query(
+            "update samebot.jobs set status='running',session=$2,sha=$3,updated=now() where id=$1",
+        )
+        .bind(id)
+        .bind(session_id)
+        .bind(parent)
+        .execute(&self.db)
+        .await?;
+        Ok(())
+    }
+    async fn logs(&self) -> Result<Value> {
+        let base = if self.test {
+            format!("{}/render/v1", required("FAKECORD_URL")?)
+        } else {
+            "https://api.render.com/v1".into()
+        };
+        let key = if self.test {
+            "fakecord".into()
+        } else {
+            required("RENDER_API_KEY")?
+        };
+        let v = self
+            .http
+            .get(format!("{base}/logs"))
+            .bearer_auth(key)
+            .query(&[
+                ("ownerId", "tea-d4gjus95pdvs738l6vv0"),
+                ("resource", "srv-d4gk1v95pdvs738l9160"),
+                ("limit", "100"),
+            ])
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await?;
+        let mut rows = vec![];
+        for row in v["logs"].as_array().into_iter().flatten() {
+            if let Ok(line) = serde_json::from_str::<Value>(s(row, "message")) {
+                rows.push(json!({"time":row["timestamp"],"msg":line["msg"],"level":line["level"],"error":line["error"]}));
+            }
+        }
+        Ok(json!(rows))
+    }
+    async fn finish_job(&self, row: &sqlx::postgres::PgRow, session: &str) -> Result<()> {
+        let id: &str = row.get("id");
+        let ch: &str = row.get("thread");
+        let code = row.get::<Option<String>, _>("branch").is_some();
+        let files = self.agent_get(&format!("/{session}/artifacts")).await?;
+        let mut change = None;
+        for item in files["data"].as_array().into_iter().flatten().take(8) {
+            let name = s(item, "path").rsplit('/').next().unwrap_or("");
+            if code && !matches!(name, "change.json" | "before.html" | "after.html") {
+                continue;
+            }
+            let bytes = self
+                .agents(
+                    Method::GET,
+                    &format!("/{session}/artifacts/{}/content", s(item, "id")),
+                )?
+                .send()
+                .await?
+                .error_for_status()?
+                .bytes()
+                .await?;
+            ensure!(bytes.len() <= 8_000_000, "artifact too large");
+            if code && name == "change.json" {
+                change = Some(serde_json::from_slice::<Value>(&bytes)?);
+            } else {
+                self.discord.file(ch, name, bytes.to_vec(), "").await?;
+            }
+        }
+        if let Some(change) = change {
+            let pull = self.publish(id, row.get("sha"), &change).await?;
+            self.track_pull(id, ch, &pull).await?;
+        } else {
+            let items = self.agent_get(&format!("/{session}/items")).await?;
+            let last = items["data"]
+                .as_array()
+                .context("missing job items")?
+                .iter()
+                .find(|v| v["role"] == "assistant" && v["phase"] != "commentary")
+                .context("no final result")?;
+            self.say(id, ch, &model::text(&json!({"output":[last]})))
+                .await?;
+            self.set_job(id, if code { "blocked" } else { "done" })
+                .await?;
+        }
+        Ok(())
+    }
+    async fn set_job(&self, id: &str, state: &str) -> Result<()> {
+        sqlx::query("update samebot.jobs set status=$2,updated=now() where id=$1")
+            .bind(id)
+            .bind(state)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+    async fn advance(&self, row: &sqlx::postgres::PgRow) -> Result<()> {
+        let id: &str = row.get("id");
+        let code = row.get::<Option<String>, _>("branch").is_some();
+        match row.get::<&str, _>("status") {
+            "queued" => {
+                self.set_job(id, "starting").await?;
+                self.start_job(id, row.get("task"), code).await
+            }
+            "running" => {
+                let session: &str = row.get("session");
+                let info = match self.agent_get(&format!("/{session}")).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        log(40, "poll failed", json!({"error":e.to_string()}));
+                        return Ok(());
+                    }
+                };
+                if info["status"] == "in_progress" {
+                    return Ok(());
+                }
+                let cost = info["spend_control"]["consumed"]
+                    .as_f64()
+                    .unwrap_or_default()
+                    / 100.;
+                sqlx::query("insert into samebot.usage(id,channel,model,tokens,usd) values($1,$2,'agents',$3,$4) on conflict do nothing").bind(session).bind(row.get::<&str,_>("channel")).bind(&info["usage"]).bind(cost).execute(&self.db).await?;
+                ensure!(info["status"] == "idle", "job ended: {}", info["status"]);
+                self.set_job(id, "publishing").await?;
+                self.finish_job(row, session).await
+            }
+            _ => anyhow::bail!("interrupted while starting or publishing, check before retrying"),
+        }
+    }
+    pub async fn jobs(self) {
+        loop {
+            match sqlx::query("select * from samebot.jobs where status in ('queued','starting','running','publishing') order by created").fetch_all(&self.db).await{
+ Ok(rows)=>for row in rows{
+ if let Err(e)=self.advance(&row).await{
+ let id:&str=row.get("id");log(50,"job failed",json!({"id":id,"error":e.to_string()}));
+ let _=self.set_job(id,"failed").await;
+ let _=self.say(&format!("err{id}"),row.get("thread"),"job stopped. check the run and any open PR before retrying.").await;
+ }
+ },
+ Err(e)=>log(50,"job queue unavailable",json!({"error":e.to_string()}))
+ }
+            tokio::time::sleep(Duration::from_millis(if self.test { 200 } else { 5000 })).await;
+        }
+    }
+}
