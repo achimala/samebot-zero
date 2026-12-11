@@ -1,0 +1,16 @@
+[package]
+name="probe-a"
+version="0.1.0"
+edition="2024"
+[dependencies]
+codex-api={path="../codex/codex-rs/codex-api"}
+codex-http-client={path="../codex/codex-rs/http-client"}
+codex-utils-rustls-provider={path="../codex/codex-rs/utils/rustls-provider"}
+http="1"
+serde_json="1"
+tokio={version="1",features=["full"]}
+futures-util="0.3"
+anyhow="1"
+[patch.crates-io]
+tokio-tungstenite = { git = "https://github.com/openai-oss-forks/tokio-tungstenite", rev = "7a920470d62138955446b64220c7609e46ad770e" }
+tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "e19950ef7828cb311e6d51a6bedcebf0192e055c" }
