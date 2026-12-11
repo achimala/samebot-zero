@@ -98,6 +98,7 @@ export class FakeRest {
     );
     this.add("GET", /^\/guilds\/(\d+)$/, "guild", () => ok(d.guildPayload()));
     this.add("GET", /^\/guilds\/(\d+)\/channels$/, "guild", () => ok(d.guildPayload().channels));
+    this.add("POST", /^\/guilds\/(\d+)\/emojis$/, "emoji.create", (_req,_,body)=>ok({id:"123",name:body.json.name}));
     this.add("GET", /^\/guilds\/(\d+)\/emojis$/, "emojis", () => ok(d.guildPayload().emojis));
     this.add("GET", /^\/guilds\/(\d+)\/members\/(\d+)$/, "member", (_req, [, userId]) => {
       const user = d.users.get(userId ?? "");

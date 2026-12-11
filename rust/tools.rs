@@ -9,6 +9,7 @@ fn tool(name: &str, description: &str, fields: &[&str]) -> Value {
 }
 pub fn definitions() -> Value {
     json!([{"type":"web_search"},
+ tool("generate_media","Post img, emoji, gif, gifemoji or video. Use the current or replied image for edits.",&["kind","prompt"]),
  tool("react","React to the latest message with one Unicode emoji",&["emoji"]),
  tool("remember","Save or replace a short durable channel note. Use a stable name.",&["name","text"]),
  tool("search_memory","Find prior quotes or notes from this channel",&["query"]),
@@ -37,6 +38,32 @@ impl Bot {
     pub async fn tool(&self, ch: &str, id: &str, call: &Value) -> Result<Value> {
         let args: Value = serde_json::from_str(s(call, "arguments"))?;
         match s(call, "name") {
+            "generate_media" => {
+                let kind = s(&args, "kind");
+                ensure!(
+                    matches!(kind, "img" | "emoji" | "video" | "gif" | "gifemoji"),
+                    "invalid media kind"
+                );
+                let v: Value = sqlx::query_scalar(
+                    "select data from samebot.events where id=$1 and channel=$2",
+                )
+                .bind(id)
+                .bind(ch)
+                .fetch_one(&self.db)
+                .await?;
+                let url = [&v, &v["referenced_message"]]
+                    .iter()
+                    .map(|m| s(&m["attachments"][0], "url"))
+                    .find(|x| !x.is_empty())
+                    .unwrap_or("");
+                self.draw(
+                    ch,
+                    s(&v["author"], "id"),
+                    &media::request(kind, s(&args, "prompt")),
+                    url,
+                )
+                .await
+            }
             "job_status" => self.status(ch).await,
             "research" => {
                 self.enqueue(id, ch, ch, s(&args, "task"), false).await?;

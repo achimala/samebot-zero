@@ -3,6 +3,7 @@ mod decisions;
 mod discord;
 mod github;
 mod jobs;
+mod media;
 mod memory;
 mod model;
 mod store;
@@ -53,8 +54,17 @@ impl Bot {
             if !self.command(id, channel, &v).await? {
                 self.chat(id, channel, &v).await?;
             }
+        } else if kind == "MESSAGE_REACTION_ADD" {
+            self.once(id, async {
+                self.reaction(channel, &v).await?;
+                Ok(json!(true))
+            })
+            .await?;
         } else if kind == "INTERACTION_CREATE" {
-            let outcome = self.interact(channel, &v).await;
+            let outcome = self
+                .once(id, async { Ok(json!(self.interact(channel, &v).await?)) })
+                .await;
+            let outcome = outcome.map(|x| x.as_str().unwrap_or_default().to_owned());
             self.discord
                 .edit(
                     &v,
@@ -77,7 +87,7 @@ impl Bot {
         if data["name"] == "debug" {
             return self.history(ch, "").await;
         }
-        anyhow::bail!("unknown command")
+        self.media(ch, actor, v).await
     }
     async fn gateway(self) -> Result<()> {
         let intents = Intents::GUILDS

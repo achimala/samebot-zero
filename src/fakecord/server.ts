@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { ScriptedBrain, type BrainScript } from "./brain";
@@ -327,6 +328,12 @@ export class Fakecord {
         } else {
           response.writeHead(200, { "content-type": file.contentType, "content-length": file.data.length }).end(file.data);
         }
+      } else if (path === "/interactions") {
+        const {response_format:{type}}=JSON.parse(body.toString());
+        const format=type==="video"?["-t","2","-movflags","frag_keyframe+empty_moov","-f","mp4"]:["-frames:v","1","-vcodec","png","-f","image2pipe"];
+        const data=execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","testsrc2=s=64x64:r=12",...format,"pipe:1"]).toString("base64");
+        this.trace.record("gemini",{type});
+        json(response,200,{status:"completed",steps:[{type:"model_output",content:[{type,data}]}]});
       } else if (path.startsWith("/v1/agents/sessions")) {
         this.trace.record("agent", {path});
         if (path.endsWith("/sessions")) {
