@@ -171,7 +171,7 @@ async function up(serveOnly: boolean) {
   }
   let bot: ReturnType<typeof startBot> | undefined;
   if (!serveOnly) {
-    const brain = (values.brain as BrainMode | undefined) ?? (process.env.ANTHROPIC_API_KEY ? "real" : "scripted");
+    const brain = (values.brain as BrainMode | undefined) ?? "scripted";
     bot = startBot(fakecord, {
       brain,
       fakeDecisions: values.decisions !== undefined,

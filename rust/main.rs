@@ -1,10 +1,12 @@
+mod chat;
 mod discord;
+mod model;
 mod store;
 use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::{env, sync::Arc, time::Duration};
+use std::{env, time::Duration};
 use twilight_gateway::{ConfigBuilder, Intents, Message, Shard, ShardId};
 
 fn env_or(key: &str, fallback: &str) -> String {
@@ -31,6 +33,7 @@ fn log(level: i32, msg: &str, fields: Value) {
 #[derive(Clone)]
 struct Bot {
     db: PgPool,
+    model: model::Model,
     http: reqwest::Client,
     discord: discord::Discord,
     owner: String,
@@ -42,9 +45,7 @@ struct Bot {
 impl Bot {
     async fn process(&self, id: &str, channel: &str, kind: &str, v: Value) -> Result<()> {
         if kind == "MESSAGE_CREATE" {
-            let name = s(&v["author"], "username");
-            let text = s(&v, "content");
-            self.record(id, channel, name, text).await?;
+            self.chat(id, channel, &v).await?;
         }
         Ok(())
     }
@@ -141,6 +142,7 @@ async fn main() -> Result<()> {
         .execute(&db)
         .await?;
     let bot = Bot {
+        model: model::Model::new(http.clone(), test)?,
         db,
         discord: discord::Discord::new(http.clone(), test)?,
         http,

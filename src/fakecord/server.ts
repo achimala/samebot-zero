@@ -42,7 +42,7 @@ export const DEFAULT_IDS = {
 
 /**
  * fakecord: a local Discord (REST under /api/v10, gateway at /gateway), a
- * scripted Claude API under /anthropic, stubs for Supabase and decisions, and
+ * Responses simulator under /v1, stubs for Supabase and decisions, and
  * a control API under /_fakecord for agents and scenarios.
  */
 export class Fakecord {
@@ -101,6 +101,8 @@ export class Fakecord {
     server.on("upgrade", (request, socket, head) => {
       if (request.url?.startsWith("/gateway")) {
         this.gateway.handleUpgrade(request, socket, head);
+      } else if (request.url === "/v1/responses") {
+        this.brain.upgrade(request,socket,head);
       } else {
         socket.destroy();
       }
@@ -325,15 +327,8 @@ export class Fakecord {
         } else {
           response.writeHead(200, { "content-type": file.contentType, "content-length": file.data.length }).end(file.data);
         }
-      } else if (path.startsWith("/anthropic/")) {
-        const handled = await this.brain.handle(
-          { method: request.method ?? "GET", path: path.slice("/anthropic".length), query: url.searchParams, body },
-          response,
-        );
-        if (!handled) {
-          this.unknown("anthropic", request.method ?? "GET", path);
-          json(response, 404, { type: "error", error: { type: "not_found_error", message: "fakecord: unknown route" } });
-        }
+      } else if (path === "/v1/responses") {
+        json(response,200,await this.brain.reply(JSON.parse(body.toString()),true));
       } else if (path.startsWith("/github/")) {
         const method = request.method ?? "GET";
         const answer = this.github.handle(method, path.slice("/github".length), url.searchParams, body);

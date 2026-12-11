@@ -99,13 +99,6 @@ export async function loadScenario(path: string): Promise<Scenario> {
   for (const [path, file] of Object.entries(recordings)) {
     recordings[path] = near(file);
   }
-  for (const reply of scenario.brain?.replies ?? []) {
-    for (const step of reply.steps) {
-      if ("file" in step) {
-        step.file = near(step.file);
-      }
-    }
-  }
   return scenario;
 }
 
@@ -131,7 +124,7 @@ export async function runScenario(scenario: Scenario, options: RunOptions = {}):
   const brain: BrainMode = options.brain ?? "scripted";
   const botOptions = {
     brain,
-    fakeDecisions: scenario.decisions !== undefined,
+    fakeDecisions: true,
     ...(options.botDir && { botDir: options.botDir }),
     ...(outDir && { logPath: join(outDir, "bot.log") }),
     ...(options.logLevel && { logLevel: options.logLevel }),
