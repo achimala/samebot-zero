@@ -63,4 +63,4 @@ The worker uses existing scrapbook rows and reference images directly. Start cha
 ]
 ```
 
-Run `pnpm import 123 /path/to/export.json` for validation. Append `--apply` to insert in a transaction. Existing message IDs and note names are skipped. Imported notes initially have no vector. The import makes no model calls. There is no automatic sync with the previous services.
+Run `pnpm run import 123 /path/to/export.json` for validation. Append `--apply` to insert in a transaction. Existing message IDs and note names are skipped. Imported notes initially have no vector. The import makes no model calls. There is no automatic sync with the previous services.

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { Client } from "pg";
+import { databaseClient } from "./database";
 import pino from "pino";
 import { RENDER_SERVICE_ID, type ReadLogsInput, RenderLogs } from "./render-logs";
 
@@ -140,8 +140,6 @@ async function waitForDeploy(sha = originMain()) {
 }
 
 async function inspect(kind: string, channel?: string) {
-  const uri = process.env.SUPABASE_DB_CONNECTION_URI;
-  if (!uri) throw new Error("Set SUPABASE_DB_CONNECTION_URI to inspect Postgres");
   if (kind === "session" && !channel) throw new Error("Pass a channel ID");
   const queries: Record<string, string> = {
     sessions: "select channel,count(*),max(created) as last from samebot.chat group by channel order by last desc",
@@ -155,10 +153,15 @@ async function inspect(kind: string, channel?: string) {
   const sql = queries[kind]!;
   const args: (string | number | null)[] = sql.includes("$1") ? [channel ?? null] : [];
   args.push(limit ?? 40);
-  const client = new Client({ connectionString: uri.replace("postgresql+psycopg://", "postgresql://") });
+  const client = databaseClient();
   await client.connect();
   try {
     await client.query("begin read only");
+    const { rows } = await client.query("select to_regclass('samebot.chat') as chat");
+    if (!rows[0].chat) {
+      console.log("The Rust worker has not initialized its tables yet.");
+      return;
+    }
     const result = await client.query(sql + " limit $" + args.length, args);
     console.table(result.rows);
   } finally {
