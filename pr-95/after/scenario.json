@@ -1,0 +1,37 @@
+{
+  "name": "self-fix-job-survives-restart",
+  "description": "a self-fix job is mid-work when samebot restarts (a deploy); its next tool call must still be answered and its result posted",
+  "decisions": { "should_respond": 0.9 },
+  "renderLogs": [{ "minutesAgo": 5, "level": 50, "msg": "Something broke", "err": "boom" }],
+  "brain": {
+    "replies": [
+      {
+        "match": "self-fix job",
+        "steps": [
+          { "say": "on it." },
+          { "delay": 6000 },
+          { "tool": "read_logs", "input": { "level": "warn" } },
+          { "say": "job done: read the logs after the restart." }
+        ]
+      },
+      {
+        "match": "fix",
+        "steps": [
+          { "tool": "start_self_fix", "input": { "request": "fix the thing", "message_id": "$trigger" } },
+          { "say": "started a job for it." }
+        ]
+      },
+      { "steps": [{ "say": "ok." }] }
+    ]
+  },
+  "channel": "general",
+  "as": "alice",
+  "steps": [
+    { "say": "samebot please fix the thing" },
+    { "wait": 3000 },
+    { "mark": "deploy while the job is working" },
+    { "restart": "deploy" },
+    { "wait": 15000 },
+    { "expect": { "message": { "from": "samebot", "contains": "job done", "channel": "fix: fix the thing" } } }
+  ]
+}

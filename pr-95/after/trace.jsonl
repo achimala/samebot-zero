@@ -1,0 +1,123 @@
+{"t":4,"at":1796969444203,"kind":"channel.create","channel":{"id":"1100000000000000003","type":0,"name":"general","guild_id":"1100000000000000002","position":0,"parent_id":null,"permission_overwrites":[],"nsfw":false,"topic":null,"last_message_id":null,"rate_limit_per_user":0}}
+{"t":4,"at":1796969444203,"kind":"fakecord.start","url":"http://127.0.0.1:56724","latency":{},"botId":"1100000000000000001","guildId":"1100000000000000002","mainChannelId":"1100000000000000003"}
+{"t":4,"at":1796969444203,"kind":"scenario.start","name":"self-fix-job-survives-restart","description":"a self-fix job is mid-work when samebot restarts (a deploy); its next tool call must still be answered and its result posted","latency":{}}
+{"t":282,"at":1796969444481,"kind":"bot.log","level":30,"msg":"[dotenv@17.2.3] injecting env (0) from .env -- tip: ⚙️  load multiple .env files with { path: ['.env.local', '.env'] }"}
+{"t":460,"at":1796969444659,"kind":"bot.log","level":40,"msg":"Test mode: fake Discord, no deployment lock, no Honcho","data":{"discordApiUrl":"http://127.0.0.1:56724/api"}}
+{"t":467,"at":1796969444666,"kind":"bot.log","level":50,"msg":"Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.","stream":"stderr"}
+{"t":470,"at":1796969444669,"kind":"bot.log","level":50,"msg":"(node:97589) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)","stream":"stderr"}
+{"t":473,"at":1796969444672,"kind":"rest","method":"GET","path":"/gateway/bot","route":"gateway","status":200,"latencyMs":0,"sentAt":473,"ms":0}
+{"t":480,"at":1796969444679,"kind":"gateway.connect"}
+{"t":482,"at":1796969444681,"kind":"gateway","dir":"in","op":2,"event":"IDENTIFY"}
+{"t":482,"at":1796969444681,"kind":"gateway","dir":"out","op":0,"event":"READY","s":1}
+{"t":482,"at":1796969444681,"kind":"gateway","dir":"out","op":0,"event":"GUILD_CREATE","s":2}
+{"t":492,"at":1796969444691,"kind":"bot.log","level":30,"msg":"Scheduled next image of the day","data":{"delayMs":35355317}}
+{"t":492,"at":1796969444691,"kind":"bot.log","level":30,"msg":"Discord connected","data":{"bot":"samebot"}}
+{"t":493,"at":1796969444692,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":493,"ms":0}
+{"t":493,"at":1796969444692,"kind":"rest","method":"GET","path":"/guilds/1100000000000000002/emojis","route":"emojis","status":200,"latencyMs":0,"sentAt":493,"ms":0}
+{"t":497,"at":1796969444696,"kind":"bot.log","level":30,"msg":"Fetched custom emoji from all guilds","data":{"count":0}}
+{"t":498,"at":1796969444697,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":498,"ms":0}
+{"t":501,"at":1796969444700,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":502,"at":1796969444701,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":502,"ms":0}
+{"t":502,"at":1796969444701,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":1593,"at":1796969445792,"kind":"scenario.ready"}
+{"t":1593,"at":1796969445792,"kind":"scenario.step","index":0,"label":"user: samebot please fix the thing","step":{"say":"samebot please fix the thing"}}
+{"t":1593,"at":1796969445792,"kind":"user.say","channelId":"1100000000000000003","user":"alice","content":"samebot please fix the thing"}
+{"t":1594,"at":1796969445793,"kind":"message.create","message":{"id":"1580829175365763102","channelId":"1100000000000000003","author":{"id":"1580829175361568797","name":"alice","bot":false},"content":"samebot please fix the thing","display":"samebot please fix the thing","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":1594,"at":1796969445793,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":3}
+{"t":1594,"at":1796969445793,"kind":"scenario.step","index":1,"label":"wait 3000ms","step":{"wait":3000}}
+{"t":1596,"at":1796969445795,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":1596,"ms":0}
+{"t":1601,"at":1796969445800,"kind":"bot.log","level":30,"msg":"Created brain agent","data":{"agentId":"agents_fake000008"}}
+{"t":1604,"at":1796969445803,"kind":"brain.session","sessionId":"sesn_fake000017","title":"samebot-brain-test: #general","budget":{"type":"limit","max_list_cost":{"amount":"2500","currency":"USD"}},"resources":[{"type":"memory_store","memory_store_id":"memory_stores_fake000014","access":"read_write","instructions":"samebot's long-term memory, shared across all channels. Keep notes small, one topic per file."}]}
+{"t":1605,"at":1796969445804,"kind":"bot.log","level":30,"msg":"Created brain session","data":{"sessionId":"sesn_fake000017","channelKey":"1100000000000000003"}}
+{"t":1607,"at":1796969445806,"kind":"brain.input","sessionId":"sesn_fake000017","text":"(new session for this channel: your sandbox starts empty. if something was going on here before, your notes in /mnt/memory/samebot-brain-test/ say what.)\n(samebot restarted; some of these you may have seen already.)\n#general, messages since you last looked:\n[msg 1580829175365763102] [just now] alice: samebot please fix the thing\n→ reply to this"}
+{"t":1607,"at":1796969445806,"kind":"brain.system","sessionId":"sesn_fake000017","chars":4437}
+{"t":1607,"at":1796969445806,"kind":"brain.event","sessionId":"sesn_fake000017","type":"session.status_running"}
+{"t":1607,"at":1796969445806,"kind":"brain.tool_use","sessionId":"sesn_fake000017","name":"start_self_fix","input":{"request":"fix the thing","message_id":"1580829175365763102"}}
+{"t":1607,"at":1796969445806,"kind":"brain.event","sessionId":"sesn_fake000017","type":"agent.custom_tool_use"}
+{"t":1607,"at":1796969445806,"kind":"brain.event","sessionId":"sesn_fake000017","type":"session.status_idle"}
+{"t":1607,"at":1796969445806,"kind":"bot.log","level":30,"msg":"Sent instructions to brain session","data":{"sessionId":"sesn_fake000017","version":"67c5ad990057","updates":0}}
+{"t":1607,"at":1796969445806,"kind":"brain.session_update","sessionId":"sesn_fake000017","update":{"metadata":{"samebot_instructions":"67c5ad990057","samebot_updates":"0"}}}
+{"t":1607,"at":1796969445806,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":1607,"at":1796969445806,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1796969455806}
+{"t":1607,"at":1796969445806,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":4}
+{"t":1608,"at":1796969445807,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":0,"sentAt":1607,"ms":1}
+{"t":1608,"at":1796969445807,"kind":"bot.log","level":30,"msg":"Brain tool call","data":{"tool":"start_self_fix","input":{"request":"fix the thing","message_id":"1580829175365763102"}}}
+{"t":1610,"at":1796969445809,"kind":"gateway","dir":"out","op":0,"event":"THREAD_CREATE","s":5}
+{"t":1610,"at":1796969445809,"kind":"thread.create","channel":{"id":"1580829175428677663","type":11,"name":"fix: fix the thing","guild_id":"1100000000000000002","position":1,"parent_id":"1100000000000000003","permission_overwrites":[],"nsfw":false,"topic":null,"last_message_id":null,"rate_limit_per_user":0,"owner_id":"1100000000000000001","thread_metadata":{"archived":false,"auto_archive_duration":1440,"archive_timestamp":"2026-12-11T06:10:45.808Z","locked":false}}}
+{"t":1610,"at":1796969445809,"kind":"message.update","message":{"id":"1580829175365763102","channelId":"1100000000000000003","author":{"id":"1580829175361568797","name":"alice","bot":false},"content":"samebot please fix the thing","display":"samebot please fix the thing","attachments":[],"embeds":[],"components":[],"threadId":"1580829175428677663","edited":false}}
+{"t":1610,"at":1796969445809,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_UPDATE","s":6}
+{"t":1610,"at":1796969445809,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages/1580829175365763102/threads","route":"thread.create","status":200,"latencyMs":0,"sentAt":1609,"ms":1}
+{"t":1610,"at":1796969445809,"kind":"bot.log","level":30,"msg":"Starting self-fix job","data":{"threadId":"1580829175428677663","request":"fix the thing"}}
+{"t":1611,"at":1796969445810,"kind":"brain.tool_result","sessionId":"sesn_fake000017","toolUseId":"sevt_fake000023","result":"started a self-fix job in <#1580829175428677663>. it posts its progress and the PR there; don't repeat its work here."}
+{"t":1611,"at":1796969445810,"kind":"brain.event","sessionId":"sesn_fake000017","type":"session.status_running"}
+{"t":1611,"at":1796969445810,"kind":"brain.say","sessionId":"sesn_fake000017","text":"started a job for it."}
+{"t":1611,"at":1796969445810,"kind":"brain.event","sessionId":"sesn_fake000017","type":"agent.message"}
+{"t":1611,"at":1796969445810,"kind":"brain.event","sessionId":"sesn_fake000017","type":"session.status_idle"}
+{"t":1611,"at":1796969445810,"kind":"brain.session","sessionId":"sesn_fake000032","title":"samebot-brain-test: fix: fix the thing","budget":{"type":"limit","max_list_cost":{"amount":"3000","currency":"USD"}},"resources":[{"type":"memory_store","memory_store_id":"memory_stores_fake000014","access":"read_write","instructions":"samebot's long-term memory, shared across all channels. Keep notes small, one topic per file."}]}
+{"t":1612,"at":1796969445811,"kind":"bot.log","level":30,"msg":"Created brain session","data":{"sessionId":"sesn_fake000032","channelKey":"fix:1580829175428677663"}}
+{"t":1613,"at":1796969445812,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":1613,"at":1796969445812,"kind":"message.create","message":{"id":"1580829175445454880","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"started a job for it.","display":"started a job for it.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":1613,"at":1796969445812,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":7}
+{"t":1613,"at":1796969445812,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":1613,"ms":0}
+{"t":1614,"at":1796969445813,"kind":"brain.input","sessionId":"sesn_fake000032","text":"(new session for this channel: your sandbox starts empty. if something was going on here before, your notes in /mnt/memory/samebot-brain-test/ say what.)\nyou're a self-fix job, started by alice in #general.\n\nwhat they asked for: \"fix the thing\"\n\nthe conversation it came from (→ marks their message):\n→ [msg 1580829175365763102] alice: samebot please fix the thing\n\neverything you write is posted in this job's own discord thread, where people can follow along and give feedback, so keep messages short.\n\nthis job has its own spending cap of $30.\n\nfollow /workspace/samebot-zero/docs/self-fix.md step by step. start by reading it."}
+{"t":1614,"at":1796969445813,"kind":"brain.system","sessionId":"sesn_fake000032","chars":4437}
+{"t":1614,"at":1796969445813,"kind":"brain.event","sessionId":"sesn_fake000032","type":"session.status_running"}
+{"t":1614,"at":1796969445813,"kind":"brain.say","sessionId":"sesn_fake000032","text":"on it."}
+{"t":1614,"at":1796969445813,"kind":"brain.event","sessionId":"sesn_fake000032","type":"agent.message"}
+{"t":1614,"at":1796969445813,"kind":"bot.log","level":30,"msg":"Sent instructions to brain session","data":{"sessionId":"sesn_fake000032","version":"67c5ad990057","updates":0}}
+{"t":1614,"at":1796969445813,"kind":"brain.session_update","sessionId":"sesn_fake000032","update":{"metadata":{"samebot_instructions":"67c5ad990057","samebot_updates":"0"}}}
+{"t":1615,"at":1796969445814,"kind":"typing.request","channelId":"1580829175428677663","userId":"1100000000000000001","user":"samebot"}
+{"t":1615,"at":1796969445814,"kind":"typing.start","channelId":"1580829175428677663","userId":"1100000000000000001","user":"samebot","until":1796969455814}
+{"t":1615,"at":1796969445814,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":8}
+{"t":1615,"at":1796969445814,"kind":"rest","method":"POST","path":"/channels/1580829175428677663/typing","route":"typing","status":204,"latencyMs":0,"sentAt":1615,"ms":0}
+{"t":1616,"at":1796969445815,"kind":"typing.stop","channelId":"1580829175428677663","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":1616,"at":1796969445815,"kind":"message.create","message":{"id":"1580829175458037793","channelId":"1580829175428677663","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"on it.","display":"on it.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":1616,"at":1796969445815,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":9}
+{"t":1617,"at":1796969445816,"kind":"rest","method":"POST","path":"/channels/1580829175428677663/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":1616,"ms":1}
+{"t":4594,"at":1796969448793,"kind":"scenario.step","index":2,"label":"deploy while the job is working","step":{"mark":"deploy while the job is working"}}
+{"t":4596,"at":1796969448795,"kind":"scenario.step","index":3,"label":"deploy: samebot restarts on main","step":{"restart":"deploy"}}
+{"t":4628,"at":1796969448827,"kind":"bot.log","level":30,"msg":"Shutting down Samebot","data":{"signal":"SIGTERM"}}
+{"t":4637,"at":1796969448836,"kind":"gateway.close","code":1006}
+{"t":4640,"at":1796969448839,"kind":"bot.exit","code":143,"signal":null}
+{"t":4640,"at":1796969448839,"kind":"bot.restart","commit":"a8093ba3137d5e0c371e133c8715373843462d35"}
+{"t":4968,"at":1796969449167,"kind":"bot.log","level":30,"msg":"[dotenv@17.2.3] injecting env (0) from .env -- tip: 🔐 prevent committing .env to code: https://dotenvx.com/precommit"}
+{"t":5149,"at":1796969449348,"kind":"bot.log","level":40,"msg":"Test mode: fake Discord, no deployment lock, no Honcho","data":{"discordApiUrl":"http://127.0.0.1:56724/api"}}
+{"t":5155,"at":1796969449354,"kind":"bot.log","level":50,"msg":"Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.","stream":"stderr"}
+{"t":5159,"at":1796969449358,"kind":"bot.log","level":50,"msg":"(node:97645) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)","stream":"stderr"}
+{"t":5161,"at":1796969449360,"kind":"rest","method":"GET","path":"/gateway/bot","route":"gateway","status":200,"latencyMs":0,"sentAt":5161,"ms":0}
+{"t":5167,"at":1796969449366,"kind":"gateway.connect"}
+{"t":5168,"at":1796969449367,"kind":"gateway","dir":"in","op":2,"event":"IDENTIFY"}
+{"t":5168,"at":1796969449367,"kind":"gateway","dir":"out","op":0,"event":"READY","s":1}
+{"t":5168,"at":1796969449367,"kind":"gateway","dir":"out","op":0,"event":"GUILD_CREATE","s":2}
+{"t":5178,"at":1796969449377,"kind":"bot.log","level":30,"msg":"Scheduled next image of the day","data":{"delayMs":35350631}}
+{"t":5179,"at":1796969449378,"kind":"rest","method":"GET","path":"/guilds/1100000000000000002/emojis","route":"emojis","status":200,"latencyMs":0,"sentAt":5179,"ms":0}
+{"t":5179,"at":1796969449378,"kind":"bot.log","level":30,"msg":"Discord connected","data":{"bot":"samebot"}}
+{"t":5179,"at":1796969449378,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":5179,"ms":0}
+{"t":5179,"at":1796969449378,"kind":"bot.log","level":30,"msg":"Fetched custom emoji from all guilds","data":{"count":0}}
+{"t":5180,"at":1796969449379,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":5180,"ms":0}
+{"t":5184,"at":1796969449383,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":5185,"at":1796969449384,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":5185,"ms":0}
+{"t":5188,"at":1796969449387,"kind":"bot.log","level":30,"msg":"Registered guild slash commands","data":{"guildId":"1100000000000000002"}}
+{"t":5194,"at":1796969449393,"kind":"bot.log","level":30,"msg":"Resumed brain session","data":{"sessionId":"sesn_fake000032","channelKey":"fix:1580829175428677663","pending":0}}
+{"t":5194,"at":1796969449393,"kind":"bot.log","level":30,"msg":"Resumed self-fix jobs","data":{"jobs":["fix:1580829175428677663"]}}
+{"t":7615,"at":1796969451814,"kind":"brain.tool_use","sessionId":"sesn_fake000032","name":"read_logs","input":{"level":"warn"}}
+{"t":7616,"at":1796969451815,"kind":"brain.event","sessionId":"sesn_fake000032","type":"agent.custom_tool_use"}
+{"t":7617,"at":1796969451816,"kind":"brain.event","sessionId":"sesn_fake000032","type":"session.status_idle"}
+{"t":7618,"at":1796969451817,"kind":"bot.log","level":30,"msg":"Brain tool call","data":{"tool":"read_logs","input":{"level":"warn"}}}
+{"t":7623,"at":1796969451822,"kind":"render","path":"/logs","query":{"ownerId":"tea-d4gjus95pdvs738l6vv0","resource":"srv-d4gk1v95pdvs738l9160","direction":"backward","limit":"100","startTime":"2026-12-11T05:10:51.818Z","endTime":"2026-12-11T06:10:51.818Z","level":"error"}}
+{"t":7628,"at":1796969451827,"kind":"brain.tool_result","sessionId":"sesn_fake000032","toolUseId":"sevt_fake000049","result":"1 log lines, oldest first, 2026-12-11T05:10:51.818Z to 2026-12-11T06:10:51.818Z:\n2026-12-11T06:05:51.822Z ERROR Something broke — boom"}
+{"t":7629,"at":1796969451828,"kind":"brain.event","sessionId":"sesn_fake000032","type":"session.status_running"}
+{"t":7629,"at":1796969451828,"kind":"brain.say","sessionId":"sesn_fake000032","text":"job done: read the logs after the restart."}
+{"t":7629,"at":1796969451828,"kind":"brain.event","sessionId":"sesn_fake000032","type":"agent.message"}
+{"t":7629,"at":1796969451828,"kind":"brain.event","sessionId":"sesn_fake000032","type":"session.status_idle"}
+{"t":7633,"at":1796969451832,"kind":"message.create","message":{"id":"1580829200695164990","channelId":"1580829175428677663","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"job done: read the logs after the restart.","display":"job done: read the logs after the restart.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":7633,"at":1796969451832,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":3}
+{"t":7633,"at":1796969451832,"kind":"rest","method":"POST","path":"/channels/1580829175428677663/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":7633,"ms":0}
+{"t":8679,"at":1796969452878,"kind":"scenario.step","index":4,"label":"wait 15000ms","step":{"wait":15000}}
+{"t":23680,"at":1796969467879,"kind":"scenario.step","index":5,"label":"expect {\"message\":{\"from\":\"samebot\",\"contains\":\"job done\",\"channel\":\"fix: fix the thing\"}}","step":{"expect":{"message":{"from":"samebot","contains":"job done","channel":"fix: fix the thing"}}}}
+{"t":23681,"at":1796969467880,"kind":"scenario.expect","index":5,"expect":{"message":{"from":"samebot","contains":"job done","channel":"fix: fix the thing"}},"passed":true,"detail":"found 1580829200695164990: job done: read the logs after the restart."}
+{"t":23681,"at":1796969467880,"kind":"scenario.end"}
+{"t":23713,"at":1796969467912,"kind":"bot.log","level":30,"msg":"Shutting down Samebot","data":{"signal":"SIGTERM"}}
+{"t":23728,"at":1796969467927,"kind":"gateway.close","code":1006}
+{"t":23731,"at":1796969467930,"kind":"bot.exit","code":143,"signal":null}
+{"t":23731,"at":1796969467930,"kind":"fakecord.stop"}

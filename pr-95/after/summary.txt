@@ -1,0 +1,8 @@
+scenario self-fix-job-survives-restart: 23.73s, 1 user messages, 3 samebot messages, 2 typing requests
+samebot message 1 at 1.61s "started a job for it.": typing visible 0.00s after it ✓
+samebot message 2 at 1.62s "on it.": typing visible 0.00s after it ✓
+samebot message 3 at 7.63s "job done: read the logs after the restart.": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 3 messages
+✓ expect {"message":{"from":"samebot","contains":"job done","channel":"fix: fix the thing"}} (found 1580829200695164990: job done: read the logs after the restart.)
+samebot logged 4 errors, first: Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.

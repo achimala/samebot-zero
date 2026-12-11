@@ -1,0 +1,99 @@
+{
+  "scenario": "self-fix-job-survives-restart",
+  "passed": true,
+  "expectations": [
+    {
+      "step": 5,
+      "expect": {
+        "message": {
+          "from": "samebot",
+          "contains": "job done",
+          "channel": "fix: fix the thing"
+        }
+      },
+      "passed": true,
+      "detail": "found 1580829200695164990: job done: read the logs after the restart."
+    }
+  ],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "/Users/anshu/Code/samebot-zero/fakecord-out/resume-jobs/after/trace.jsonl",
+  "summary": {
+    "scenario": "self-fix-job-survives-restart",
+    "durationMs": 23731,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1580829175445454880",
+        "channelId": "1100000000000000003",
+        "t": 1613,
+        "text": "started a job for it.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580829175458037793",
+        "channelId": "1580829175428677663",
+        "t": 1616,
+        "text": "on it.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      },
+      {
+        "id": "1580829200695164990",
+        "channelId": "1580829175428677663",
+        "t": 7633,
+        "text": "job done: read the logs after the restart.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 1,
+    "typingRequests": [
+      {
+        "channelId": "1100000000000000003",
+        "sent": 1607,
+        "landed": 1607
+      },
+      {
+        "channelId": "1580829175428677663",
+        "sent": 1615,
+        "landed": 1615
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 1607,
+        "end": 1613,
+        "reason": "message"
+      },
+      {
+        "channelId": "1580829175428677663",
+        "userId": "1100000000000000001",
+        "start": 1615,
+        "end": 1616,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [
+      "Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+      "(node:97589) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)",
+      "Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+      "(node:97645) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.\n(Use `node --trace-deprecation ...` to show where the warning was created)"
+    ],
+    "expectations": [
+      {
+        "passed": true,
+        "detail": "{\"message\":{\"from\":\"samebot\",\"contains\":\"job done\",\"channel\":\"fix: fix the thing\"}} (found 1580829200695164990: job done: read the logs after the restart.)"
+      }
+    ]
+  },
+  "summaryText": "scenario self-fix-job-survives-restart: 23.73s, 1 user messages, 3 samebot messages, 2 typing requests\nsamebot message 1 at 1.61s \"started a job for it.\": typing visible 0.00s after it ✓\nsamebot message 2 at 1.62s \"on it.\": typing visible 0.00s after it ✓\nsamebot message 3 at 7.63s \"job done: read the logs after the restart.\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 3 messages\n✓ expect {\"message\":{\"from\":\"samebot\",\"contains\":\"job done\",\"channel\":\"fix: fix the thing\"}} (found 1580829200695164990: job done: read the logs after the restart.)\nsamebot logged 4 errors, first: Both GOOGLE_API_KEY and GEMINI_API_KEY are set. Using GOOGLE_API_KEY.",
+  "replayPath": "/Users/anshu/Code/samebot-zero/fakecord-out/resume-jobs/after/replay.html"
+}
