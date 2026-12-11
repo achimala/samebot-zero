@@ -2,23 +2,25 @@ import {
   Honcho,
   type Peer,
   type Session,
-  type PeerContext,
 } from "@honcho-ai/sdk";
 import type { Logger } from "pino";
 import type { AppConfig } from "../core/config";
 import type { AgentContext, AgentMessage } from "../agent/types";
 
-const CONTEXT_SEARCH_TOP_K = 10;
-const CONTEXT_MAX_CONCLUSIONS = 24;
-const CONTEXT_MAX_PARTICIPANTS = 5;
-/**
- * How long after a lookup starts (usually at prefetch, when the message
- * arrives) a reply waits for it. Lookups take ~4-5s; memory is a
- * nice-to-have, so past this the reply goes ahead without it.
- */
-const CONTEXT_WAIT_BUDGET_MS = 6_000;
-const CONTEXT_CACHE_TTL_MS = 5 * 60_000;
 const GLOBAL_SEARCH_PEER_LIMIT = 100;
+/** Per-turn recall: at most this many speakers, items per speaker, items and characters (~400 tokens). */
+const RECALL_MAX_SPEAKERS = 3;
+const RECALL_PER_SPEAKER = 3;
+const RECALL_MAX_ITEMS = 5;
+const RECALL_MAX_CHARS = 1_600;
+const RECALL_QUERY_CHARS = 1_000;
+const RECALL_TIMEOUT_MS = 2_000;
+
+export interface RecallResult {
+  /** The conclusion's id, so a session never gets it twice. */
+  id: string;
+  text: string;
+}
 
 export interface HonchoSearchResult {
   content: string;
@@ -46,15 +48,6 @@ export class HonchoMemoryService {
   private readonly sessionCache = new Map<string, Promise<Session>>();
   /** Session/peer pairs already registered, so we only call addPeers once. */
   private readonly sessionPeers = new Set<string>();
-  private readonly promptContextCache = new Map<
-    string,
-    { value: string; expiresAt: number }
-  >();
-  /** In-flight lookups per channel, shared by prefetches and replies. */
-  private readonly promptContextLookups = new Map<
-    string,
-    { promise: Promise<string>; startedAt: number }
-  >();
 
   constructor(
     private readonly config: AppConfig,
@@ -157,135 +150,76 @@ export class HonchoMemoryService {
   }
 
   /**
-   * Starts a memory lookup for a channel in the background (if the cache is
-   * stale) so it's warm by the time a reply needs it.
+   * Looks up what samebot has concluded about the people who just spoke that
+   * bears on what they said, for the gateway to add to the turn. Gives up
+   * after RECALL_TIMEOUT_MS: memory helps, but shouldn't hold up a reply.
    */
-  prefetchPromptContext(context: AgentContext): void {
-    const cached = this.promptContextCache.get(context.channelId);
-    if (cached && cached.expiresAt > Date.now()) {
-      return;
-    }
-    void this.startPromptContextLookup(context).promise.catch(() => undefined);
-  }
-
-  /**
-   * Memory context for a reply: the session summary plus samebot's model of
-   * the most recent participants. Results are cached per channel. If the
-   * lookup isn't done CONTEXT_WAIT_BUDGET_MS after it started, the reply goes
-   * ahead without it, and the lookup keeps running so the cache is warm for
-   * the next reply.
-   */
-  async getPromptContext(context: AgentContext): Promise<string> {
-    const cached = this.promptContextCache.get(context.channelId);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.value;
-    }
-
-    const lookup = this.startPromptContextLookup(context);
-    const remainingMs = Math.max(
-      0,
-      lookup.startedAt + CONTEXT_WAIT_BUDGET_MS - Date.now(),
-    );
-    const timeout = new Promise<null>((resolve) =>
-      setTimeout(() => resolve(null), remainingMs).unref(),
-    );
-    const result = await Promise.race([lookup.promise, timeout]).catch(
-      () => null,
-    );
-
-    if (result === null) {
-      this.logger.warn(
-        { waitedMs: Date.now() - lookup.startedAt },
-        "Memory context not ready; replying without it",
-      );
-      return cached?.value ?? "";
-    }
-    return result;
-  }
-
-  private startPromptContextLookup(
-    context: AgentContext,
-  ): { promise: Promise<string>; startedAt: number } {
-    const key = context.channelId;
-    const inFlight = this.promptContextLookups.get(key);
-    if (inFlight) {
-      return inFlight;
-    }
-
-    const startedAt = Date.now();
-    const promise = this.buildPromptContext(context, this.buildSearchQuery(context))
-      .then((value) => {
-        this.promptContextCache.set(key, {
-          value,
-          expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS,
-        });
-        this.logger.debug({ ms: Date.now() - startedAt }, "Loaded memory context");
-        return value;
-      })
-      .catch((error: unknown) => {
-        this.logger.warn({ err: error }, "Failed to load memory context");
-        throw error;
-      })
-      .finally(() => {
-        this.promptContextLookups.delete(key);
+  async recall(messages: AgentMessage[]): Promise<RecallResult[]> {
+    const speakers = new Map<string, Participant>();
+    for (const message of [...messages].reverse()) {
+      if (message.role !== "user" || !message.authorId || speakers.size >= RECALL_MAX_SPEAKERS) {
+        continue;
+      }
+      speakers.set(message.authorId, {
+        peerId: this.discordPeerId(message.authorId),
+        discordUserId: message.authorId,
+        displayName: message.author ?? message.authorId,
       });
-    const lookup = { promise, startedAt };
-    this.promptContextLookups.set(key, lookup);
-    return lookup;
-  }
-
-  /** Search memory with what's being discussed now, not the whole history. */
-  private buildSearchQuery(context: AgentContext): string {
-    return context.history
+    }
+    const query = messages
       .filter((message) => message.role === "user")
-      .slice(-3)
       .map((message) => message.content)
-      .join("\n");
-  }
-
-  private async buildPromptContext(
-    context: AgentContext,
-    searchQuery: string,
-  ): Promise<string> {
-    const session = await this.getSession(context.channelId, context.isDm);
-    const assistant = await this.getAssistantPeer();
-    const participants = this.getParticipants(context).slice(
-      -CONTEXT_MAX_PARTICIPANTS,
-    );
-
-    const summarySection = session.summaries().then((summaries) => {
-      const summary = summaries.longSummary ?? summaries.shortSummary;
-      return summary ? `Session summary:\n${summary.content}` : "";
-    });
-
-    const participantSections = participants.map(async (participant) => {
-      const peer = await this.getDiscordPeer(participant);
-      const peerContext = await assistant.context({
-        target: peer,
-        searchQuery,
-        searchTopK: CONTEXT_SEARCH_TOP_K,
-        includeMostFrequent: true,
-        maxConclusions: CONTEXT_MAX_CONCLUSIONS,
-      });
-      return this.formatPeerContext(
-        `Samebot's model of ${participant.displayName}`,
-        peerContext,
+      .join("\n")
+      .slice(-RECALL_QUERY_CHARS)
+      .trim();
+    if (speakers.size === 0 || !query) {
+      return [];
+    }
+    const lookup = (async () => {
+      const assistant = await this.getAssistantPeer();
+      const perSpeaker = await Promise.all(
+        [...speakers.values()].map(async (speaker) => {
+          const peer = await this.getDiscordPeer(speaker);
+          const conclusions = await assistant.conclusionsOf(peer).query(query, RECALL_PER_SPEAKER);
+          return conclusions.map((conclusion) => ({
+            id: conclusion.id,
+            text: `${speaker.displayName}: ${conclusion.content}`,
+          }));
+        }),
       );
-    });
-
-    const sections = await Promise.allSettled([
-      summarySection,
-      ...participantSections,
-    ]);
-    return sections
-      .flatMap((section) => {
-        if (section.status === "rejected") {
-          this.logger.warn({ err: section.reason }, "Memory lookup failed");
-          return [];
+      // Round-robin, so one chatty speaker doesn't crowd out the rest.
+      const results: RecallResult[] = [];
+      let chars = 0;
+      for (let rank = 0; rank < RECALL_PER_SPEAKER; rank++) {
+        for (const items of perSpeaker) {
+          const item = items[rank];
+          if (!item || results.length >= RECALL_MAX_ITEMS || chars + item.text.length > RECALL_MAX_CHARS) {
+            continue;
+          }
+          results.push(item);
+          chars += item.text.length;
         }
-        return section.value ? [section.value] : [];
-      })
-      .join("\n\n");
+      }
+      return results;
+    })();
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), RECALL_TIMEOUT_MS);
+    });
+    try {
+      const result = await Promise.race([lookup, timeout]);
+      if (result === "timeout") {
+        this.logger.warn({ speakers: speakers.size }, "Memory recall timed out");
+        lookup.catch(() => undefined);
+        return [];
+      }
+      return result;
+    } catch (error) {
+      this.logger.warn({ err: error }, "Memory recall failed");
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async searchMemories(
@@ -468,28 +402,6 @@ export class HonchoMemoryService {
       });
     }
     return Array.from(participants.values());
-  }
-
-  private formatPeerContext(label: string, context: PeerContext): string {
-    const lines: string[] = [];
-
-    if (context.peerCard && context.peerCard.length > 0) {
-      lines.push("Peer card:");
-      for (const item of context.peerCard) {
-        lines.push(`- ${item}`);
-      }
-    }
-
-    const representation = context.representation?.trim();
-    if (representation) {
-      lines.push(`Representation:\n${representation}`);
-    }
-
-    if (lines.length === 0) {
-      return "";
-    }
-
-    return `${label}:\n${lines.join("\n")}`;
   }
 
   private buildMessageContent(message: AgentMessage): string {

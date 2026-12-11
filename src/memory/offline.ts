@@ -1,5 +1,5 @@
 import type { AgentContext } from "../agent/types";
-import { HonchoMemoryService, type HonchoSearchResult } from "./service";
+import { HonchoMemoryService, type HonchoSearchResult, type RecallResult } from "./service";
 
 /**
  * Memory that remembers nothing, for local test runs against fakecord. Never
@@ -14,10 +14,8 @@ export class OfflineMemoryService extends HonchoMemoryService {
     return Promise.resolve();
   }
 
-  override prefetchPromptContext(): void {}
-
-  override getPromptContext(): Promise<string> {
-    return Promise.resolve("");
+  override recall(): Promise<RecallResult[]> {
+    return Promise.resolve([]);
   }
 
   override searchMemories(_query: string, _topK: number, _context?: AgentContext): Promise<HonchoSearchResult[]> {

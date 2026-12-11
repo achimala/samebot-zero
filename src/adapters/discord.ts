@@ -1,7 +1,7 @@
 import type { Client, GuildEmoji, Message, GuildChannel } from "discord.js";
 import { ResultAsync } from "neverthrow";
 import type { Logger } from "pino";
-import type { ToolResult, IncomingMessage } from "../agent/types";
+import type { ToolResult, IncomingMessage, ReplyTarget } from "../agent/types";
 import { Errors } from "../core/errors";
 import { readAttachedImage } from "../discord/attachments";
 import type { DiscordMessenger } from "../discord/messenger";
@@ -272,6 +272,7 @@ export class DiscordAdapter {
     const enriched = await this.enrichMessageContent(message);
     const isDm = !message.inGuild();
 
+    const replyTo = await this.replyTarget(message, botUserId);
     return {
       id: message.id,
       content: enriched.content,
@@ -282,6 +283,28 @@ export class DiscordAdapter {
       images: enriched.images,
       isDm,
       mentionsBotId: botUserId ? message.mentions.users.has(botUserId) : false,
+      ...(replyTo && { replyTo }),
+    };
+  }
+
+  /** What a Discord reply replies to: from the cache (Discord sends it with the reply), else fetched. */
+  private async replyTarget(message: Message, botUserId?: string): Promise<ReplyTarget | undefined> {
+    const id = message.reference?.messageId;
+    if (!id || message.reference?.channelId !== message.channelId) {
+      return undefined;
+    }
+    const target =
+      message.channel.messages.cache.get(id) ?? (await message.fetchReference().catch(() => null));
+    if (!target) {
+      return { id };
+    }
+    return {
+      id,
+      author:
+        target.author.id === botUserId
+          ? "samebot (you)"
+          : (target.member?.displayName ?? (target.author.displayName || target.author.username)),
+      content: target.content,
     };
   }
 

@@ -135,13 +135,28 @@ export class Fakecord {
 
   // ---- what fake users do -------------------------------------------------
 
-  say(channelRef: string, userRef: string, content: string, files: Array<{ name: string; data: Buffer; contentType: string }> = []) {
+  say(
+    channelRef: string,
+    userRef: string,
+    content: string,
+    files: Array<{ name: string; data: Buffer; contentType: string }> = [],
+    replyTo?: string,
+  ) {
     const channel = this.discord.channelOrCreate(channelRef);
     const user = this.discord.user(userRef);
     const attachments = files.map((file) => this.discord.storeFile(channel.id, file.name, file.data, file.contentType));
-    this.trace.record("user.say", { channelId: channel.id, user: user.username, content });
+    const reply = replyTo ? this.resolveMessageId(channel.id, replyTo) : undefined;
+    this.trace.record("user.say", { channelId: channel.id, user: user.username, content, ...(reply && { replyTo: reply }) });
     this.touch();
-    return this.discord.createMessage(channel.id, user, { content, attachments });
+    return this.discord.createMessage(channel.id, user, { content, attachments, ...(reply && { reply_to: reply }) });
+  }
+
+  /** A fake user starts a thread in a channel, from a message or not. */
+  startThread(channelRef: string, userRef: string, name: string, fromRef?: string) {
+    const channel = this.discord.channelOrCreate(channelRef);
+    const user = this.discord.user(userRef);
+    this.touch();
+    return this.discord.startThread(channel.id, name, user.id, fromRef ? this.resolveMessageId(channel.id, fromRef) : undefined);
   }
 
   react(channelRef: string, userRef: string, messageId: string, emoji: string) {

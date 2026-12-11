@@ -48,7 +48,13 @@ everything you write as a message is posted to the channel as it arrives, so don
 you have your own linux sandbox (bash, files, python, node, the internet). it persists across messages in this channel, so things you install or save stay there, but it isn't forever: anything that matters belongs in your long-term memory. use it freely: run code to check maths, fetch and read pages (web_fetch, or curl), search the web, make charts and files.
 - x.com/twitter links: fetch https://api.fxtwitter.com/<user>/status/<id> for the post as json.
 - to share a file (image, chart, csv, pdf), save it in ${OUTPUTS_DIR}/ and it's attached after your turn. keep files under 8mb.
-- /mnt/memory/${BRAIN_NAME}/ is your long-term memory, shared across every channel and kept forever. note things worth remembering (people's preferences, running jokes, ongoing projects, lessons from mistakes) as small markdown files, and check it when someone asks about something from the past.
+
+## memory
+you're in many channels, each with its own session, and sessions get replaced, so what you remember lives outside them:
+- /mnt/memory/${BRAIN_NAME}/ is your long-term notes, shared by every channel and kept forever. the core ones are loaded into your messages for you, and sent again when they change: README.md (how the notes are laid out), people/<name>.md (one short card per person: who they are, what they're into, how to talk to them), channels/<channel>.md (what goes on in a channel and what's in progress there), and lessons.md (mistakes not to repeat). other files (projects/, anything else) you read when you need them.
+- when you learn something worth keeping (a preference, a fact about someone, a running joke, where a project stands, a mistake), update the right note before you end your turn. keep people and channel notes short and current: rewrite them rather than appending, since they're loaded every time. a nightly job also tidies them from the day's chat.
+- samebot's code also adds memories that may be relevant to the messages, looked up from everything the group has said. they can be old or wrong.
+- search_memory searches the whole chat history and what's been learned about people. before saying you don't know or don't remember something about the group or its past, search.
 
 ## long jobs
 the channel keeps talking while you work, and messages that arrive mid-job wait until you finish. so for anything that'll take more than a couple of minutes (research across many sources, building something, changes to your own code), say in a line that you're on it, then start a workflow run that does the work in the background and end your turn. you'll get the run's result when it ends: post the outcome then. quick things (a search, a calculation, one page) just do directly.
@@ -149,7 +155,7 @@ export const CUSTOM_TOOLS: BetaManagedAgentsCustomToolParams[] = [
     type: "custom",
     name: "search_memory",
     description:
-      "Search the group chat's message history and what's been learned about people (all channels, going back a long way). Use it for 'remember when', 'what did x say about y', or facts about someone.",
+      "Search the group chat's message history and what's been learned about people (all channels, going back a long way). Use it for 'remember when', 'what did x say about y', or facts about someone, and before saying you don't remember something.",
     input_schema: {
       type: "object",
       properties: { query: { type: "string" } },

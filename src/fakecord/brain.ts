@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { basename } from "node:path";
@@ -27,6 +28,8 @@ export interface BrainReply {
 
 export interface BrainScript {
   replies?: BrainReply[];
+  /** Files in the fake memory store, by path ("/people/alice.md": "..."), which samebot's code reads. */
+  memory?: Record<string, string>;
   /** Text for plain Messages API calls (startup announcements, aphorisms). */
   messages?: string;
 }
@@ -127,6 +130,22 @@ export class ScriptedBrain {
       response.end(file.data);
       return true;
     }
+    if (method === "GET" && /^\/v1\/memory_stores\/[^/]+\/memories$/.test(path)) {
+      return page(
+        Object.entries(this.script.memory ?? {}).map(([memoryPath, content]) => ({
+          type: "memory",
+          id: memoryId(memoryPath),
+          path: memoryPath,
+          content_sha256: createHash("sha256").update(content).digest("hex"),
+        })),
+      );
+    }
+    if (method === "GET" && (match = /^\/v1\/memory_stores\/[^/]+\/memories\/([^/]+)$/.exec(path))) {
+      const entry = Object.entries(this.script.memory ?? {}).find(([memoryPath]) => memoryId(memoryPath) === match?.[1]);
+      return entry
+        ? send({ type: "memory", id: match[1], path: entry[0], content: entry[1] })
+        : send({ type: "error", error: { type: "not_found_error", message: "no such memory" } }, 404);
+    }
     if (method === "GET" && /^\/v1\/(agents|environments|memory_stores|vaults)$/.test(path)) {
       return page();
     }
@@ -186,8 +205,15 @@ export class ScriptedBrain {
     if (method === "GET" && (match = /^\/v1\/sessions\/([^/]+)\/events$/.exec(path))) {
       const session = this.sessions.get(match[1] ?? "");
       const since = request.query.get("created_at[gte]");
-      const events = (session?.events ?? []).filter((event) => !since || String(event.processed_at) >= since);
-      return page(events);
+      const types = request.query.getAll("types[]");
+      let events = (session?.events ?? []).filter(
+        (event) => (!since || String(event.processed_at) >= since) && (types.length === 0 || types.includes(String(event.type))),
+      );
+      if (request.query.get("order") === "desc") {
+        events = [...events].reverse();
+      }
+      const limit = Number(request.query.get("limit") ?? 0);
+      return page(limit > 0 ? events.slice(0, limit) : events);
     }
     if (method === "POST" && (match = /^\/v1\/sessions\/([^/]+)\/events$/.exec(path))) {
       const session = this.sessions.get(match[1] ?? "");
@@ -242,6 +268,7 @@ export class ScriptedBrain {
     }
     const content = (event.content ?? []) as Array<{ type: string; text?: string }>;
     const text = content.map((block) => block.text ?? "").join("");
+    session.events.push({ ...event, id: id("sevt"), processed_at: new Date().toISOString() });
     this.busy += 1;
     this.trace.record("brain.input", { sessionId: session.id, text });
     // One turn at a time per session, as the real API does.
@@ -334,3 +361,5 @@ export function triggerOf(text: string): { id: string; content: string } {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const memoryId = (path: string) => `mem_${createHash("sha256").update(path).digest("hex").slice(0, 12)}`;

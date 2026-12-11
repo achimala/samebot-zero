@@ -7,6 +7,15 @@ export interface AgentMessage {
   timestamp: number;
   /** Discord CDN URLs of attached images. */
   images?: string[];
+  /** The message this one is a Discord reply to. */
+  replyTo?: ReplyTarget;
+}
+
+export interface ReplyTarget {
+  id: string;
+  author?: string;
+  /** The start of the replied-to message. */
+  content?: string;
 }
 
 export interface AgentContext {
@@ -24,6 +33,7 @@ export interface IncomingMessage {
   timestamp: number;
   images: string[];
   isDm: boolean;
+  replyTo?: ReplyTarget;
   mentionsBotId: boolean;
 }
 

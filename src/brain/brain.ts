@@ -12,6 +12,7 @@ import {
   REPO_URL,
   SESSION_BUDGET_CENTS,
 } from "./config";
+import { composeTurn, type RecallItem } from "./input";
 import type { SessionStore } from "./session-store";
 
 const MAX_STREAM_RECONNECTS = 20;
@@ -27,6 +28,8 @@ const MAX_INSTRUCTION_UPDATES = 8;
 /** How long a session being replaced gets to save its notes. */
 const HANDOFF_TIMEOUT_MS = 3 * 60_000;
 const MEMORY_PATH = `/mnt/memory/${BRAIN_NAME}`;
+/** A chat session is handed off and replaced once it has spent this share of its budget. */
+const RETIRE_AT_BUDGET_SHARE = 0.9;
 
 const AGENT_TOOLS = [
   {
@@ -62,6 +65,14 @@ export interface SessionOptions {
   onBudget?: "replace" | "stop";
   /** Mount the samebot repo in the sandbox (self-fix jobs). Fixed when the session is created. */
   mountRepo?: boolean;
+}
+
+/** Memory that goes in with a turn, besides the chat itself. */
+export interface TurnMemory {
+  /** Core notes. Sent only when `version` differs from what the session last got. */
+  core?: { version: string; text: string } | null;
+  /** Looked-up memories. Items the session already got are dropped. */
+  recall?: RecallItem[];
 }
 
 export interface OutputFile {
@@ -139,13 +150,52 @@ export class Brain {
   }
 
   /** Sends text to the channel's session, creating the session if needed. */
-  async send(channelKey: string, title: string, text: string, io: ChannelIO, options: SessionOptions = {}) {
+  async send(
+    channelKey: string,
+    title: string,
+    text: string,
+    io: ChannelIO,
+    options: SessionOptions = {},
+    memory: TurnMemory = {},
+  ) {
     let session = this.sessions.get(channelKey);
     if (!session) {
       session = new ChannelSession(this, channelKey, title, io, this.logger, options);
       this.sessions.set(channelKey, session);
     }
-    await session.send(text);
+    await session.send(text, memory);
+  }
+
+  /** Archives a channel's session (a finished job's, say) and forgets it. */
+  async archive(channelKey: string) {
+    const sessionId = this.sessions.get(channelKey)?.liveSessionId() ?? (await this.store.get(channelKey));
+    this.sessions.delete(channelKey);
+    if (sessionId) {
+      await this.client.beta.sessions.archive(sessionId);
+    }
+  }
+
+  /** The memory store every session gets, which samebot's code also reads. */
+  async memoryStoreId(): Promise<string> {
+    return (await this.ensureSetup()).memoryStoreId;
+  }
+
+  /**
+   * When the channel's live session last got chat, or null if it has no live
+   * session. After a restart, messages older than this were already sent.
+   */
+  async lastSentAt(channelKey: string): Promise<number | null> {
+    const sessionId = this.sessions.get(channelKey)?.liveSessionId() ?? (await this.store.get(channelKey));
+    if (!sessionId) {
+      return null;
+    }
+    const session = await this.client.beta.sessions.retrieve(sessionId).catch(() => null);
+    if (!session || session.status === "terminated" || session.archived_at) {
+      return null;
+    }
+    const page = await this.client.beta.sessions.events.list(sessionId, { order: "desc", types: ["user.message"], limit: 1 });
+    const last = page.data[0];
+    return last && "processed_at" in last && typeof last.processed_at === "string" ? Date.parse(last.processed_at) : null;
   }
 
   async findSession(channelKey: string): Promise<string | null> {
@@ -349,6 +399,14 @@ class ChannelSession {
   private readonly seenEvents = new Set<string>();
   private readonly sentFiles = new Set<string>();
   private lastEventAt: string | null = null;
+  /** Version of the core notes the session last got. */
+  private coreVersion = "none";
+  /** Recall items this session already got (since this process started). */
+  private readonly recalled = new Set<string>();
+  /** Set once the session has spent RETIRE_AT_BUDGET_SHARE of its budget: it's replaced after this turn. */
+  private retireAfterTurn = false;
+  /** A handoff in progress; nothing is sent until it's done. */
+  private retiring: Promise<void> | null = null;
   private typingTimer: NodeJS.Timeout | undefined;
   private typingSince = 0;
   private typingRequest: Promise<void> = Promise.resolve();
@@ -366,14 +424,27 @@ class ChannelSession {
     this.streamClient = brain.newClient();
   }
 
-  async send(text: string) {
+  liveSessionId() {
+    return this.sessionId;
+  }
+
+  async send(text: string, memory: TurnMemory = {}) {
     const sessionId = await this.ensureSession();
     await this.updateTools(sessionId);
     this.startTyping();
     const updating = this.instructionsVersion !== INSTRUCTIONS_VERSION;
-    const message = this.fresh
-      ? `(new session for this channel: your sandbox starts empty. if something was going on here before, your notes in ${MEMORY_PATH}/ say what.)\n${text}`
+    const core = memory.core && memory.core.version !== this.coreVersion ? memory.core : null;
+    const recall = (memory.recall ?? []).filter((item) => !this.recalled.has(item.id));
+    const chat = this.fresh
+      ? `(new session for this channel: your sandbox starts empty, and none of the earlier conversation is here. your notes say what you knew.)\n${text}`
       : text;
+    const message = composeTurn({ ...(core && { core: core.text }), chat, recall });
+    if (core || recall.length > 0) {
+      this.logger.info(
+        { sessionId, coreVersion: core?.version, coreChars: core?.text.length ?? 0, recallItems: recall.length, recallChars: recall.reduce((sum, item) => sum + item.text.length, 0) },
+        "Sent memory with brain turn",
+      );
+    }
     await this.brain.client.beta.sessions.events.send(sessionId, {
       events: [
         { type: "user.message", content: [{ type: "text", text: message }] },
@@ -382,6 +453,15 @@ class ChannelSession {
       ],
     });
     this.fresh = false;
+    for (const item of recall) {
+      this.recalled.add(item.id);
+    }
+    if (core) {
+      this.coreVersion = core.version;
+      await this.brain.client.beta.sessions.update(sessionId, { metadata: { samebot_core: core.version } }).catch((error: unknown) => {
+        this.logger.warn({ err: error, sessionId }, "Failed to record brain session's core notes");
+      });
+    }
     if (updating) {
       // A session's first set isn't an update.
       if (this.instructionsVersion !== "none") {
@@ -418,6 +498,9 @@ class ChannelSession {
   }
 
   private async ensureSession(): Promise<string> {
+    if (this.retiring) {
+      await this.retiring;
+    }
     if (!this.sessionId) {
       const existing = await this.brain.findSession(this.channelKey);
       const session = existing ? await this.brain.client.beta.sessions.retrieve(existing).catch(() => null) : null;
@@ -439,6 +522,7 @@ class ChannelSession {
           this.instructionsVersion = instructions;
           this.instructionUpdates = updates;
           this.toolsVersion = metadata.samebot_tools ?? "none";
+          this.coreVersion = metadata.samebot_core ?? "none";
           await this.markExistingFilesSent();
         }
       }
@@ -447,6 +531,9 @@ class ChannelSession {
         this.instructionsVersion = "none";
         this.instructionUpdates = 0;
         this.toolsVersion = TOOLS_VERSION;
+        this.coreVersion = "none";
+        this.recalled.clear();
+        this.retireAfterTurn = false;
         this.fresh = true;
       }
     }
@@ -554,9 +641,28 @@ class ChannelSession {
         });
         return false;
       }
-      case "agent.tool_use":
-        this.logger.info({ tool: event.name }, "Brain sandbox tool call");
+      case "agent.tool_use": {
+        const input = JSON.stringify(event.input ?? {});
+        if (input.includes(MEMORY_PATH)) {
+          // Which notes it reads and writes, to see whether memory gets used.
+          this.logger.info({ tool: event.name, memory: memoryTarget(event.input) }, "Brain memory tool call");
+        } else {
+          this.logger.info({ tool: event.name }, "Brain sandbox tool call");
+        }
         return false;
+      }
+      case "agent.thread_context_compacted":
+        this.logger.info({ sessionId }, "Brain session context compacted");
+        return false;
+      case "session.usage": {
+        const spent = Number(event.usage.list_cost?.amount ?? 0);
+        const budget = Number(this.options.budgetCents ?? SESSION_BUDGET_CENTS);
+        if (!this.retireAfterTurn && this.options.onBudget !== "stop" && spent >= budget * RETIRE_AT_BUDGET_SHARE) {
+          this.retireAfterTurn = true;
+          this.logger.info({ sessionId, spentCents: spent, budgetCents: budget }, "Brain session near its budget; replacing it after this turn");
+        }
+        return false;
+      }
       case "workflow_run.created":
         this.logger.info({ run: event.workflow_run_id, name: event.name }, "Brain started workflow run");
         return false;
@@ -590,6 +696,15 @@ class ChannelSession {
         }
         if (event.stop_reason.type === "retries_exhausted") {
           this.logger.error({ sessionId }, "Brain turn failed after retries");
+        }
+        if (this.retireAfterTurn) {
+          // Stop following it first, so nothing it says while handing off is posted.
+          this.sessionId = null;
+          this.retireAfterTurn = false;
+          this.retiring = this.handOff(sessionId, "near its budget").finally(() => {
+            this.retiring = null;
+          });
+          return true;
         }
         return false;
       case "session.status_terminated":
@@ -726,4 +841,20 @@ function handoffMessage(title: string): string {
     `before it ends, save what the next one will need in ${MEMORY_PATH}/: what's going on in ${title} right now, anything you promised or are in the middle of, and anything in your sandbox worth keeping (copy small files over; for big ones, note where they came from). update existing notes rather than adding duplicates.`,
     `nothing you write now is posted to the chat, so don't write a message, just save the notes.)`,
   ].join("\n\n");
+}
+
+/** The memory path a tool call reads or writes, or the start of its command. */
+function memoryTarget(input: unknown): string {
+  if (input && typeof input === "object") {
+    const fields = input as Record<string, unknown>;
+    for (const key of ["path", "file_path"]) {
+      if (typeof fields[key] === "string") {
+        return fields[key];
+      }
+    }
+    if (typeof fields.command === "string") {
+      return fields.command.slice(0, 200);
+    }
+  }
+  return JSON.stringify(input).slice(0, 200);
 }
