@@ -1,0 +1,20 @@
+scenario Owner-only reviewed fix: 12.71s, 2 user messages, 11 samebot messages, 0 typing requests
+samebot message 1 at 3.23s "only the owner can start a fix. ask me to file an ": typing visible 0.00s after it ✓
+samebot message 2 at 4.75s "on it. i'll post the change here for review.": typing visible 0.00s after it ✓
+samebot message 3 at 5.07s "[before.html]": typing visible 0.00s after it ✓
+samebot message 4 at 5.08s "[after.html]": typing visible 0.00s after it ✓
+samebot message 5 at 5.08s "https://github.com/achimala/samebot-zero/pull/101": typing visible 0.00s after it ✓
+samebot message 6 at 6.66s "": typing visible 0.00s after it ✓
+samebot message 7 at 8.17s "": typing visible 0.00s after it ✓
+samebot message 8 at 9.69s "": typing visible 0.00s after it ✓
+samebot message 9 at 9.69s "merged #101": typing visible 0.00s after it ✓
+samebot message 10 at 11.20s "": typing visible 0.00s after it ✓
+samebot message 11 at 11.21s "https://github.com/achimala/samebot-zero/pull/102": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 11 messages
+✓ expect {"message":{"contains":"only the owner"}} (found 1581074168349196306: only the owner can start a fix. ask me to file an issue instead.)
+✓ expect {"message":{"channel":"fix: sample","contains":"/pull/101"}} (found 1581074176087687194: https://github.com/achimala/samebot-zero/pull/101)
+✓ expect {"noMessage":{"channel":"fix: sample","contains":"merged #101"}} (none)
+✓ expect {"noMessage":{"channel":"fix: sample","contains":"merged #101"}} (none)
+✓ expect {"message":{"channel":"fix: sample","contains":"merged #101"}} (found 1581074195444400164: merged #101)
+✓ expect {"message":{"channel":"fix: sample","contains":"/pull/102"}} (found 1581074201794576424: https://github.com/achimala/samebot-zero/pull/102)

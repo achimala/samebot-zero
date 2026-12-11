@@ -1,0 +1,1 @@
+{"name":"A reply after a restart","brain":{"replies":[{"match":"hey","steps":[{"say":"hello there"}]},{"match":"again","steps":[{"say":"welcome back"}]}]},"steps":[{"say":"@samebot hey"},{"waitIdle":true},{"expect":{"message":{"contains":"hello there"}}},{"restart":true},{"say":"again","replyTo":"last-bot"},{"waitIdle":true},{"expect":{"message":{"contains":"welcome back"}}}]}

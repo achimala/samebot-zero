@@ -1,0 +1,1 @@
+{"name":"Recover a tool call mid-turn","brain":{"replies":[{"match":"save","steps":[{"tool":"remember","input":{"name":"tea","text":"earl grey"}},{"delay":3000},{"say":"saved it"}]}]},"steps":[{"say":"@samebot save"},{"wait":900},{"restart":true},{"waitIdle":true},{"expect":{"message":{"contains":"saved it"}}}]}

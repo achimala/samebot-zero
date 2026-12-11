@@ -1,0 +1,5 @@
+scenario Recover a tool call mid-turn: 7.78s, 1 user messages, 1 samebot messages, 2 typing requests
+samebot message 1 at 5.17s "saved it": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 1 messages
+✓ expect {"message":{"contains":"saved it"}} (found 1581074176490340384: saved it)

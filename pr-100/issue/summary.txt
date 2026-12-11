@@ -1,0 +1,13 @@
+scenario Issue and research handoff: 8.49s, 3 user messages, 7 samebot messages, 2 typing requests
+samebot message 1 at 3.28s "filed "https://github.com/achimala/samebot-zero/is": typing visible 0.00s after it ✓
+samebot message 2 at 4.88s "on it": typing visible 0.00s after it ✓
+samebot message 3 at 5.12s "research finished": typing visible 0.00s after it ✓
+samebot message 4 at 6.69s "on it. i'll post the change here for review.": typing visible 0.00s after it ✓
+samebot message 5 at 6.96s "[before.html]": typing visible 0.00s after it ✓
+samebot message 6 at 6.96s "[after.html]": typing visible 0.00s after it ✓
+samebot message 7 at 6.97s "https://github.com/achimala/samebot-zero/pull/101": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 7 messages
+✓ expect {"message":{"from":"samebot","contains":"/issues/42"}} (found 1581074168546328594: filed "https://github.com/achimala/samebot-zero/issues/42")
+✓ expect {"message":{"from":"samebot","contains":"research finished"}} (found 1581074176247070741: research finished)
+✓ expect {"message":{"contains":"/pull/101","channel":"fix: Fix #42: bug fix please"}} (found 1581074183998144541: https://github.com/achimala/samebot-zero/pull/101)

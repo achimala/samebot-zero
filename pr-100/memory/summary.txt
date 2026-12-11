@@ -1,0 +1,8 @@
+scenario Recall survives deployment and remains private: 10.03s, 3 user messages, 3 samebot messages, 3 typing requests
+samebot message 1 at 3.30s "saved": typing visible 0.00s after it ✓
+samebot message 2 at 6.92s "result "test: sapphire"": typing visible 0.00s after it ✓
+samebot message 3 at 8.53s "result """: typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 3 messages
+✓ expect {"message":{"from":"samebot","contains":"sapphire"}} (found 1581074140188639266: result "test: sapphire")
+✓ expect {"noMessage":{"contains":"sapphire","channel":"other"}} (none)
