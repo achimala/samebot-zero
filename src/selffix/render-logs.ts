@@ -84,10 +84,11 @@ export class RenderLogs {
     }
     const body = (await this.get(`/logs?${params.toString()}`)) as { logs?: RenderLog[]; hasMore?: boolean };
     const query = input.query?.toLowerCase();
-    const lines = (body.logs ?? [])
+    // Sorted, not reversed: Render returns a page oldest first even when paging backward.
+    const lines = [...(body.logs ?? [])]
+      .sort((a, b) => (a.timestamp ?? "").localeCompare(b.timestamp ?? ""))
       .map(formatLog)
-      .filter((line) => !query || line.toLowerCase().includes(query))
-      .reverse();
+      .filter((line) => !query || line.toLowerCase().includes(query));
     if (lines.length === 0) {
       return `no matching log lines between ${start.toISOString()} and ${end.toISOString()}`;
     }

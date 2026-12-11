@@ -13,7 +13,8 @@
     "deploy:honcho-render": "tsx scripts/deploy-honcho-render.ts",
     "migrate:honcho-memory": "tsx scripts/migrate-legacy-memory-to-honcho.ts",
     "brain": "tsx scripts/brain-chat.ts",
-    "fakecord": "tsx scripts/fakecord.ts"
+    "fakecord": "tsx scripts/fakecord.ts",
+    "prod": "tsx scripts/prod.ts"
   },
   "keywords": [],
   "author": "",

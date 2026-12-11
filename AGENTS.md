@@ -4,23 +4,21 @@
 
 Samebot runs on Render, and most bug reports come from something that just happened in Discord. Before changing code for a bug, read the prod logs and find the actual error or behaviour.
 
-`RENDER_API_KEY` is set in this environment. The bot is a background worker:
-
-- Service id: `srv-d4gk1v95pdvs738l9160`
-- Owner id (needed for logs): `tea-d4gjus95pdvs738l6vv0`
+`pnpm prod` is a read-only look at prod samebot (see the top of `scripts/prod.ts`):
 
 ```sh
-# Recent logs, newest first. Add &level=warn,error for problems only,
-# or &startTime=/&endTime= (ISO 8601) to look around a specific time.
-curl -s -H "Authorization: Bearer $RENDER_API_KEY" \
-  "https://api.render.com/v1/logs?ownerId=tea-d4gjus95pdvs738l6vv0&resource=srv-d4gk1v95pdvs738l9160&limit=100&direction=backward"
-
-# Deploys, crashes and restarts (crash reason: oomKilled vs nonZeroExit)
-curl -s -H "Authorization: Bearer $RENDER_API_KEY" \
-  "https://api.render.com/v1/services/srv-d4gk1v95pdvs738l9160/events?limit=20"
+pnpm prod                          # what's deployed, which settings are set, restarts, recent warnings
+pnpm prod logs -m 30 -w            # last 30 minutes, warnings and errors only (-q text, -n count, --start/--end ISO)
+pnpm prod events                   # deploys, crashes (oomKilled vs nonZeroExit) and restarts
+pnpm prod wait                     # wait until origin/main is live and connected to Discord
+pnpm prod sessions                 # brain sessions per channel, and whether they have the current instructions and tools
+pnpm prod session general          # a channel's (or "fix:" job's) recent turns: messages, tool calls, replies
+pnpm prod memory [lessons.md]      # samebot's long-term notes
 ```
 
-Each log line's `message` is a pino JSON record: `level` (30 info, 40 warn, 50 error), `msg`, and `err` with the message and stack. The logs show errors, tool calls and image prompts, but not the full text of chat messages.
+It needs `RENDER_API_KEY` (or the Render CLI's saved key) and `ANTHROPIC_API_KEY`. Logs are pino JSON underneath; `logs` shows level, `msg`, fields and the error. They include tool calls and image prompts, not the full text of chat messages; `session` has those.
+
+The service is `srv-d4gk1v95pdvs738l9160` (owner `tea-d4gjus95pdvs738l6vv0`) if you need the Render API directly.
 
 Only read from the Render API. Don't change env vars, restart or redeploy the service.
 
