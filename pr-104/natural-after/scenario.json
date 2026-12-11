@@ -1,0 +1,1 @@
+{"name":"Natural request to implement a filed issue","as":"anshu","steps":[{"say":"Samebot, please file an issue to fix the example counter resetting on restart."},{"waitIdle":{"timeout":60000}},{"say":"Can you implement this?","replyTo":"last-bot"},{"waitIdle":{"timeout":60000}},{"wait":1800}]}

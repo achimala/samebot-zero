@@ -1,0 +1,8 @@
+scenario Natural request to implement a filed issue: 18.64s, 2 user messages, 5 samebot messages, 2 typing requests
+samebot message 1 at 10.42s "filed [#42](https://github.com/achimala/samebot-ze": typing visible 0.00s after it ✓
+samebot message 2 at 13.91s "[before.html]": typing visible 0.00s after it ✓
+samebot message 3 at 13.91s "[after.html]": typing visible 0.00s after it ✓
+samebot message 4 at 13.92s "https://github.com/achimala/samebot-zero/pull/101": typing visible 0.00s after it ✓
+samebot message 5 at 15.30s "queued the fix for #42.": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 5 messages

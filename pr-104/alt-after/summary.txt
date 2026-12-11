@@ -1,0 +1,22 @@
+scenario Generate media, reroll and save an emoji: 22.02s, 0 user messages, 16 samebot messages, 0 typing requests
+samebot message 1 at 4.37s "": typing visible 0.00s after it ✓
+samebot message 2 at 4.40s "[samebot.jpg]": typing visible 0.00s after it ✓
+samebot message 3 at 7.50s "": typing visible 0.00s after it ✓
+samebot message 4 at 7.52s "[samebot.jpg]": typing visible 0.00s after it ✓
+samebot message 5 at 9.11s "": typing visible 0.00s after it ✓
+samebot message 6 at 9.14s "[samebot.png]": typing visible 0.00s after it ✓
+samebot message 7 at 10.72s "": typing visible 0.00s after it ✓
+samebot message 8 at 10.77s "[samebot.png]": typing visible 0.00s after it ✓
+samebot message 9 at 12.34s "": typing visible 0.00s after it ✓
+samebot message 10 at 13.95s "": typing visible 0.00s after it ✓
+samebot message 11 at 15.43s "[samebot.gif]": typing visible 0.00s after it ✓
+samebot message 12 at 16.97s "": typing visible 0.00s after it ✓
+samebot message 13 at 17.00s "[samebot.mp4]": typing visible 0.00s after it ✓
+samebot message 14 at 18.59s "": typing visible 0.00s after it ✓
+samebot message 15 at 18.80s "[samebot.gif]": typing visible 0.00s after it ✓
+samebot message 16 at 20.41s "": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 16 messages
+✓ expect {"message":{"contains":"posted the edit"}} (found 1581094033365663770: posted the edit)
+✓ expect {"message":{"contains":"saved :sb_cat:"}} (found 1581094047072649254: saved :sb_cat:)
+✓ expect {"message":{"contains":"saved :sb_hello:"}} (found 1581094080773881912: saved :sb_hello:)

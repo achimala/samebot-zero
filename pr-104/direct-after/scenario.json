@@ -1,0 +1,1 @@
+{"name":"Owner enforcement on a direct request","steps":[{"say":"Samebot fix #42","as":"eve"},{"waitIdle":{"timeout":60000}},{"say":"Samebot fix #42","as":"anshu"},{"waitIdle":{"timeout":60000}},{"wait":1800}]}
