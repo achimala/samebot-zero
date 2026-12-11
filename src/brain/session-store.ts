@@ -5,6 +5,8 @@ import { Pool } from "pg";
 export interface SessionStore {
   get(channelKey: string): Promise<string | null>;
   set(channelKey: string, sessionId: string): Promise<void>;
+  /** Channel keys starting with prefix, updated in the last week. */
+  list(prefix: string): Promise<string[]>;
 }
 
 /** Production store: a table next to the deployment lock in Supabase Postgres. */
@@ -44,6 +46,16 @@ export class PostgresSessionStore implements SessionStore {
     );
   }
 
+  async list(prefix: string) {
+    await this.ensureTable();
+    const result = await this.pool.query<{ channel_key: string }>(
+      `select channel_key from public.samebot_brain_sessions
+       where starts_with(channel_key, $1) and updated_at > now() - interval '7 days'`,
+      [prefix],
+    );
+    return result.rows.map((row) => row.channel_key);
+  }
+
   private ensureTable() {
     this.ready ??= this.pool
       .query(
@@ -74,6 +86,10 @@ export class FileSessionStore implements SessionStore {
     const data = await this.read();
     data[channelKey] = sessionId;
     await writeFile(this.path, JSON.stringify(data, null, 2));
+  }
+
+  async list(prefix: string) {
+    return Object.keys(await this.read()).filter((key) => key.startsWith(prefix));
   }
 
   private async read(): Promise<Record<string, string>> {
