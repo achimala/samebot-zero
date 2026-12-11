@@ -283,6 +283,10 @@ export class DiscordAdapter {
       images: enriched.images,
       isDm,
       mentionsBotId: botUserId ? message.mentions.users.has(botUserId) : false,
+      // Set by discord.js from referenced_message even when the reply doesn't ping.
+      repliesToBot: botUserId
+        ? message.mentions.repliedUser?.id === botUserId
+        : false,
       ...(replyTo && { replyTo }),
     };
   }

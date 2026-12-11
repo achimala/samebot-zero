@@ -236,6 +236,9 @@ export class ConversationFeature implements Feature {
         logger: context.logger,
       });
       this.enqueue(context.config.mainChannelId, () => this.handleStartup());
+      void this.selfFix.resume().catch((error: unknown) => {
+        context.logger.warn({ err: error }, "Couldn't resume self-fix jobs");
+      });
       void this.ship.announceDeploy().catch((error: unknown) => {
         context.logger.warn({ err: error }, "Couldn't announce deployed self-fixes");
       });

@@ -35,6 +35,7 @@ export interface IncomingMessage {
   isDm: boolean;
   replyTo?: ReplyTarget;
   mentionsBotId: boolean;
+  repliesToBot: boolean;
 }
 
 export type ToolResult =

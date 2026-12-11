@@ -10,7 +10,7 @@ import { Fakecord, type FakeRenderLog } from "./server";
 
 /** Who says what, where. channel and as default to the scenario's. */
 export type ScenarioStep =
-  /** replyTo: a message to reply to ("last", "last-bot" or an id). */
+  /** replyTo ("last", "last-bot" or a message id) sends it as a Discord reply with ping off. */
   | { say: string; as?: string; channel?: string; files?: string[]; replyTo?: string }
   /** A user starts a thread named `thread` in `channel`, from a message ("last", "last-bot" or an id) or not. */
   | { thread: string; from?: string; as?: string; channel?: string }
@@ -285,7 +285,7 @@ function check(fakecord: Fakecord, expect: Expectation, defaultChannel: string):
 }
 
 export function describeStep(step: ScenarioStep): string {
-  if ("say" in step) return `${step.as ?? "user"}: ${step.say}`;
+  if ("say" in step) return `${step.as ?? "user"}${step.replyTo ? ` (reply to ${step.replyTo})` : ""}: ${step.say}`;
   if ("thread" in step) return `${step.as ?? "user"} starts thread ${step.thread}`;
   if ("wait" in step) return `wait ${step.wait}ms`;
   if ("waitIdle" in step) return "wait until idle";

@@ -198,6 +198,34 @@ export class Brain {
     return last && "processed_at" in last && typeof last.processed_at === "string" ? Date.parse(last.processed_at) : null;
   }
 
+  /**
+   * Reconnects to sessions under a key prefix that are still working, e.g.
+   * self-fix jobs after a restart: nothing else listens to them, so their
+   * tool calls and replies would go unanswered. Returns the keys resumed.
+   */
+  async resume(
+    prefix: string,
+    open: (channelKey: string) => { title: string; io: ChannelIO; options?: SessionOptions },
+  ): Promise<string[]> {
+    const resumed: string[] = [];
+    for (const channelKey of await this.store.list(prefix)) {
+      if (this.sessions.has(channelKey)) {
+        continue;
+      }
+      const { title, io, options } = open(channelKey);
+      const session = new ChannelSession(this, channelKey, title, io, this.logger, options);
+      try {
+        if (await session.resume()) {
+          this.sessions.set(channelKey, session);
+          resumed.push(channelKey);
+        }
+      } catch (error) {
+        this.logger.warn({ err: error, channelKey }, "Failed to resume brain session");
+      }
+    }
+    return resumed;
+  }
+
   async findSession(channelKey: string): Promise<string | null> {
     return this.store.get(channelKey);
   }
@@ -479,6 +507,61 @@ class ChannelSession {
     }
   }
 
+  /**
+   * Picks up a stored session that's still working (running, or waiting on
+   * a tool call nobody answered), opens its stream and answers those calls.
+   * Returns false, touching nothing, if the session has nothing in flight.
+   */
+  async resume(): Promise<boolean> {
+    const existing = await this.brain.findSession(this.channelKey);
+    const session = existing ? await this.brain.client.beta.sessions.retrieve(existing).catch(() => null) : null;
+    if (!session || session.status === "terminated" || session.archived_at) {
+      return false;
+    }
+    const pending = await this.unansweredToolCalls(session.id);
+    if (session.status !== "running" && pending.length === 0) {
+      return false;
+    }
+    await this.adopt(session);
+    await this.ensureSession();
+    this.logger.info({ sessionId: session.id, channelKey: this.channelKey, pending: pending.length }, "Resumed brain session");
+    for (const event of pending) {
+      await this.handle(session.id, event);
+    }
+    return true;
+  }
+
+  private async adopt(session: { id: string; metadata?: Record<string, string> | null }) {
+    const metadata = session.metadata ?? {};
+    this.sessionId = session.id;
+    this.instructionsVersion = metadata.samebot_instructions ?? "none";
+    this.instructionUpdates = Number(metadata.samebot_updates ?? 0);
+    this.toolsVersion = metadata.samebot_tools ?? "none";
+    this.coreVersion = metadata.samebot_core ?? "none";
+    await this.markExistingFilesSent();
+  }
+
+  /** Custom tool calls in the session's recent events that never got a result. */
+  private async unansweredToolCalls(sessionId: string): Promise<SessionEvent[]> {
+    const calls: Array<{ id: string; event: SessionEvent }> = [];
+    const answered = new Set<string>();
+    let seen = 0;
+    for await (const event of this.brain.client.beta.sessions.events.list(sessionId, { order: "desc", limit: 100 })) {
+      if (event.type === "user.custom_tool_result") {
+        answered.add(event.custom_tool_use_id);
+      } else if (event.type === "agent.custom_tool_use") {
+        calls.push({ id: event.id, event: event as SessionEvent });
+      }
+      if (++seen >= 200) {
+        break;
+      }
+    }
+    return calls
+      .filter((call) => !answered.has(call.id))
+      .map((call) => call.event)
+      .reverse();
+  }
+
   /** Swaps the current tools into a session created with older ones. */
   private async updateTools(sessionId: string) {
     if (this.toolsVersion === TOOLS_VERSION) {
@@ -518,12 +601,7 @@ class ChannelSession {
         if (replaceBecause) {
           await this.handOff(session.id, replaceBecause);
         } else {
-          this.sessionId = session.id;
-          this.instructionsVersion = instructions;
-          this.instructionUpdates = updates;
-          this.toolsVersion = metadata.samebot_tools ?? "none";
-          this.coreVersion = metadata.samebot_core ?? "none";
-          await this.markExistingFilesSent();
+          await this.adopt(session);
         }
       }
       if (!this.sessionId) {

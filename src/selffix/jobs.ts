@@ -67,6 +67,21 @@ export class SelfFixJobs {
     return `started a self-fix job in <#${thread.id}>. it posts its progress and the PR there; don't repeat its work here.`;
   }
 
+  /** After a restart: reconnects to jobs that are still working, so their tool calls get answered. */
+  async resume() {
+    const resumed = await this.deps.brain.resume("fix:", (channelKey) => {
+      const threadId = channelKey.slice("fix:".length);
+      return {
+        title: `fix thread ${threadId}`,
+        io: this.io(threadId),
+        options: { budgetCents: this.deps.budgetCents, onBudget: "stop", mountRepo: true },
+      };
+    });
+    if (resumed.length > 0) {
+      this.deps.logger.info({ jobs: resumed }, "Resumed self-fix jobs");
+    }
+  }
+
   /** Whether a channel is a self-fix job's thread (also after a restart). */
   async isJobThread(channelId: string): Promise<boolean> {
     return this.ios.has(channelId) || (await this.deps.brain.findSession(jobKey(channelId)).catch(() => null)) !== null;

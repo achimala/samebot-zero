@@ -135,6 +135,7 @@ export class Fakecord {
 
   // ---- what fake users do -------------------------------------------------
 
+  /** replyTo ("last", "last-bot" or an id) makes it a Discord reply, without pinging the replied user. */
   say(
     channelRef: string,
     userRef: string,
@@ -145,10 +146,10 @@ export class Fakecord {
     const channel = this.discord.channelOrCreate(channelRef);
     const user = this.discord.user(userRef);
     const attachments = files.map((file) => this.discord.storeFile(channel.id, file.name, file.data, file.contentType));
-    const reply = replyTo ? this.resolveMessageId(channel.id, replyTo) : undefined;
-    this.trace.record("user.say", { channelId: channel.id, user: user.username, content, ...(reply && { replyTo: reply }) });
+    const reply_to = replyTo ? this.resolveMessageId(channel.id, replyTo) : undefined;
+    this.trace.record("user.say", { channelId: channel.id, user: user.username, content, ...(reply_to && { replyTo: reply_to }) });
     this.touch();
-    return this.discord.createMessage(channel.id, user, { content, attachments, ...(reply && { reply_to: reply }) });
+    return this.discord.createMessage(channel.id, user, { content, attachments, ...(reply_to && { reply_to }) });
   }
 
   /** A fake user starts a thread in a channel, from a message or not. */

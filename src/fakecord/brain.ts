@@ -44,6 +44,8 @@ interface Session {
   files: Array<{ id: string; filename: string; data: Buffer }>;
   metadata: Record<string, string>;
   archived: boolean;
+  /** As the real API reports it: running mid-turn, idle between turns and while waiting on a tool. */
+  status: "idle" | "running";
 }
 
 interface Request {
@@ -168,6 +170,7 @@ export class ScriptedBrain {
         files: [],
         metadata: (body.metadata ?? {}) as Record<string, string>,
         archived: false,
+        status: "idle",
       };
       this.sessions.set(session.id, session);
       this.trace.record("brain.session", { sessionId: session.id, title: session.title, budget: body.budget, resources: body.resources, vaults: body.vault_ids });
@@ -242,7 +245,7 @@ export class ScriptedBrain {
       id: session.id,
       type: "session",
       title: session.title,
-      status: "idle",
+      status: session.status,
       archived_at: session.archived ? new Date().toISOString() : null,
       created_at: new Date().toISOString(),
       metadata: session.metadata,
@@ -287,6 +290,7 @@ export class ScriptedBrain {
     const trigger = triggerOf(text);
     const reply = this.pickReply(trigger.content);
     const fill = <T>(value: T): T => JSON.parse(JSON.stringify(value).replaceAll("$trigger", trigger.id)) as T;
+    session.status = "running";
     this.emit(session, { type: "session.status_running" });
     for (const step of reply) {
       this.onActivity();
@@ -300,9 +304,11 @@ export class ScriptedBrain {
         const result = new Promise<string>((resolve) => session.pendingTools.set(toolId, resolve));
         this.trace.record("brain.tool_use", { sessionId: session.id, name: step.tool, input: fill(step.input ?? {}) });
         this.emit(session, { id: toolId, type: "agent.custom_tool_use", name: step.tool, input: fill(step.input ?? {}) });
+        session.status = "idle";
         this.emit(session, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [toolId] } });
         await result;
         session.pendingTools.delete(toolId);
+        session.status = "running";
         this.emit(session, { type: "session.status_running" });
       } else if ("file" in step) {
         const filename = step.name ?? basename(step.file);
@@ -319,6 +325,7 @@ export class ScriptedBrain {
         });
       }
     }
+    session.status = "idle";
     this.emit(session, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
   }
 
