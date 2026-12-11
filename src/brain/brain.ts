@@ -60,6 +60,13 @@ export type SessionEvent = Awaited<
 
 interface Setup {
   agentId: string;
+  /**
+   * What a session is fixed to when it's created: the agent version (prompt
+   * and tools), whether the repo is mounted, and the vault. A stored session
+   * made with a different setup is replaced, or it would keep the old prompt
+   * and tools forever.
+   */
+  fingerprint: string;
   environmentId: string;
   memoryStoreId: string;
   vaultId: string | null;
@@ -119,11 +126,12 @@ export class Brain {
   }
 
   async createSession(channelKey: string, title: string, budgetCents = SESSION_BUDGET_CENTS): Promise<string> {
-    const { agentId, environmentId, memoryStoreId, vaultId } = await this.ensureSetup();
+    const { agentId, environmentId, memoryStoreId, vaultId, fingerprint } = await this.ensureSetup();
     const session = await this.client.beta.sessions.create({
       agent: agentId,
       environment_id: environmentId,
       title: `${BRAIN_NAME}: ${title}`,
+      metadata: { samebot_setup: fingerprint },
       budget: {
         type: "limit",
         max_list_cost: { amount: budgetCents, currency: "USD" },
@@ -230,12 +238,20 @@ export class Brain {
         "samebot's own notes about the people in its discord group chat, running jokes, ongoing projects and lessons learned.",
     });
 
+    const vaultId = await this.provisionVault();
     return {
       agentId: agent.id,
       environmentId: environment.id,
       memoryStoreId: memoryStore.id,
-      vaultId: await this.provisionVault(),
+      vaultId,
+      fingerprint: `${agent.id}@${agent.version} repo:${this.secrets.githubToken ? "yes" : "no"} vault:${vaultId ?? "none"}`,
     };
+  }
+
+  /** Whether a stored session was created with the current setup. */
+  async isCurrent(session: { metadata?: Record<string, string> | null }): Promise<boolean> {
+    const { fingerprint } = await this.ensureSetup();
+    return session.metadata?.samebot_setup === fingerprint;
   }
 
   /** Secrets the sandbox can use without seeing them: substituted into requests at egress. */
@@ -348,8 +364,14 @@ class ChannelSession {
           .retrieve(existing)
           .catch(() => null);
         if (session && session.status !== "terminated" && !session.archived_at) {
-          this.sessionId = existing;
-          await this.markExistingFilesSent();
+          if (await this.brain.isCurrent(session)) {
+            this.sessionId = existing;
+            await this.markExistingFilesSent();
+          } else {
+            // Made before samebot's prompt, tools or repo access changed. Its
+            // context is lost; long-term memory carries over.
+            this.logger.info({ sessionId: existing, channelKey: this.channelKey }, "Replacing brain session from an older setup");
+          }
         }
       }
       this.sessionId ??= await this.brain.createSession(this.channelKey, this.title, this.options.budgetCents);
