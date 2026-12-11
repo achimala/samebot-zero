@@ -94,6 +94,11 @@ describe.sequential("Rust worker", () => {
     server.say("general", "anshu", "@samebot fix: example");
     const thread = "fix: example";
     await until(() => says(thread, "/pull/101"));
+    const uploads = server.read(thread).filter((m) => m.attachments.length);
+    expect(uploads.map((m) => [m.content, m.attachments[0]?.filename, m.attachments[0]?.content_type])).toEqual([
+      ["**Before** · Fakecord", "before.mp4", "video/mp4"],
+      ["**After** · Fakecord", "after.mp4", "video/mp4"],
+    ]);
     const pull = server.github.pulls.get(101)!;
     const merge = (user: string) => server.click(thread, user, "button:selffix:merge:101", "selffix:merge:101");
     server.github.setChecks(101, "success");
