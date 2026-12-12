@@ -23,10 +23,10 @@ impl Bot {
             && !text.contains(&format!("<@{}>", self.discord.id))
             && !replied
         {
-            // A dedicated code review is already a conversation with the owner.
+            // A dedicated code review is already a conversation with the requester.
             if !reference.is_object()
-                && self.is_owner(s(&v["author"], "id"))
                 && self.review_pr(ch).await?.is_some()
+                && self.can_review(ch, s(&v["author"], "id")).await?
             {
                 return self.run_chat(id, ch, &trigger, v).await;
             }

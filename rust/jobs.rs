@@ -20,7 +20,7 @@ impl Bot {
         );
         // Claim the review once, preserving its PR number, branch identity and approved base SHA.
         let updated = sqlx::query(
-            "update samebot.jobs set status='queued',session=null,
+            "update samebot.jobs set status='queued',session=null,run_id=null,
             task=$3,branch='samebot/'||id,updated=now() where thread=$1 and pr=$2
             and status in ('review','feedback','blocked','failed') and branch is not null",
         )
@@ -44,6 +44,16 @@ impl Bot {
             and status='feedback' and updated>now()-interval '10 minutes' order by updated desc limit 1")
             .bind(ch).fetch_optional(&self.db).await?;
         let Some(pr) = pr else { return Ok(false) };
+        let actor = s(&v["author"], "id");
+        if self.personal_run(ch, actor).await? {
+            let outcome = self
+                .propose(id, ch, actor, &json!({"task":s(v,"content")}))
+                .await?;
+            return self
+                .say(id, ch, outcome.as_str().context("confirmation")?)
+                .await
+                .map(|_| true);
+        }
         self.revise(ch, pr, s(v, "content")).await?;
         self.say(id, ch, &format!("i'll update PR #{pr} here."))
             .await?;
@@ -51,8 +61,8 @@ impl Bot {
     }
 
     pub async fn start_fix(&self, id: &str, ch: &str, actor: &str, args: &Value) -> Result<Value> {
-        if !self.is_owner(actor) {
-            return Ok(json!("only the owner can start a fix. no job was started."));
+        if self.personal_run(ch, actor).await? {
+            return self.propose(id, ch, actor, args).await;
         }
         let task = s(args, "task").trim();
         if let Some(pr) = self.review_pr(ch).await? {
@@ -143,7 +153,10 @@ impl Bot {
         let id: &str = row.get("id");
         let task: &str = row.get("task");
         let code = row.get::<Option<String>, _>("branch").is_some();
-        self.check_budget().await?;
+        let run = row.get::<Option<&str>, _>("run_id");
+        if run.is_none() {
+            self.check_budget().await?;
+        }
         let mut env = json!({"type":"openai_hosted","network":{"access":"disabled"},"container_size":"small"});
         let mut parent = None;
         let mut agent = json!({"model":"gpt-6.3-astra","tools":[{"type":"web_search"}],"instructions":"Research the question. Return a concise answer with citations. Write requested files to /workspace/outputs."});
@@ -171,6 +184,11 @@ impl Bot {
                 "repo too large for inline transfer"
             );
             parent = Some(sha);
+            if let Some(run) = run {
+                let (client, cap) = self.claude_client(run).await?;
+                let session = client.start(archive.to_vec(), task, cap).await?;
+                return self.running(id, &session, parent).await;
+            }
             let logs = self.logs().await?;
             env = json!({"type":"openai_hosted","network":{"access":"enabled"},"container_size":"large","files":[
  {"type":"inline","path":"/workspace/source.tgz","data":STANDARD.encode(archive)},
@@ -195,6 +213,9 @@ impl Bot {
             .json::<Value>()
             .await?;
         let session_id = session["id"].as_str().context("missing session id")?;
+        self.running(id, session_id, parent).await
+    }
+    async fn running(&self, id: &str, session_id: &str, parent: Option<String>) -> Result<()> {
         sqlx::query(
             "update samebot.jobs set status='running',session=$2,sha=$3,updated=now() where id=$1",
         )
@@ -238,14 +259,25 @@ impl Bot {
         }
         Ok(json!(rows))
     }
-    async fn finish_job(&self, row: &sqlx::postgres::PgRow, session: &str) -> Result<()> {
+    async fn finish_job(
+        &self,
+        row: &sqlx::postgres::PgRow,
+        session: &str,
+        claude: Option<&claude::Client>,
+    ) -> Result<()> {
         let id: &str = row.get("id");
         let ch: &str = row.get("thread");
         let code = row.get::<Option<String>, _>("branch").is_some();
         const OUTPUTS: [&str; 3] = ["before.mp4", "after.mp4", "change.json"];
         // Hosted artifacts can become visible a few seconds after the session goes idle.
         let path = format!("/{session}/artifacts");
-        let mut files = self.agent_get(&path).await?;
+        let list = || async {
+            match claude {
+                Some(c) => c.artifacts(session).await,
+                None => self.agent_get(&path).await,
+            }
+        };
+        let mut files = list().await?;
         for _ in 0..if code { 6 } else { 2 } {
             let listed = files["data"].as_array().context("missing artifact list")?;
             let ready = if code {
@@ -261,7 +293,7 @@ impl Bot {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(if self.test { 10 } else { 2000 })).await;
-            files = self.agent_get(&path).await?;
+            files = list().await?;
         }
         let listed = files["data"].as_array().context("missing artifact list")?;
         let mut clips = Vec::new();
@@ -284,17 +316,20 @@ impl Bot {
             } else {
                 path.rsplit('/').next().unwrap_or("")
             };
-            let bytes = self
-                .agents(
+            let request = match claude {
+                Some(c) => c.download(s(item, "id")),
+                None => self.agents(
                     Method::GET,
                     &format!("/{session}/artifacts/{}/content", s(item, "id")),
-                )?
-                .send()
-                .await?
-                .error_for_status()?
-                .bytes()
-                .await?;
-            ensure!(bytes.len() <= 8_000_000, "artifact too large");
+                )?,
+            };
+            let mut response = request.send().await?.error_for_status()?;
+            let mut data = Vec::new();
+            while let Some(chunk) = response.chunk().await? {
+                ensure!(data.len() + chunk.len() <= 8_000_000, "artifact too large");
+                data.extend_from_slice(&chunk);
+            }
+            let bytes = data;
             if !code {
                 self.discord.file(ch, name, bytes.to_vec(), "").await?;
             } else if name == "change.json" {
@@ -307,6 +342,10 @@ impl Bot {
                 clips.push((name, bytes));
             }
         }
+        ensure!(
+            claude.is_none() || change.is_some(),
+            "Claude stopped without a verified patch"
+        );
         if let Some(mut change) = change {
             // Artifact listing order is arbitrary. Validate the pair before posting either.
             let mut links = Vec::new();
@@ -374,6 +413,41 @@ impl Bot {
             }
             "running" => {
                 let session: &str = row.get("session");
+                if let Some(run) = row.get::<Option<&str>, _>("run_id") {
+                    let (client, _) = self.claude_client(run).await?;
+                    let info = match client.poll(session).await {
+                        Ok(info) => info,
+                        Err(e)
+                            if e.downcast_ref::<reqwest::Error>().is_some_and(|e| {
+                                e.status()
+                                    .is_none_or(|s| s.is_server_error() || s.as_u16() == 429)
+                            }) =>
+                        {
+                            return Ok(());
+                        }
+                        Err(e) => return Err(e),
+                    };
+                    if matches!(s(&info, "status"), "running" | "starting" | "rescheduling") {
+                        return Ok(());
+                    }
+                    let price = &info["usage"]["list_cost"];
+                    let cost = s(price, "amount")
+                        .parse::<i32>()
+                        .ok()
+                        .filter(|n| *n >= 0 && price["currency"] == "USD");
+                    sqlx::query(
+                        "update samebot.coding_runs set state='finished',cost=$2 where id=$1",
+                    )
+                    .bind(run)
+                    .bind(cost)
+                    .execute(&self.db)
+                    .await?;
+                    ensure!(info["status"] == "idle", "Claude job stopped");
+                    self.set_job(id, "publishing").await?;
+                    let result = self.finish_job(row, session, Some(&client)).await;
+                    client.archive(session).await;
+                    return result;
+                }
                 let info = match self.agent_get(&format!("/{session}")).await {
                     Ok(v) => v,
                     Err(e) => {
@@ -391,7 +465,7 @@ impl Bot {
                 sqlx::query("insert into samebot.usage(id,channel,model,tokens,usd) values($1,$2,'agents',$3,$4) on conflict do nothing").bind(session).bind(row.get::<&str,_>("channel")).bind(&info["usage"]).bind(cost).execute(&self.db).await?;
                 ensure!(info["status"] == "idle", "job ended: {}", info["status"]);
                 self.set_job(id, "publishing").await?;
-                self.finish_job(row, session).await
+                self.finish_job(row, session, None).await
             }
             _ => anyhow::bail!("interrupted while starting or publishing, check before retrying"),
         }

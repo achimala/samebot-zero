@@ -49,6 +49,11 @@ pub fn definitions(home: bool) -> Value {
             "Start a longer research or analysis job. Returns immediately.",
             &["task"],
         ),
+        tool(
+            "coding_account",
+            "Post a button for the speaker to privately connect, manage or disconnect their coding account. Never request credentials in chat.",
+            &[],
+        ),
         tool("job_status", "Inspect jobs in this conversation", &[]),
         tool(
             "scrapbook",
@@ -106,6 +111,7 @@ impl Bot {
                 .await
             }
             "start_fix" => self.start_fix(id, ch, s(&v["author"], "id"), &args).await,
+            "coding_account" => self.coding_button(ch).await,
             "job_status" => self.status(ch).await,
             "research" => {
                 self.enqueue(id, ch, ch, s(&args, "task"), false).await?;

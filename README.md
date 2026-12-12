@@ -4,7 +4,7 @@ Samebot is a Discord bot for one server and its members' DMs. A Rust worker owns
 
 - Mention samebot, reply to it or DM it. Ask it to remember a preference, search earlier messages, react, create media or research a question.
 - Ask in the main channel to file a GitHub issue. The issue will be public. Keep private details out of the request.
-- Only the configured Discord owner can start a fix. Ask “Samebot, can you fix #42?” or reply “Can you implement this?” to a filed issue. Samebot posts recordings and a PR in a thread. The owner can request changes, merge after CI or open a revert PR.
+- The owner and members with [linked Claude coding accounts](docs/coding-accounts.md) can start a fix. Ask “Samebot, can you fix #42?” or reply “Can you implement this?” to a filed issue. Samebot posts recordings and a PR in a thread. The owner can request changes, merge after CI or open a revert PR.
 - Run `/img`, `/video`, `/gif`, `/emoji`, `/gifemoji`, `/rememberimage` or `/debug`. Generated attachments carry the prompt in alt text. Edit makes a new version and appends the edit instructions to that history. React with 🤖 to make an emoji preview.
 
 ## Run locally without Discord

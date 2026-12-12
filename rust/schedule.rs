@@ -47,6 +47,7 @@ impl Bot {
         let prompt = match s(data, "task") {
             "summary" => {
                 sqlx::raw_sql("delete from samebot.assets where created < now()-interval '1 day';
+                delete from samebot.link_tickets where expires<=now();
                 delete from samebot.actions where created<now()-interval '30 days';
                 delete from samebot.events where state in ('done','failed') and updated<now()-interval '7 days'").execute(&self.db).await?;
                 return self.consolidate().await;
