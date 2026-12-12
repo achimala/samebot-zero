@@ -67,7 +67,10 @@ it("ships the reviewed revision, announces only included deploys once and opens 
       base: { ref: "main" },
       head: { ref: pull.branch, sha: pull.headSha },
     });
-    expect(await jobs()).toMatchObject([{ pr: 101, status: "review", review_message: review.id }]);
+    // Discord receives the controls before the worker can save the returned message ID.
+    await expect.poll(jobs, { timeout: 12000 }).toMatchObject([
+      { pr: 101, status: "review", review_message: review.id },
+    ]);
     // An in-flight PR created before message tracking still works after upgrade.
     await db.query("update samebot.jobs set review_message=null where pr=101");
     click("selffix:merge:101");
@@ -117,7 +120,9 @@ it("ships the reviewed revision, announces only included deploys once and opens 
       tree: { sha: "tree-root" },
     });
     expect(server.github.main).toBe(merged);
-    expect(announcement.components).toMatchObject([{ components: [{ disabled: true }] }]);
+    await expect.poll(() => announcement.components, { timeout: 12000 }).toMatchObject([
+      { components: [{ disabled: true }] },
+    ]);
     expect(await jobs()).toMatchObject([
       { pr: 101, status: "merged" },
       { pr: 102, status: "review" },
