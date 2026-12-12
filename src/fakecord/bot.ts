@@ -45,6 +45,7 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
     SUPABASE_URL: fakecord.url + "/supabase",
     SUPABASE_SERVICE_ROLE_KEY: "fakecord",
     GITHUB_TOKEN: "fakecord",
+    RENDER_API_KEY: "fakecord",
     OPENAI_API_KEY: options.brain === "real" ? keys.openai : "fakecord",
     OPENROUTER_API_KEY: "fakecord",
     ...options.env,

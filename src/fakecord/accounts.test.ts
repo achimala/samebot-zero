@@ -102,6 +102,11 @@ it("links only the Discord sender and reserves Claude credits for one confirmed 
     first.click();
     await until(() => server.claudeRuns.length === 1);
     expect(server.claudeRuns[0]).toMatchObject({ cap: "90", user: "alice", task: "change the caption" });
+    const thread = "fix: change the caption";
+    await until(() => says(thread, "started the coding session"));
+    await ask(thread, "anshu", "change that again");
+    await until(() => says(thread, "already running here"));
+    expect(server.claudeRuns).toHaveLength(1);
     const another = await ask("general", "alice", "try another");
     await another.ready();
     another.click();
@@ -111,7 +116,6 @@ it("links only the Discord sender and reserves Claude credits for one confirmed 
     child = launch();
     await until(() => server.gateway.identifiedAt !== last);
     server.claudeBusy = false;
-    const thread = "fix: change the caption";
     await until(() => says(thread, "/pull/101"));
     expect(server.read(thread).flatMap((m) => m.attachments.map((a) => a.filename))).toEqual([
       "before.mp4",

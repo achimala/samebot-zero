@@ -81,14 +81,14 @@ describe.sequential("Rust worker", () => {
     );
     const m = server.say("general", "alice", "photos", [{ name: "bird.png", contentType: "image/png", data }]);
     server.slash("general", "alice", "rememberimage", { name: "bird", image: m.attachments[0]!.id });
-    await until(() => says("general", "remembered bird"));
+    await until(() => says("general", "Created new entity **bird**"));
     server.slash("general", "alice", "img", { prompt: "a tiny bird" });
-    await until(() => server.read("general").some((m) => m.attachments.some((a) => a.filename === "samebot.jpg")));
+    await until(() => server.read("general").some((m) => m.attachments.some((a) => a.filename === "samebot-image.jpg")));
     expect(server.trace.events.find((e) => e.kind === "gemini")?.references).toBe(1);
   });
 
   it("captions only private Edit form submissions, never an already visible chat request", async () => {
-    const images = () => server.read("general").filter((m) => m.attachments.some((a) => a.filename === "samebot.jpg"));
+    const images = () => server.read("general").filter((m) => m.attachments.some((a) => a.filename === "samebot-image.jpg"));
     const start = images().length;
     server.slash("general", "alice", "img", { prompt: "a sunset" });
     await until(() => images().length === start + 1);
@@ -97,7 +97,7 @@ describe.sequential("Rust worker", () => {
     server.editImage("general", "alice", "Make the sky blue");
     await until(() => images().length === start + 2);
     server.brain.setScript({
-      replies: [{ steps: [{ tool: "generate_media", input: { kind: "img", prompt: "add stars" } }, { say: "done" }] }],
+      replies: [{ steps: [{ tool: "generate_media", input: { kind: "img", prompt: "add stars", aspect_ratio: null, edit_message_id: images().at(-1)!.id } }, { say: "done" }] }],
     });
     server.say("general", "alice", "Samebot, add three stars", [], images().at(-1)!.id);
     await until(() => images().length === start + 3);
@@ -106,7 +106,7 @@ describe.sequential("Rust worker", () => {
   });
 
   it("keeps the prompt chain on the Discord attachment across repeated edits", async () => {
-    const images = () => server.read("general").filter((m) => m.attachments.some((a) => a.filename === "samebot.jpg"));
+    const images = () => server.read("general").filter((m) => m.attachments.some((a) => a.filename === "samebot-image.jpg"));
     const initial = images().length;
     server.slash("general", "alice", "img", { prompt: "a fox" });
     await until(() => images().length === initial + 1);
@@ -118,11 +118,38 @@ describe.sequential("Rust worker", () => {
       const previous = modals();
       server.click("general", "alice", images().at(-1)!.id, "image:edit");
       await until(() => modals() > previous);
+      const modal = server.trace.events.filter((e) => e.kind === "interaction.modal").at(-1)?.modal;
+      expect(modal).toMatchObject({title:"Edit Image", components:[{components:[{value:description.split(" → ").at(-1)}]}]});
       server.editImage("general", "alice", prompt);
       await until(() => images().length > before);
       description += " → " + prompt;
       expect(images().at(-1)?.attachments[0]?.description).toBe(description);
     }
+  });
+
+  it("edits old scrapbook buttons in landscape with the original chain and visible modal request", async () => {
+    const ch = server.discord.channelOrCreate("general");
+    const bytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const attachment = server.discord.storeFile(ch.id, "scrapbook-memory.png", bytes, "application/octet-stream", "an old quote");
+    const note = server.discord.storeFile(ch.id, "note.txt", Buffer.from("note"), "text/plain", "ignore this");
+    const post = server.discord.createMessage(ch.id, server.discord.bot, { attachments: [note, attachment] });
+    server.click("general", "alice", post.id, "scrapbook-edit-" + post.id);
+    await until(() =>
+      server.trace.events.some((e) => e.kind === "interaction.modal" && JSON.stringify(e.modal).includes(post.id)),
+    );
+    const modal = server.trace.events.filter((e) => e.kind === "interaction.modal").at(-1)?.modal;
+    expect(modal).toMatchObject({ title: "Edit Scrapbook Image", components: [{ components: [{ value: "an old quote" }] }] });
+    server.editImage("general", "alice", "Add a ribbon");
+    const edited = () => server.read("general").find((msg) => msg.content === "Add a ribbon");
+    await until(() => !!edited());
+    expect(edited()?.attachments[0]).toMatchObject({
+      filename: "scrapbook-memory.jpg",
+      description: "an old quote → Add a ribbon",
+    });
+    expect(server.trace.events.filter((e) => e.kind === "gemini").at(-1)?.format).toMatchObject({ aspect_ratio: "16:9" });
   });
 
   it("rejects a forged tool caller before fetching an issue or creating a thread", async () => {

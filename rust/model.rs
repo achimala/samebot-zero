@@ -94,6 +94,11 @@ impl Model {
             }
         }
     }
+    pub fn get(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http
+            .get(format!("{}/{}", self.base, path))
+            .bearer_auth(&self.key)
+    }
     pub fn post(&self, path: &str) -> reqwest::RequestBuilder {
         self.http
             .post(format!("{}/{}", self.base, path))
@@ -155,6 +160,30 @@ impl Model {
     }
 }
 impl Bot {
+    pub async fn structured(
+        &self,
+        ch: &str,
+        id: &str,
+        system: &str,
+        user: &str,
+        images: &[String],
+        schema: Value,
+    ) -> Result<Value> {
+        let mut content = vec![json!({"type":"input_text","text":user})];
+        content.extend(
+            images
+                .iter()
+                .map(|url| json!({"type":"input_image","image_url":url,"detail":"auto"})),
+        );
+        let request = json!({
+            "instructions":system,
+            "input":[{"role":"user","content":content}],
+            "text":{"format":{"type":"json_schema","name":"result","schema":schema,"strict":true}},
+            "max_output_tokens":2000
+        });
+        let result = self.response(ch, id, request, None).await?;
+        Ok(serde_json::from_str(&text(&result))?)
+    }
     pub async fn check_budget(&self) -> Result<()> {
         let limit: f64 = env_or("MONTHLY_USD", "180").parse()?;
         let spent:f64=sqlx::query_scalar("select coalesce(sum(usd),0) from samebot.usage where created>=date_trunc('month',now())").fetch_one(&self.db).await?;

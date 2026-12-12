@@ -41,9 +41,10 @@ impl Bot {
             return Ok(false);
         }
         let pr:Option<i32> = sqlx::query_scalar("select pr from samebot.jobs where thread=$1
-            and status='feedback' and updated>now()-interval '10 minutes' order by updated desc limit 1")
+            and status='feedback' and updated>now()-interval '30 minutes' order by updated desc limit 1")
             .bind(ch).fetch_optional(&self.db).await?;
         let Some(pr) = pr else { return Ok(false) };
+        let _ = self.react(ch, id, "👀").await;
         let actor = s(&v["author"], "id");
         if self.personal_run(ch, actor).await? {
             let outcome = self
@@ -61,6 +62,12 @@ impl Bot {
     }
 
     pub async fn start_fix(&self, id: &str, ch: &str, actor: &str, args: &Value) -> Result<Value> {
+        // A follow-up before the first PR exists mustn't start another paid job.
+        if sqlx::query_scalar::<_,bool>("select exists(select from samebot.jobs where thread=$1
+            and thread<>channel and branch is not null and status in ('queued','starting','running','publishing'))")
+            .bind(ch).fetch_one(&self.db).await? {
+            return Ok(json!("A job is already running here. Request changes in this thread when the PR is ready."));
+        }
         if self.personal_run(ch, actor).await? {
             return self.propose(id, ch, actor, args).await;
         }
@@ -226,39 +233,6 @@ impl Bot {
         .await?;
         Ok(())
     }
-    async fn logs(&self) -> Result<Value> {
-        let base = if self.test {
-            format!("{}/render/v1", required("FAKECORD_URL")?)
-        } else {
-            "https://api.render.com/v1".into()
-        };
-        let key = if self.test {
-            "fakecord".into()
-        } else {
-            required("RENDER_API_KEY")?
-        };
-        let v = self
-            .http
-            .get(format!("{base}/logs"))
-            .bearer_auth(key)
-            .query(&[
-                ("ownerId", "tea-d4gjus95pdvs738l6vv0"),
-                ("resource", "srv-d4gk1v95pdvs738l9160"),
-                ("limit", "100"),
-            ])
-            .send()
-            .await?
-            .error_for_status()?
-            .json::<Value>()
-            .await?;
-        let mut rows = vec![];
-        for row in v["logs"].as_array().into_iter().flatten() {
-            if let Ok(line) = serde_json::from_str::<Value>(s(row, "message")) {
-                rows.push(json!({"time":row["timestamp"],"msg":line["msg"],"level":line["level"],"error":line["error"]}));
-            }
-        }
-        Ok(json!(rows))
-    }
     async fn finish_job(
         &self,
         row: &sqlx::postgres::PgRow,
@@ -296,7 +270,7 @@ impl Bot {
             files = list().await?;
         }
         let listed = files["data"].as_array().context("missing artifact list")?;
-        let mut clips = Vec::new();
+        let mut evidence = std::collections::HashMap::new();
         let mut change = None;
         let items = if code {
             listed.as_slice()
@@ -309,7 +283,7 @@ impl Bot {
                 let Some(name) = path.strip_prefix("/workspace/outputs/") else {
                     continue;
                 };
-                if !OUTPUTS.contains(&name) {
+                if !OUTPUTS.contains(&name) && name != "diagram.png" {
                     continue;
                 }
                 name
@@ -335,11 +309,18 @@ impl Bot {
             } else if name == "change.json" {
                 change = Some(serde_json::from_slice::<Value>(&bytes)?);
             } else {
-                ensure!(
-                    bytes.get(4..8) == Some(b"ftyp"),
-                    "expected an MP4 recording"
-                );
-                clips.push((name, bytes));
+                if name == "diagram.png" {
+                    ensure!(
+                        image::guess_format(&bytes)? == image::ImageFormat::Png,
+                        "expected a PNG diagram"
+                    );
+                } else {
+                    ensure!(
+                        bytes.get(4..8) == Some(b"ftyp"),
+                        "expected an MP4 recording"
+                    );
+                }
+                evidence.insert(name, bytes);
             }
         }
         ensure!(
@@ -349,18 +330,21 @@ impl Bot {
         if let Some(mut change) = change {
             // Artifact listing order is arbitrary. Validate the pair before posting either.
             let mut links = Vec::new();
-            let before = clips
-                .iter()
-                .find(|(name, _)| *name == "before.mp4")
+            let before = evidence
+                .remove("before.mp4")
                 .context("missing before clip")?;
-            let after = clips
-                .iter()
-                .find(|(name, _)| *name == "after.mp4")
-                .context("missing after clip")?;
-            for (label, (name, bytes)) in [("Before", before), ("After", after)] {
+            let after = evidence.remove("after.mp4").context("missing after clip")?;
+            let mut uploads = vec![
+                ("Before", "before.mp4", before),
+                ("After", "after.mp4", after),
+            ];
+            if let Some(diagram) = evidence.remove("diagram.png") {
+                uploads.push(("Diagram", "diagram.png", diagram));
+            }
+            for (label, name, bytes) in uploads {
                 let message = self
                     .discord
-                    .file(ch, name, bytes.to_vec(), &format!("**{label}** · Fakecord"))
+                    .file(ch, name, bytes, &format!("**{label}** · Fakecord"))
                     .await?;
                 links.push(format!(
                     "[{label}](https://discord.com/channels/{}/{ch}/{})",
@@ -409,7 +393,19 @@ impl Bot {
         match row.get::<&str, _>("status") {
             "queued" => {
                 self.set_job(id, "starting").await?;
-                self.start_job(row).await
+                self.start_job(row).await?;
+                let thread: &str = row.get("thread");
+                if thread != row.get::<&str, _>("channel") {
+                    let revision = row.get::<Option<&str>, _>("sha").unwrap_or("new");
+                    let _ = self
+                        .say(
+                            &format!("started-{id}-{revision}"),
+                            thread,
+                            "started the coding session. i'll post the recordings and PR here.",
+                        )
+                        .await;
+                }
+                Ok(())
             }
             "running" => {
                 let session: &str = row.get("session");

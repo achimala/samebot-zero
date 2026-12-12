@@ -98,9 +98,18 @@ export class FakeRest {
     );
     this.add("GET", /^\/guilds\/(\d+)$/, "guild", () => ok(d.guildPayload()));
     this.add("GET", /^\/guilds\/(\d+)\/channels$/, "guild", () => ok(d.guildPayload().channels));
-    this.add("POST", /^\/guilds\/(\d+)\/emojis$/, "emoji.create", (_req, _, body) =>
-      ok({ id: "123", name: body.json.name }),
-    );
+    this.add("POST", /^\/guilds\/(\d+)\/emojis$/, "emoji.create", (_req, _, body) => {
+      const animated = String(body.json.image).startsWith("data:image/gif;");
+      const emoji = { id: snowflake(), name: String(body.json.name), animated };
+      d.emojis.push(emoji);
+      return ok(emoji);
+    });
+    this.add("DELETE", /^\/guilds\/(\d+)\/emojis\/(\d+)$/, "emoji.delete", (_req, [, id]) => {
+      const index = d.emojis.findIndex((emoji) => emoji.id === id);
+      if (index < 0) return notFound("Emoji", 10014);
+      d.emojis.splice(index, 1);
+      return ok();
+    });
     this.add("GET", /^\/guilds\/(\d+)\/emojis$/, "emojis", () => ok(d.guildPayload().emojis));
     this.add("GET", /^\/guilds\/(\d+)\/members\/(\d+)$/, "member", (_req, [, userId]) => {
       const user = d.users.get(userId ?? "");
