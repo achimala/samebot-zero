@@ -4,18 +4,24 @@ import { WebSocketServer } from "ws";
 import type { Trace } from "./trace";
 
 type Step =
-  { delay: number } | { say: string } | { tool: string; input?: Record<string, unknown> } | { disconnect: true };
+  | { file: string }
+  | { delay: number }
+  | { say: string }
+  | { tool: string; input?: Record<string, unknown> }
+  | { disconnect: true };
 export interface BrainScript {
-  replies?: Array<{ match?: string; steps: Step[]; once?: boolean }>;
+  replies?: Array<{ match?: string; instructions?: string; steps: Step[]; once?: boolean }>;
 }
 interface Request {
   stream_id: string;
+  tools?: Array<{ type: string; container?: unknown }>;
+  instructions?: string;
   previous_response_id?: string;
   input: Array<{
     role?: string;
     content?: string | Array<{ text?: string }>;
     type?: string;
-    output?: string;
+    output?: string | Array<{ type: string }>;
     call_id?: string;
   }>;
 }
@@ -67,10 +73,21 @@ export class ScriptedBrain {
         lane: req.stream_id,
         previous: req.previous_response_id,
         items: req.input.length,
+        images: Array.isArray(last?.output) ? last.output.filter((item) => item.type === "input_image").length : 0,
+        text,
+        context: req.input
+          .filter((i) => i.role === "user")
+          .map((i) => (typeof i.content === "string" ? i.content : i.content?.map((part) => part.text).join("\n"))),
+        computer: req.tools?.find((tool) => tool.type === "code_interpreter")?.container,
+        instructions: req.instructions,
       });
       let steps = this.next.get(req.previous_response_id ?? last?.call_id ?? "");
       if (!steps) {
-        const reply = this.script.replies?.find((r) => !r.match || new RegExp(r.match, "i").test(trigger.content));
+        const reply = this.script.replies?.find(
+          (r) =>
+            (!r.instructions || new RegExp(r.instructions, "i").test(req.instructions ?? "")) &&
+            (!r.match || new RegExp(r.match, "i").test(trigger.content)),
+        );
         if (reply?.once) this.script.replies = this.script.replies?.filter((r) => r !== reply) ?? [];
         steps = reply?.steps.slice() ?? [{ say: "(no scripted reply)" }];
       }
@@ -80,6 +97,27 @@ export class ScriptedBrain {
         if (!step) break;
         if ("delay" in step) await sleep(step.delay);
         if ("disconnect" in step && !http) return null;
+        if ("file" in step) {
+          const container_id = "cntr_" + id;
+          const annotation = {
+            type: "container_file_citation",
+            container_id,
+            file_id: "file_example",
+            filename: step.file,
+          };
+          output.push({ type: "code_interpreter_call", container_id });
+          output.push({
+            type: "message",
+            role: "assistant",
+            content: [
+              {
+                type: "output_text",
+                text: "[" + step.file + "](sandbox:/mnt/data/" + step.file + ")",
+                annotations: [annotation, annotation],
+              },
+            ],
+          });
+        }
         if ("say" in step)
           output.push({
             type: "message",
@@ -87,7 +125,9 @@ export class ScriptedBrain {
             content: [
               {
                 type: "output_text",
-                text: step.say.replaceAll("$result", last?.output ?? "").replaceAll("$trigger", trigger.id),
+                text: step.say
+                  .replaceAll("$result", typeof last?.output === "string" ? last.output : "")
+                  .replaceAll("$trigger", trigger.id),
               },
             ],
           });

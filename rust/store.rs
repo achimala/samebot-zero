@@ -7,7 +7,7 @@ impl Bot {
             && guild != self.guild
             && !(guild == self.emoji_guild
                 && kind == "INTERACTION_CREATE"
-                && s(&data["data"], "custom_id").starts_with("emoji:")))
+                && discord::media_interaction(&data["data"])))
             || data["author"]["bot"] == true
             || s(&data, "user_id") == self.discord.id
         {
@@ -28,25 +28,28 @@ impl Bot {
             return Ok(());
         }
         if kind == "INTERACTION_CREATE" {
-            if data["data"]["custom_id"] == "image:edit" {
-                return self.discord.edit_form(&data).await;
+            if self.discord.show_media_form(&data).await? {
+                return Ok(());
             }
             self.discord.acknowledge(&data).await?;
         }
         let id = if kind == "MESSAGE_REACTION_ADD" {
-            format!(
-                "{}:{}:{}",
-                s(&data, "message_id"),
-                s(&data, "user_id"),
-                data["emoji"]
-            )
+            // In-flight duplicate reactions share one preview. A later reaction
+            // gets its own persistent action key, including from the same user.
+            sqlx::query_scalar("select gen_random_uuid()::text")
+                .fetch_one(&self.db)
+                .await?
         } else {
             s(&data, "id").to_owned()
         };
         if id.is_empty() || channel.is_empty() {
             return Ok(());
         }
-        sqlx::query("insert into samebot.events(id,channel,kind,data) values ($1,$2,$3,$4) on conflict do nothing").bind(&id).bind(channel).bind(kind).bind(&data).execute(&self.db).await?;
+        sqlx::query("insert into samebot.events(id,channel,kind,data)
+            select $1,$2,$3,$4::jsonb where $3 <> 'MESSAGE_REACTION_ADD' or not exists (
+                select from samebot.events where channel=$2 and kind=$3 and state in ('queued','running')
+                    and data->>'message_id'=$4::jsonb->>'message_id'
+            ) on conflict do nothing").bind(&id).bind(channel).bind(kind).bind(&data).execute(&self.db).await?;
         self.queued.notify_one();
         Ok(())
     }

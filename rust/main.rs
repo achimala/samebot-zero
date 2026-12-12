@@ -1,16 +1,20 @@
 mod accounts;
 mod chat;
 mod claude;
+mod computer;
 mod decisions;
 mod discord;
 mod funding;
 mod github;
+mod input;
 mod jobs;
 mod lease;
+mod logs;
 mod media;
 mod memory;
 mod model;
 mod schedule;
+mod scrapbook;
 mod store;
 mod tools;
 use anyhow::{Context, Result, ensure};
@@ -49,8 +53,11 @@ fn log(level: i32, msg: &str, fields: Value) {
 #[derive(Clone)]
 struct Bot {
     db: PgPool,
+    channels: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, input::Channel>>>,
     queued: std::sync::Arc<tokio::sync::Notify>,
     model: model::Model,
+    subjects: media::Subjects,
+    scrapbook_state: std::sync::Arc<std::sync::Mutex<scrapbook::Activity>>,
     http: reqwest::Client,
     discord: discord::Discord,
     owner_digest: String,
@@ -69,7 +76,7 @@ impl Bot {
             self.scheduled(id, channel, &v).await?;
         } else if kind == "MESSAGE_CREATE" {
             if !self.handle_feedback(id, channel, &v).await? {
-                self.chat(id, channel, &v).await?;
+                self.chat(id, channel, v).await?;
             }
         } else if kind == "MESSAGE_REACTION_ADD" {
             self.once(id, async {
@@ -113,14 +120,32 @@ impl Bot {
             return self.approve(run, ch, actor).await;
         }
         if button.starts_with("selffix:") {
-            return self.ship(ch, button, actor).await;
+            return self.ship(ch, v).await;
         }
         if data["name"] == "debug" {
-            return self.history(ch, "").await;
+            let (count, context) = self.recent_context(ch, false).await?;
+            if count == 0 {
+                return Ok("no context yet".into());
+            }
+            let emojis = self.emoji_names().await?.join(", ");
+            let text = format!(
+                "=== CONTEXT ({count} messages) ===\n{context}\n\n=== EMOJI ===\n{}",
+                if emojis.is_empty() { "(none)" } else { &emojis }
+            );
+            let mut units = 0;
+            let tail = text
+                .char_indices()
+                .rev()
+                .find_map(|(i, c)| {
+                    units += c.len_utf16();
+                    (units > 1900).then_some(&text[i + c.len_utf8()..])
+                })
+                .unwrap_or(&text);
+            return Ok(format!("```\n{tail}\n```"));
         }
         self.media(ch, actor, v).await
     }
-    async fn gateway(self) -> Result<()> {
+    async fn gateway(self, crashed: bool) -> Result<()> {
         let intents = Intents::GUILDS
             | Intents::GUILD_MESSAGES
             | Intents::GUILD_MESSAGE_REACTIONS
@@ -159,12 +184,23 @@ impl Bot {
                 "READY" if !ready => {
                     ready = true;
                     log(30, "Connected to Discord", json!({}));
+                    let announcer = self.clone();
+                    tokio::spawn(async move {
+                        announcer.announce_deploy().await;
+                    });
                     tokio::spawn(self.clone().jobs());
                     if !self.test {
                         tokio::spawn(self.clone().schedule());
                     }
                     let bot = self.clone();
                     tokio::spawn(async move {
+                        if let Err(e) = bot.startup(crashed).await {
+                            log(
+                                40,
+                                "startup backfill or greeting failed",
+                                json!({"error":e.to_string()}),
+                            );
+                        }
                         bot.dispatch().await;
                     });
                 }
@@ -218,6 +254,9 @@ async fn main() -> Result<()> {
         tokio::spawn(accounts::serve(db.clone(), true));
     }
     let bot = Bot {
+        channels: Default::default(),
+        subjects: Default::default(),
+        scrapbook_state: Default::default(),
         model: model::Model::new(http.clone(), test)?,
         db: db.clone(),
         queued: Default::default(),
@@ -233,23 +272,16 @@ async fn main() -> Result<()> {
         guild: required("MAIN_GUILD_ID")?,
         home: required("MAIN_CHANNEL_ID")?,
     };
-    let owner = if test {
-        String::new()
-    } else {
-        lease::acquire(&db).await?
-    };
+    let lease = lease::acquire(&db).await?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let result = tokio::select! {
-        result=async{bot.discord.register(&bot.guild).await?;bot.gateway().await}=>result,
+        result=async{bot.discord.register(&bot.guild, &bot.emoji_guild).await?;bot.gateway(lease.crashed).await}=>result,
         _=term.recv()=>Ok(()),
         _=tokio::signal::ctrl_c()=>Ok(()),
-        lost=lease::renew(&db,&owner),if !test=>lost
+        lost=lease.renew(&db)=>lost
     };
-    if !test {
-        sqlx::query("delete from public.samebot_runtime_locks where owner_id=$1")
-            .bind(owner)
-            .execute(&db)
-            .await?;
+    if result.is_ok() {
+        lease.release(&db).await?;
     }
     result
 }

@@ -25,6 +25,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Use the worker's bundled FFmpeg for Rust media tests
+        run: node -p "require('node:path').dirname(require('@ffmpeg-installer/ffmpeg').path)" >> "$GITHUB_PATH"
       - run: cargo test --locked
       - run: cargo build --locked
       - run: pnpm exec tsc --noEmit

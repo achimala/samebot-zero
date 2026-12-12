@@ -48,3 +48,32 @@ Open replay.html in each directory. Inspect trace.jsonl for model requests, acti
 - Use `as` and `channel` to vary the sender and destination. Fakecord's owner is anshu. Simulated PRs start at 101. Set checks to success, failure, pending or none with `{"checks":"success","pr":101}`.
 - Use `slash` and `options` for commands, `click` with a custom ID for buttons, and `editImage` for an edit modal. See ScenarioStep in src/fakecord/scenario.ts.
 - `pnpm fakecord up` starts an interactive instance. See scripts/fakecord.ts for the control commands. `--brain real` sends chat to the real Responses API with OPENAI_API_KEY and can incur charges. Use synthetic data. Coding sessions, GitHub, storage, decisions and media stay local.
+
+## Terminal chat and memory evaluation
+
+Both commands run the Rust worker against a new local Fakecord server and temporary database. They never read production notes or write recordings. **By default, these commands use the real OpenAI API and incur charges.** Set `OPENAI_API_KEY` in the environment or `.env`. Only use synthetic messages, notes, questions and answers. The grading model also receives the expected answers. Add `--offline` to exercise the worker with scripted replies and no model calls or grades.
+
+```sh
+pnpm brain --channel lunch --as alice
+pnpm brain --offline "hello" "what did I just say?"
+```
+
+Interactive chat takes one message per line. Use `/ctx <text>` to add background without requesting a reply, `/new` to open an empty conversation, and `/quit` to exit. Positional messages run in order. Sessions last until the command exits.
+
+For a memory check, save an array like this in `fakecord-out/questions.json`.
+
+```json
+[{"asker":"alice","q":"What do I drink?","answer":"tea","recall":["likes tea"]}]
+```
+
+Optional `fakecord-out/notes.json` uses the original note shape.
+
+```json
+[{"path":"/channels/lunch.md","content":"Alice orders tea."}]
+```
+
+```sh
+pnpm memory:eval fakecord-out/questions.json --channel lunch --notes fakecord-out/notes.json --offline
+```
+
+Each question runs twice in isolated channels. The second receives the supplied notes and any per-question `recall` through the worker's usual speaker lookup. Offline mode verifies that supplied recall reaches the request and reports the input block counts. Remove `--offline` for per-case verdicts and totals. Use `--judge MODEL` to choose the OpenAI grader.

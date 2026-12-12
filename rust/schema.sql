@@ -11,6 +11,7 @@ create table if not exists samebot.chat (
  author text not null, body text not null, created timestamptz not null default now()
 );
 create index if not exists history on samebot.chat(channel,seq desc);
+create index if not exists chat_time on samebot.chat(channel,created desc,seq desc);
 create index if not exists words on samebot.chat using gin(to_tsvector('simple',body));
 create table if not exists samebot.notes (
  channel text not null, name text not null, body text not null, source text not null,
@@ -65,5 +66,13 @@ create table if not exists samebot.coding_runs (
  created timestamptz not null default now(), approved timestamptz
 );
 create index if not exists coding_spend on samebot.coding_runs(actor,approved);
+alter table samebot.jobs add column if not exists review_message text;
+alter table samebot.jobs add column if not exists deployed_message text;
 alter table samebot.jobs add column if not exists requester text;
 alter table samebot.jobs add column if not exists run_id text references samebot.coding_runs(id);
+
+alter table samebot.chat add column if not exists images jsonb not null default '[]';
+alter table samebot.chat add column if not exists reply text not null default '';
+create table if not exists samebot.computers (
+ channel text primary key, container text not null unique, used timestamptz not null default now()
+);

@@ -24,6 +24,8 @@ export interface FakecordOptions {
   renderLogs?: FakeRenderLog[];
   /** PRs the fake GitHub API (for the Merge and Revert buttons) knows. */
   github?: FakeGitHubOptions;
+  /** Optional coding job diagram alongside both MP4s. */
+  diagram?: Buffer;
   botId?: string;
   guildId?: string;
   mainChannelId?: string;
@@ -66,7 +68,8 @@ export class Fakecord {
   private decisions: Record<string, number>;
   readonly claudeRuns: { id: string; user: string; cap: string; task: string }[] = [];
   claudeBusy = false;
-  private references = new Map<string, Buffer>();
+  geminiFailure = false;
+  readonly references = new Map<string, Buffer>();
   private latency: Record<string, number>;
   unknownRoutes: string[] = [];
 
@@ -223,7 +226,7 @@ export class Fakecord {
   }
 
   /** Submit the last Edit image modal from this user. */
-  editImage(channelRef: string, userRef: string, prompt: string) {
+  editImage(channelRef: string, userRef: string, prompt: string, mode?: string) {
     const channel = this.discord.channelOrCreate(channelRef);
     const user = this.discord.user(userRef);
     const last = [...this.trace.events]
@@ -235,8 +238,19 @@ export class Fakecord {
             (i) => i.user.id === user.id && i.channelId === channel.id && i.id === event.interactionId,
           ),
       );
-    const key = (last?.modal as { custom_id?: string })?.custom_id;
+    type Input = { type: number; custom_id: string; value?: string; options?: { value: string; default?: boolean }[] };
+    const modal = last?.modal as { custom_id?: string; components?: { component?: Input; components?: Input[] }[] };
+    const key = modal?.custom_id;
     if (!key) throw new Error("No open edit modal");
+    const components = modal.components?.map((row) => {
+      const field = row.component ?? row.components?.[0];
+      if (!field) throw new Error("Empty form field");
+      const { type, custom_id } = field;
+      const entry = type === 3
+        ? { type, custom_id, values: [mode ?? field.options?.find(o => o.default)?.value ?? field.options?.[0]?.value] }
+        : { type, custom_id, value: custom_id.includes("prompt") ? prompt : field.value ?? "" };
+      return row.component ? {type:18, component:entry} : {type:1, components:[entry]};
+    });
     const interaction = this.newInteraction(channel.id, user, key);
     this.touch();
     this.discord.emit("dispatch", "INTERACTION_CREATE", {
@@ -244,7 +258,7 @@ export class Fakecord {
       type: 5,
       data: {
         custom_id: key,
-        components: [{ type: 1, components: [{ type: 4, custom_id: "prompt", value: prompt }] }],
+        components,
       },
     });
   }
@@ -452,14 +466,12 @@ export class Fakecord {
             .end(file.data);
         }
       } else if (path === "/interactions") {
-        const {
-          response_format: { type },
-          input,
-        } = JSON.parse(body.toString());
+        const { response_format, input, generation_config } = JSON.parse(body.toString());
+        const { type } = response_format;
         const format =
           type === "video"
             ? ["-t", "2", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4"]
-            : ["-frames:v", "1", "-vcodec", "png", "-f", "image2pipe"];
+            : ["-frames:v", "1", "-vcodec", response_format.mime_type === "image/jpeg" ? "mjpeg" : "png", "-f", "image2pipe"];
         const data = execFileSync(ffmpeg.path, [
           "-v",
           "error",
@@ -472,18 +484,24 @@ export class Fakecord {
         ]).toString("base64");
         this.trace.record("gemini", {
           type,
+          format: response_format,
+          thinking: generation_config?.thinking_level,
+          prompt: input.filter((p: { type: string }) => p.type === "text").map((p: { text:string }) => p.text).join("\n"),
           references: input.filter((p: { type: string }) => p.type === "image").length,
         });
-        json(response, 200, { status: "completed", steps: [{ type: "model_output", content: [{ type, data }] }] });
+        if (this.geminiFailure) json(response, 200, { status: "failed", error: { message: "quota" } });
+        else json(response, 200, { status: "completed", steps: [{ type: "model_output", content: [{ type, data }] }] });
       } else if (path.startsWith("/v1/agents/sessions")) {
         this.trace.record("agent", { path });
         if (path.endsWith("/sessions")) {
           const { metadata, environment } = JSON.parse(body.toString());
           json(response, 200, { id: (environment.files ? "code_" : "research_") + metadata.samebot_job });
         } else if (path.endsWith("/artifacts")) {
+          const outputs = ["after.mp4", "before.html", "change.json", "before.mp4"];
+          if (this.options.diagram) outputs.unshift("diagram.png");
           json(response, 200, {
             data: path.includes("code_")
-              ? ["after.mp4", "before.html", "change.json", "before.mp4"].map((id) => ({ id, path: "/workspace/outputs/" + id }))
+              ? outputs.map((id) => ({ id, path: "/workspace/outputs/" + id }))
               : [],
           });
         } else if (path.endsWith("/items")) {
@@ -504,9 +522,14 @@ export class Fakecord {
             "-loglevel", "error", "-f", "lavfi", "-i", `color=c=${color}:s=64x64`,
             "-t", "1", "-c:v", "libx264", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
           ]));
+        } else if (path.endsWith("/diagram.png/content")) {
+          response.end(this.options.diagram);
         } else if (path.endsWith(".html/content")) {
           response.end("<html>replay</html>");
         } else json(response, 200, { status: "idle", usage: {}, spend_control: { consumed: 3 } });
+      } else if (/^\/v1\/containers\/cntr_resp_\d+\/files\/file_example\/content$/.test(path)) {
+        this.trace.record("computer.download", { path });
+        response.end("9876");
       } else if (path === "/v1/responses") {
         json(response, 200, await this.brain.reply(JSON.parse(body.toString()), true));
       } else if (path.startsWith("/github/")) {
@@ -527,13 +550,14 @@ export class Fakecord {
         this.answerDecisions(body, response);
       } else if (path.startsWith("/supabase/storage/v1/object/")) {
         const key = decodeURIComponent(path.slice("/supabase/storage/v1/object/".length));
+        this.trace.record("storage", { key, method: request.method });
         if (key === "list/reference-images") {
-          const { prefix } = JSON.parse(body.toString());
+          const { prefix, offset = 0, limit = 100 } = JSON.parse(body.toString());
           const files = [...this.references.keys()].map((k) => k.split("/"));
           const rows = prefix
             ? files.filter((parts) => parts[1] === prefix).map((parts) => ({ name: parts[2], id: "file" }))
             : [...new Set(files.map((parts) => parts[1]))].map((name) => ({ name, id: null }));
-          json(response, 200, rows);
+          json(response, 200, rows.slice(offset, offset + limit));
         } else if (request.method === "POST") {
           this.references.set(key, body);
           json(response, 200, { Key: key });
@@ -650,13 +674,17 @@ export class Fakecord {
     for (const [name, question] of Object.entries(request.questions ?? {})) {
       const probability = this.decisions[name] ?? 0;
       if (question.type === "choice") {
-        const choice = Object.keys(question.criteria ?? {})[0] ?? "";
-        answers[name] = { type: "choice", choice, confidence: 1, probabilities: { [choice]: 1 } };
+        const keys = Object.keys(question.criteria ?? {});
+        const choice = name === "key_message"
+          ? (probability ? keys.find((key) => key !== "none") : "none") ?? "none"
+          : keys[0] ?? "";
+        const confidence = choice === "none" || !probability ? 1 : probability;
+        answers[name] = { type: "choice", choice, confidence, probabilities: { [choice]: confidence } };
       } else {
         answers[name] = { type: "noul", noul: probability };
       }
     }
-    this.trace.record("decisions", { answers });
+    this.trace.record("decisions", { answers, request });
     json(response, 200, { model: "fakecord", answers, usage: { input_tokens: 0, output_tokens: 0 } });
   }
 

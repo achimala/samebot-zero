@@ -24,6 +24,7 @@ export interface FakeGitHubOptions {
 interface PullState {
   number: number;
   title: string;
+  body: string;
   branch: string;
   headSha: string;
   checks: FakeChecks;
@@ -66,6 +67,7 @@ export class FakeGitHub {
       this.pulls.set(pull.number, {
         number: pull.number,
         title: pull.title,
+        body: "",
         branch: pull.branch,
         headSha,
         checks: pull.checks ?? "success",
@@ -125,6 +127,7 @@ export class FakeGitHub {
       const pull: PullState = {
         number,
         title: String(input.title),
+        body: String(input.body ?? ""),
         branch: head,
         headSha: sha,
         checks: "none",
@@ -230,7 +233,8 @@ export class FakeGitHub {
     if (method === "PATCH" && (match = route.match(/^\/pulls\/(\d+)$/))) {
       const pull = this.pulls.get(Number(match[1]));
       if (!pull) return notFound();
-      pull.title = String(input.title);
+      if (typeof input.title === "string") pull.title = input.title;
+      if (typeof input.body === "string") pull.body = input.body;
       return { status: 200, body: this.publicPull(pull) };
     }
     if (method === "POST" && route === "/git/refs") {
@@ -248,6 +252,7 @@ export class FakeGitHub {
     return {
       number: pull.number,
       title: pull.title,
+      body: pull.body,
       html_url: `https://github.com/${REPO}/pull/${pull.number}`,
       state: pull.state,
       merged: pull.merged,
