@@ -11,6 +11,7 @@ import { snowflake } from "./snowflake";
 import { Trace } from "./trace";
 
 export interface FakecordOptions {
+  oauthUser?: string;
   port?: number;
   host?: string;
   /** Extra ms before a route is handled, by route name or prefix ("typing", "message", "*"). */
@@ -63,6 +64,8 @@ export class Fakecord {
   private inFlight = 0;
   url = "";
   private decisions: Record<string, number>;
+  readonly claudeRuns: { id: string; user: string; cap: string; task: string }[] = [];
+  claudeBusy = false;
   private references = new Map<string, Buffer>();
   private latency: Record<string, number>;
   unknownRoutes: string[] = [];
@@ -398,7 +401,46 @@ export class Fakecord {
     this.inFlight += 1;
     this.touch();
     try {
-      if (path.startsWith("/api/")) {
+      if (path === "/identity/oauth2/authorize") {
+        // Only for a local browser rehearsal. Never redirect to an external application.
+        const redirect = url.searchParams.get("redirect_uri") ?? "";
+        const user = this.options.oauthUser;
+        if (!user || !/^http:\/\/127\.0\.0\.1:\d+\/callback$/.test(redirect)) return json(response,400,{});
+        const params = new URLSearchParams({code:user,state:url.searchParams.get("state") ?? ""});
+        response.writeHead(302,{location:redirect+"?"+params}).end();
+      } else if (path === "/identity/api/v10/oauth2/token") {
+        const params = new URLSearchParams(body.toString());
+        if (params.get("client_secret") !== "fixture") return json(response, 400, {});
+        json(response, 200, { access_token: params.get("code") });
+      } else if (path === "/identity/api/v10/users/@me") {
+        const user = this.discord.user(String(request.headers.authorization).slice(7));
+        json(response, 200, { id: user.id, username: user.username });
+      } else if (path.startsWith("/claude/v1/")) {
+        const user = /^sk-ant-api03-fixture-(alice|bob)$/.exec(String(request.headers["x-api-key"]))?.[1];
+        if (!user) return json(response, 401, {});
+        const endpoint = path.slice("/claude/v1/".length);
+        const session = url.searchParams.get("scope_id") ?? endpoint.split("/")[1];
+        if (endpoint === "agents" && request.method === "GET") return json(response, 200, { data: [] });
+        if (endpoint === "sessions") {
+          const data = JSON.parse(body.toString());
+          const id = "run_" + this.claudeRuns.length;
+          this.claudeRuns.push({ id, user, cap: data.budget.max_list_cost.amount, task: data.initial_events[0].content[0].text });
+          this.trace.record("claude", { id, user });
+          return json(response, 200, { id, status: "running" });
+        }
+        if (endpoint.startsWith("sessions/") || (endpoint === "files" && request.method === "GET")) {
+          if (!this.claudeRuns.some((run) => run.id === session && run.user === user)) return json(response, 403, {});
+          if (endpoint === "files") return json(response, 200, { data: ["before.mp4","after.mp4","change.json"].map(filename => ({filename,id:filename})) });
+          return json(response, 200, { status: this.claudeBusy ? "running" : "idle", usage: { list_cost: { amount: "22", currency:"USD" } } });
+        }
+        if (endpoint.endsWith("change.json/content")) return json(response, 200, {title:"sample fix",summary:"tested",files:[{path:"rust/chat.rs",content:"// synthetic"}]});
+        if (endpoint.endsWith(".mp4/content")) {
+          response.end(execFileSync(ffmpeg.path, ["-loglevel","error","-f","lavfi","-i","color=c=blue:s=64x64","-t","1","-c:v","libx264","-movflags","frag_keyframe+empty_moov","-f","mp4","pipe:1"]));
+          return;
+        }
+        if (endpoint === "files" && !body.includes("fixture")) return json(response,400,{});
+        json(response,200,{id:"fixture_"+endpoint});
+      } else if (path.startsWith("/api/")) {
         await this.discordRest(request, url, body, response);
       } else if (path.startsWith("/attachments/")) {
         const file = this.discord.files.get(decodeURIComponent(path.slice("/attachments/".length)));
