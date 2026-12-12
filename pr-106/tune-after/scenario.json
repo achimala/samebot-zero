@@ -1,0 +1,21 @@
+{
+  "name": "Short edit and quoted request",
+  "description": "Scripted scores isolate the reply threshold and the quote-only guard.",
+  "steps": [
+    [
+      "alice",
+      "@samebot write a winter haiku",
+      0
+    ],
+    [
+      "alice",
+      "make it livelier",
+      0.57
+    ],
+    [
+      "alice",
+      "> can you call the front desk?",
+      0.81
+    ]
+  ]
+}
