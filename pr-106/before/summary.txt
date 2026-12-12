@@ -1,0 +1,4 @@
+scenario When the same speaker follows up twice: 10.15s, 5 user messages, 1 samebot messages, 1 typing requests
+samebot message 1 at 3.10s "I posted a draft for your review.": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 1 messages

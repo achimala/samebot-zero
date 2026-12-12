@@ -1,0 +1,31 @@
+{
+  "name": "When the same speaker follows up twice",
+  "description": "Scripted Jev scores below and above 0.60. A missed question is followed by a nudge. A human side conversation must stay quiet.",
+  "steps": [
+    [
+      "alice",
+      "@samebot show me the draft",
+      0
+    ],
+    [
+      "alice",
+      "can you change that heading?",
+      0.45
+    ],
+    [
+      "alice",
+      "hello?",
+      0.86
+    ],
+    [
+      "alice",
+      "thank you!",
+      0.1
+    ],
+    [
+      "bob",
+      "alice, where is your copy?",
+      0.95
+    ]
+  ]
+}
