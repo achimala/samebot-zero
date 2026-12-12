@@ -248,4 +248,38 @@ describe.sequential("Rust worker", () => {
     expect(events.filter((e) => e.kind === "agent" && e.path === "/v1/agents/sessions")).toHaveLength(1);
     expect(events.some((e) => e.kind === "brain.request" && e.http)).toBe(true);
   });
+
+  it("starts inference during typing but finishes typing before text and tool posts", async () => {
+    const route = server.rest.match("POST", "/channels/123/typing")!.route;
+    const handle = route.handler;
+    server.brain.setScript({
+      replies: [
+        { match: "picture", steps: [{ tool: "generate_media", input: { kind: "img", prompt: "duck" } }, { say: "" }] },
+        { steps: [{ say: "quack" }] },
+      ],
+    });
+    for (const prompt of ["say quack", "draw a picture"]) {
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => { release = resolve; });
+      route.handler = async (...args) => {
+        await hold;
+        return handle(...args);
+      };
+      const index = server.trace.events.length;
+      const events = () => server.trace.events.slice(index);
+      const msg = server.say("gallery", "alice", "samebot " + prompt);
+      try {
+        await until(() => events().some((e) => e.kind === "bot.log" && e.msg === "model usage"));
+        expect(events().some((e) => e.kind === "typing.start")).toBe(false);
+        expect(events().filter((e) => e.kind === "message.create")).toHaveLength(1);
+      } finally {
+        route.handler = handle;
+        release();
+      }
+      await until(() => events().some((e) => e.kind === "typing.stop" && e.reason === "message"));
+      await until(() => prompt === "say quack" ? says("gallery", "quack") :
+        server.read("gallery").some((m) => m.author.bot && m.attachments.length === 1));
+      expect(server.discord.isTyping(msg.channel_id, server.discord.bot.id)).toBe(false);
+    }
+  }, 35000);
 });
