@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Coding account · Samebot</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      font: 16px/1.5 system-ui;
+      background: #14161b;
+      color: #f6f7fa;
+      margin: 0;
+    }
+    main {
+      max-width: 520px;
+      margin: 2vh auto;
+      padding: 24px;
+    }
+    small,
+    p {
+      color: #bcc3cf;
+    }
+    small {
+      overflow-wrap: anywhere;
+    }
+    h1 {
+      letter-spacing: -0.04em;
+      margin: 8px 0;
+    }
+    form {
+      background: #21252d;
+      padding: 22px;
+      border: 1px solid #353b47;
+      border-radius: 16px;
+      margin-top: 20px;
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      margin-top: 14px;
+    }
+    input,
+    button {
+      display: block;
+      width: 100%;
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid #49505d;
+      font: inherit;
+      background: #15181f;
+      color: inherit;
+      margin: 6px 0;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 650;
+      background: #63e6c7;
+      color: #092721;
+      border: 0;
+    }
+    button[value="disconnect"] {
+      background: none;
+      color: #ffab9e;
+    }
+    p {
+      font-size: 14px;
+    }
+    a {
+      color: #86f0d6;
+    }
+  </style>
+  <main>
+    <small>SAMEBOT &nbsp; / &nbsp; DISCORD</small>
+    <h1>Coding account</h1>
+    Signed in as <strong>{{name}}</strong> <small>({{actor}})</small>
+    <form method="post" action="/account" autocomplete="off">
+      <input type="hidden" name="csrf" value="{{csrf}}" />
+      <label
+        >Claude API key<input
+          type="password"
+          name="key"
+          autocomplete="new-password"
+          maxlength="512"
+          placeholder="sk-ant-api…"
+      /></label>
+      <small>{{label}}</small>
+      <p>
+        Use a dedicated
+        <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer">Claude Console key</a>.
+        Samebot encrypts it and can decrypt it for jobs you approve. Never paste a login token.
+      </p>
+      <label
+        >Per job · USD<input
+          type="number"
+          name="job"
+          inputmode="decimal"
+          step="0.01"
+          min="0.01"
+          max="50"
+          value="{{job}}"
+          required
+      /></label>
+      <label
+        >Monthly · USD<input
+          type="number"
+          name="month"
+          inputmode="decimal"
+          step="0.01"
+          min="0.01"
+          max="500"
+          value="{{month}}"
+          required
+      /></label>
+      <p>
+        ${{used}} spent or reserved this UTC month. Each revision has its own budget. Anthropic can finish a request
+        over budget and can use purchased credits when included credits run out. Check your Console limits.
+      </p>
+      <p>Replacing or disconnecting stops future use. Submitted jobs can still run. Revoke old keys in Console.</p>
+      <button name="action" value="save">Save Claude account</button>
+      {{disconnect}}
+    </form>
+  </main>
+</html>

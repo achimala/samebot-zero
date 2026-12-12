@@ -1,0 +1,217 @@
+//! Claude Managed Agents. Credentials are used on the API transport only.
+use super::*;
+use reqwest::{Method, multipart};
+use sqlx::Row;
+
+pub struct Client {
+    http: reqwest::Client,
+    base: String,
+}
+impl Client {
+    pub fn new(test: bool, key: &str) -> Result<Self> {
+        let mut headers = reqwest::header::HeaderMap::new();
+        let mut auth = reqwest::header::HeaderValue::from_str(key)?;
+        auth.set_sensitive(true);
+        headers.insert("x-api-key", auth);
+        headers.insert("anthropic-version", "2023-06-01".parse()?);
+        headers.insert(
+            "anthropic-beta",
+            "managed-agents-2026-04-01,files-api-2025-04-14".parse()?,
+        );
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .timeout(Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        let base = if test {
+            format!("{}/claude/v1", required("FAKECORD_URL")?)
+        } else {
+            "https://api.anthropic.com/v1".into()
+        };
+        Ok(Self { http, base })
+    }
+    fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        self.http.request(method, format!("{}/{path}", self.base))
+    }
+    async fn get(&self, path: &str) -> Result<Value> {
+        Ok(self
+            .request(Method::GET, path)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+    async fn create(&self, path: &str, body: Value) -> Result<String> {
+        let item: Value = self
+            .request(Method::POST, path)
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(item["id"].as_str().context("missing Claude id")?.to_owned())
+    }
+    pub async fn verify(&self) -> Result<()> {
+        ensure!(
+            self.get("agents?limit=1").await?["data"].is_array(),
+            "no managed agents access"
+        );
+        Ok(())
+    }
+
+    pub async fn start(&self, archive: Vec<u8>, task: &str, cap: i32) -> Result<String> {
+        let part = multipart::Part::bytes(archive)
+            .file_name("source.tgz")
+            .mime_str("application/gzip")?;
+        let file: Value = self
+            .request(Method::POST, "files")
+            .multipart(multipart::Form::new().part("file", part))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let file_id = file["id"].as_str().context("missing file id")?;
+        let system=include_str!("job.md")
+            .replace("Inspect /workspace/logs.json first.", "No production logs or credentials are available. Use only the supplied public checkout and synthetic fixtures. Use the following paths instead of the repository defaults. Chromium can be installed with npx playwright install chromium.")
+            .replace("/workspace/source.tgz","/mnt/session/uploads/source.tgz")
+            .replace("/workspace/repo","/tmp/repo")
+            .replace("/workspace/outputs","/mnt/session/outputs");
+        let agent = self
+            .create(
+                "agents",
+                json!({
+                    "name":"Samebot coding",
+                    "model":"claude-sonnet-4-6",
+                    "system":system,
+                    "tools":[{"type":"agent_toolset_20260401"}]
+                }),
+            )
+            .await?;
+        let environment=self.create("environments",json!({
+            "name":"Samebot build",
+            "config":{"type":"cloud","networking":{
+                "type":"limited","allow_package_managers":true,
+                "allowed_hosts":["static.rust-lang.org","sh.rustup.rs","cdn.playwright.dev","playwright.download.prss.microsoft.com"]
+            }}
+        })).await?;
+        let session = self
+            .create(
+                "sessions",
+                json!({"agent":agent,"environment_id":environment,
+                    "resources":[{"type":"file","file_id":file_id,"mount_path":"/source.tgz"}],
+                    "budget":{"type":"limit","max_list_cost":{"amount":cap.to_string(),"currency":"USD"}},
+                    "initial_events":[{"type":"user.message","content":[{"type":"text","text":task}]}]}),
+            )
+            .await?;
+        let _ = self
+            .request(Method::DELETE, &format!("files/{file_id}"))
+            .send()
+            .await;
+        Ok(session)
+    }
+    pub async fn poll(&self, session: &str) -> Result<Value> {
+        self.get(&format!("sessions/{session}")).await
+    }
+    pub async fn artifacts(&self, session: &str) -> Result<Value> {
+        let files = self
+            .get(&format!("files?scope_id={session}&limit=100"))
+            .await?;
+        let items = files["data"]
+            .as_array()
+            .context("file list")?
+            .iter()
+            .map(|item| {
+                let name = s(item, "filename");
+                json!({"id":item["id"],"path":format!("/workspace/outputs/{name}")})
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({"data":items}))
+    }
+    pub fn download(&self, id: &str) -> reqwest::RequestBuilder {
+        self.request(Method::GET, &format!("files/{id}/content"))
+    }
+    pub async fn archive(&self, session: &str) {
+        let _ = self
+            .request(Method::POST, &format!("sessions/{session}/archive"))
+            .json(&json!({}))
+            .send()
+            .await;
+    }
+}
+impl Bot {
+    pub async fn claude_client(&self, run: &str) -> Result<(Client, i32)> {
+        let r = sqlx::query(
+            "select r.actor,a.credential,r.cap from samebot.coding_runs r
+             join samebot.coding_accounts a using(actor,provider,version)
+             where r.id=$1 and r.provider='claude' and r.state='approved'",
+        )
+        .bind(run)
+        .fetch_one(&self.db)
+        .await?;
+        let secret = accounts::open(r.get("actor"), r.get("credential"))?;
+        Ok((Client::new(self.test, &secret)?, r.get("cap")))
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "paid Claude Managed Agents sandbox, public baseline only"]
+async fn live_claude_artifacts() -> Result<()> {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let c = Client::new(false, &required("ANTHROPIC_API_KEY")?)?;
+    c.verify().await?;
+    let archive = std::process::Command::new("git")
+        .args([
+            "archive",
+            "--format=tar.gz",
+            "--prefix=samebot/",
+            "9172683c247882fc9dc1bc2ad438e9c073fa9527",
+        ])
+        .output()?;
+    ensure!(archive.status.success(), "public baseline unavailable");
+    let session=c.start(archive.stdout,"Change the label on the generated image Edit button to 'Edit image'. Compare a scripted /img in fakecord before and after. This is an isolated exercise, never publish. The /mnt/session paths in your instructions replace /workspace in the documentation. Use npx playwright install chromium if needed.",500).await?;
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let info = c.poll(&session).await?;
+        println!(
+            "{} {} cents",
+            info["status"], info["usage"]["list_cost"]["amount"]
+        );
+        if info["status"] != "idle" {
+            continue;
+        }
+        let files = c.artifacts(&session).await?;
+        let out = std::path::Path::new("fakecord-out/claude-probe");
+        std::fs::create_dir_all(out)?;
+        for name in ["before.mp4", "after.mp4", "change.json"] {
+            let item = files["data"]
+                .as_array()
+                .context("files")?
+                .iter()
+                .find(|f| f["path"] == format!("/workspace/outputs/{name}"))
+                .context("missing output")?;
+            let data = c
+                .download(s(item, "id"))
+                .send()
+                .await?
+                .error_for_status()?
+                .bytes()
+                .await?;
+            ensure!(
+                if name.ends_with("mp4") {
+                    data.get(4..8) == Some(b"ftyp")
+                } else {
+                    serde_json::from_slice::<Value>(&data)?["files"].is_array()
+                },
+                "bad artifact"
+            );
+            std::fs::write(out.join(name), data)?;
+        }
+        c.archive(&session).await;
+        return Ok(());
+    }
+    anyhow::bail!("Claude test timed out")
+}

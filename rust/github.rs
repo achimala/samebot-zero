@@ -188,6 +188,9 @@ impl Bot {
     }
     pub async fn ship(&self, ch: &str, button: &str, actor: &str) -> Result<String> {
         if !self.is_owner(actor) {
+            if button.starts_with("selffix:changes:") && self.can_review(ch, actor).await? {
+                return Ok("Describe your revision in this thread. Confirm the new Claude budget when prompted.".into());
+            }
             return Ok("only the owner can ship changes".into());
         }
         let mut parts = button.split(':').skip(1);

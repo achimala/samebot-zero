@@ -1,6 +1,9 @@
+mod accounts;
 mod chat;
+mod claude;
 mod decisions;
 mod discord;
+mod funding;
 mod github;
 mod jobs;
 mod lease;
@@ -72,6 +75,13 @@ impl Bot {
             })
             .await?;
         } else if kind == "INTERACTION_CREATE" {
+            if v["data"]["custom_id"] == "coding:account" || v["data"]["name"] == "coding" {
+                let link = self
+                    .invite(s(&v["member"]["user"], "id"))
+                    .await
+                    .unwrap_or_else(|_| "Account setup unavailable.".into());
+                return self.discord.edit(&v, &link).await;
+            }
             let outcome = self
                 .once(id, async { Ok(json!(self.interact(channel, &v).await?)) })
                 .await;
@@ -92,6 +102,9 @@ impl Bot {
         let actor = s(&v["member"]["user"], "id");
         let data = &v["data"];
         let button = s(data, "custom_id");
+        if let Some(run) = button.strip_prefix("coding:run:") {
+            return self.approve(run, ch, actor).await;
+        }
         if button.starts_with("selffix:") {
             return self.ship(ch, button, actor).await;
         }
@@ -191,6 +204,12 @@ async fn main() -> Result<()> {
     sqlx::raw_sql(include_str!("schema.sql"))
         .execute(&db)
         .await?;
+    if env_or("SAMEBOT_ACCOUNTS_WEB", "0") == "1" {
+        return accounts::serve(db, test).await;
+    }
+    if test && env::var("CODING_ORIGIN").is_ok() {
+        tokio::spawn(accounts::serve(db.clone(), true));
+    }
     let bot = Bot {
         model: model::Model::new(http.clone(), test)?,
         db: db.clone(),

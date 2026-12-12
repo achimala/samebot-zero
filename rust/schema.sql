@@ -45,3 +45,24 @@ create table if not exists public.samebot_runtime_locks (
     lock_name text primary key, owner_id text not null,
     expires_at timestamptz not null, updated_at timestamptz not null default now()
 );
+
+-- Link tickets hold only digests. Billing history outlives unlink/relink.
+create table if not exists samebot.link_tickets (
+ digest text primary key, actor text not null, phase text not null,
+ expires timestamptz not null default now()+interval '10 minutes'
+);
+create table if not exists samebot.coding_accounts (
+ actor text not null, provider text not null, credential bytea not null,
+ version uuid not null default gen_random_uuid(), job_limit int not null check(job_limit between 1 and 5000),
+ monthly_limit int not null check(monthly_limit between job_limit and 50000),
+ primary key(actor,provider)
+);
+create table if not exists samebot.coding_runs (
+ id text primary key, actor text not null, provider text not null, version uuid not null,
+ channel text not null, task text not null, pr int, revision text,
+ cap int not null, cost int, state text not null default 'pending',
+ created timestamptz not null default now(), approved timestamptz
+);
+create index if not exists coding_spend on samebot.coding_runs(actor,approved);
+alter table samebot.jobs add column if not exists requester text;
+alter table samebot.jobs add column if not exists run_id text references samebot.coding_runs(id);

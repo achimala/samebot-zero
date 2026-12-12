@@ -19,6 +19,14 @@ impl Bot {
             return Ok(());
         }
         let channel = s(&data, "channel_id");
+        // Never persist pasted Claude keys, even inside a referenced message or a modal.
+        if data.to_string().contains("sk-ant-") {
+            if kind == "MESSAGE_CREATE" && !channel.is_empty() {
+                self.discord.api(reqwest::Method::POST,&format!("/channels/{channel}/messages"),
+                    json!({"content":"That looks like a Claude credential. Delete it, revoke it in Console and use /coding with a new key."})).await?;
+            }
+            return Ok(());
+        }
         if kind == "INTERACTION_CREATE" {
             if data["data"]["custom_id"] == "image:edit" {
                 return self.discord.edit_form(&data).await;
