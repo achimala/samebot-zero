@@ -21,13 +21,21 @@ it("answers a second follow-up but stays out of replies to another human", async
     server.setDecisions({ should_respond: 0.86 });
     server.say("general", "alice", "hello?");
     await expect.poll(answers).toBe(2);
+    server.setDecisions({ should_respond: 0.99 });
+    server.say("general", "alice", "> can you send this?");
+    await expect.poll(scores).toBe(3);
+    server.setDecisions({ should_respond: 0.55 });
+    server.say("general", "alice", "more formal please");
+    await expect.poll(answers).toBe(3);
+    await expect.poll(scores).toBe(4);
+    server.setDecisions({ should_respond: 0.99 });
     server.say("general", "bob", "could you clarify?", [], initial.id);
     server.say("general", "alice", "yes, can you see it?");
-    await expect.poll(scores).toBe(4);
+    await expect.poll(scores).toBe(6);
     // The channel queue is serial. Drain preceding work before counting replies.
     server.say("general", "alice", "@samebot back to you");
     await expect.poll(() => server.read("general").at(-1)?.author.bot).toBe(true);
-    expect(answers()).toBe(3);
+    expect(answers()).toBe(4);
   } finally {
     await stopBot(bot);
     await server.stop();

@@ -3,11 +3,26 @@ use super::*;
 // messages, but another person's reply starts a different conversation.
 type RecentMessage = (String, String, f64);
 
-fn follow_up(recent: &[RecentMessage], author: &str) -> bool {
-    recent
-        .iter()
-        .find(|(who, _, _)| who != author)
-        .is_some_and(|(who, _, age)| who == "samebot" && *age < 180.0)
+const FOLLOW_UP_THRESHOLD: f64 = 0.55;
+
+fn has_unquoted_text(text: &str) -> bool {
+    for line in text.lines().map(str::trim) {
+        if line.starts_with(">>> ") {
+            break;
+        }
+        if !line.is_empty() && line != ">" && !line.starts_with("> ") {
+            return true;
+        }
+    }
+    false
+}
+
+fn follow_up(recent: &[RecentMessage], author: &str, text: &str) -> bool {
+    has_unquoted_text(text)
+        && recent
+            .iter()
+            .find(|(who, _, _)| who != author)
+            .is_some_and(|(who, _, age)| who == "samebot" && *age < 180.0)
 }
 
 fn decision_request(recent: &[RecentMessage], author: &str, text: &str, eligible: bool) -> Value {
@@ -84,7 +99,7 @@ impl Bot {
         // else is not an invitation to join, even if the score is high.
         let eligible = v["message_reference"].is_null()
             && v["referenced_message"].is_null()
-            && follow_up(&recent, author);
+            && follow_up(&recent, author, text);
         let request = decision_request(&recent, author, text, eligible);
         let answers = self.decisions(&key, request).await;
         let yes = |key: &str| answers[key]["noul"].as_f64().unwrap_or_default() >= 0.6;
@@ -92,7 +107,9 @@ impl Bot {
             sqlx::query("insert into public.scrapbook_memories(key_message,author,context) select body,author,$2 from samebot.chat where id=$1 and not exists (select from public.scrapbook_memories where key_message=$3)").bind(id).bind(json!([{"content":self.history(ch,id).await?}])).bind(text).execute(&self.db).await?;
         }
         if eligible {
-            let respond = yes("should_respond");
+            let respond = answers["should_respond"]["noul"]
+                .as_f64()
+                .is_some_and(|score| score >= FOLLOW_UP_THRESHOLD);
             log(
                 30,
                 "follow-up decision",
@@ -137,23 +154,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn distinguish_quotes_from_follow_up_questions() {
+        assert!(!has_unquoted_text("  > first\n\n> second"));
+        assert!(!has_unquoted_text(">>> first\nsecond"));
+        assert!(has_unquoted_text("> first\nwhat does this mean?"));
+        assert!(has_unquoted_text("explain this\n>>> first\nsecond"));
+        assert!(has_unquoted_text(">50% really?"));
+    }
+
+    #[test]
     fn only_the_same_turn_can_continue_inside_the_follow_up_window() {
+        let eligible = |rows: &[RecentMessage], who: &str| follow_up(rows, who, "why");
         let row = |name: &str, age| (name.to_string(), String::new(), age);
-        assert!(follow_up(&[row("samebot", 179.9)], "alice"));
-        assert!(!follow_up(&[row("samebot", 180.0)], "alice"));
-        assert!(!follow_up(
+        assert!(eligible(&[row("samebot", 179.9)], "alice"));
+        assert!(!eligible(&[row("samebot", 180.0)], "alice"));
+        assert!(!eligible(
             &[row("alice", 1.), row("samebot", 185.)],
             "alice"
         ));
-        assert!(!follow_up(
+        assert!(!eligible(
             &[row("alice", 1.), row("bob", 2.), row("samebot", 3.)],
             "alice"
         ));
-        assert!(follow_up(
+        assert!(eligible(
             &[row("alice", 1.), row("alice", 2.), row("samebot", 3.)],
             "alice"
         ));
-        assert!(!follow_up(&[], "alice"));
+        assert!(!eligible(&[], "alice"));
     }
 
     #[test]
@@ -181,3 +208,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod benchmark;
