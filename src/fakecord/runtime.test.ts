@@ -105,15 +105,75 @@ describe.sequential("Rust worker", () => {
     expect(server.trace.events.filter((e) => e.kind === "gemini").at(-1)?.references).toBe(1);
   });
 
-  it("allows only the owner to start and merge a reviewed fix with passing checks", async () => {
-    server.say("general", "eve", "@samebot fix: example");
+  it("keeps the prompt chain on the Discord attachment across repeated edits", async () => {
+    const images = () => server.read("general").filter((m) => m.attachments.some((a) => a.filename === "samebot.jpg"));
+    const initial = images().length;
+    server.slash("general", "alice", "img", { prompt: "a fox" });
+    await until(() => images().length === initial + 1);
+    let description = "a fox";
+    expect(images().at(-1)?.attachments[0]?.description).toBe(description);
+    for (const prompt of ["add a hat", "turn it blue"]) {
+      const before = images().length;
+      const modals = () => server.trace.events.filter((e) => e.kind === "interaction.modal").length;
+      const previous = modals();
+      server.click("general", "alice", images().at(-1)!.id, "image:edit");
+      await until(() => modals() > previous);
+      server.editImage("general", "alice", prompt);
+      await until(() => images().length > before);
+      description += " → " + prompt;
+      expect(images().at(-1)?.attachments[0]?.description).toBe(description);
+    }
+  });
+
+  it("rejects a forged tool caller before fetching an issue or creating a thread", async () => {
+    server.brain.setScript({
+      replies: [{ steps: [
+        { tool: "start_fix", input: { task: "example", issue: 42, actor: server.discord.user("anshu").id } },
+        { say: "$result" },
+      ] }],
+    });
+    const start = server.trace.events.length;
+    server.say("general", "eve", "Samebot fix #42");
     await until(() => says("general", "only the owner"));
-    expect(server.trace.events.some((e) => e.kind === "agent")).toBe(false);
-    server.say("general", "anshu", "@samebot fix: example");
+    expect(server.trace.events.slice(start).filter((e) => ["agent", "github", "thread.create"].includes(e.kind))).toEqual([]);
+  });
+
+  it("allows only the owner to start and merge a reviewed fix with passing checks", async () => {
+    server.brain.setScript({
+      replies: [{ steps: [
+        { tool: "start_fix", input: { task: "example", issue: null } },
+        { say: "$result" },
+      ] }],
+    });
+    server.say("general", "anshu", "Samebot, would you implement the example?");
     const thread = "fix: example";
     await until(() => says(thread, "/pull/101"));
     const pull = server.github.pulls.get(101)!;
-    const merge = (user: string) => server.click(thread, user, "button:selffix:merge:101", "selffix:merge:101");
+    const original = pull.headSha;
+    const reviews = () => server.read(thread).filter((m) => m.content.includes("/pull/101")).length;
+    server.say(thread, "eve", "Samebot, revise this for me");
+    await until(() => says(thread, "only the owner"));
+    expect(pull.headSha).toBe(original);
+    server.say(thread, "anshu", "Can you only do this for button edits?");
+    await until(() => reviews() === 2);
+    expect(server.github.pulls.size).toBe(1);
+    expect(pull.headSha).not.toBe(original);
+    expect(server.trace.events.some((e) => e.kind === "github" && String(e.path).endsWith("/tarball/" + original))).toBe(true);
+    server.github.setChecks(101, "success");
+    server.click(thread, "anshu", "button:selffix:merge:101", "selffix:merge:101");
+    await until(() => says(thread, "this review is stale"));
+    expect(pull.merged).toBe(false);
+
+    const previous = pull.headSha;
+    const changes = "selffix:changes:101:" + previous;
+    server.click(thread, "anshu", "button:" + changes, changes);
+    await until(() => says(thread, "reply here"));
+    server.say(thread, "anshu", "Please add the test too");
+    await until(() => reviews() === 3);
+    expect(pull.headSha).not.toBe(previous);
+    expect(server.github.pulls.size).toBe(1);
+    const button = "selffix:merge:101:" + pull.headSha;
+    const merge = (user: string) => server.click(thread, user, "button:" + button, button);
     server.github.setChecks(101, "success");
     merge("eve");
     await until(() => says(thread, "only the owner can ship"));
@@ -130,5 +190,30 @@ describe.sequential("Rust worker", () => {
     await until(() => says(thread, "/pull/102"));
     expect(server.github.pulls.get(102)?.merged).toBe(false);
     expect(server.unknownRoutes).toEqual([]);
+  });
+
+  it("resolves the issue selected by a follow-up and queues it once across a disconnect", async () => {
+    server.brain.setScript({
+      replies: [
+        { match: "file", steps: [
+          { tool: "file_issue", input: { title: "sample", description: "fixture" } },
+          { say: "opened $result" },
+        ] },
+        { steps: [
+          { tool: "start_fix", input: { issue: 42, task: "keep CamelCase" } },
+          { disconnect: true },
+          { say: "$result" },
+        ] },
+      ],
+    });
+    const start = server.trace.events.length;
+    server.say("general", "alice", "Samebot, file a bug");
+    await until(() => says("general", "opened"));
+    server.say("general", "anshu", "Can you implement this?", [], "last-bot");
+    await until(() => says("fix: Fix #42: bug fix please keep CamelCase", "/pull/103"));
+    const events = server.trace.events.slice(start);
+    expect(events.filter((e) => e.kind === "github" && String(e.path).endsWith("/issues/42"))).toHaveLength(1);
+    expect(events.filter((e) => e.kind === "agent" && e.path === "/v1/agents/sessions")).toHaveLength(1);
+    expect(events.some((e) => e.kind === "brain.request" && e.http)).toBe(true);
   });
 });

@@ -1,8 +1,8 @@
 # Samebot fixes
 
-Anyone can ask in the main channel to file a public GitHub issue. Omit private details. The model has no tool for starting a code change or shipping one.
+Anyone can ask in the main channel to file a public GitHub issue. Omit private details. The model can request a coding job with `start_fix`. It cannot merge or revert.
 
-The owner starts work by sending `@samebot fix #42` or `@samebot fix: explain the bug`. The gateway checks the sender's Discord ID before fetching the issue or starting a hosted Agents job. Research jobs use a separate prompt and return answers and files only. Both use the OpenAI API project.
+The owner asks naturally for an implementation, directly or in a reply. The model supplies a task and an optional issue number. Rust checks the author ID on the triggering Discord message before fetching the issue or starting a hosted Agents job. Research jobs use a separate prompt and return answers and files only. Both use the OpenAI API project.
 
 ## Hosted job
 
@@ -13,6 +13,6 @@ The owner starts work by sending `@samebot fix #42` or `@samebot fix: explain th
 
 ## Review
 
-The gateway persists the session, polls it through restarts, posts recordings in Discord, commits changed text files on a samebot/ branch and opens a PR linking to the recordings. Only the owner can use its controls. Request changes takes the owner's next message in that thread within ten minutes as feedback for a replacement PR based on main. Review and close superseded PRs as appropriate.
+The gateway persists the session, polls it through restarts, posts recordings in Discord, commits changed text files on a samebot/ branch and opens a PR linking to the recordings. Only the owner can use its controls. Ask for revisions in the dedicated review thread, or press Request changes and send feedback within ten minutes. Samebot starts from the recorded PR head, checks it again before publication, fast-forwards its own branch and posts new controls. Older controls cannot merge the revision.
 
 Merge checks the repository, base, branch, recorded head, CI and commit statuses, then sends the expected SHA to GitHub for a squash merge. Main auto-deploys. Revert opens another reviewed PR only while that merge is still the tip of main. If the bot stopped while starting or publishing a job, check the provider session and GitHub before retrying.

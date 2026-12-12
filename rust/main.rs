@@ -62,7 +62,7 @@ impl Bot {
         if kind == "SCHEDULE" {
             self.scheduled(id, channel, &v).await?;
         } else if kind == "MESSAGE_CREATE" {
-            if !self.command(id, channel, &v).await? {
+            if !self.handle_feedback(id, channel, &v).await? {
                 self.chat(id, channel, &v).await?;
             }
         } else if kind == "MESSAGE_REACTION_ADD" {
