@@ -6,31 +6,48 @@ impl Bot {
     pub fn is_owner(&self, user: &str) -> bool {
         !user.is_empty() && owner_digest(user) == self.owner_digest
     }
+    // A dedicated review thread owns one PR. Never infer a target from user text.
+    pub async fn review_pr(&self, ch: &str) -> Result<Option<i32>> {
+        Ok(sqlx::query_scalar("select pr from samebot.jobs where thread=$1 and thread<>channel
+            and pr is not null and branch is not null and status not in ('merged','superseded') order by created desc limit 1")
+            .bind(ch).fetch_optional(&self.db).await?)
+    }
+
+    async fn revise(&self, ch: &str, pr: i32, feedback: &str) -> Result<Value> {
+        ensure!(!feedback.trim().is_empty(), "missing feedback");
+        let task = format!(
+            "Revise the existing PR #{pr} checkout. Keep the other changes intact. Owner feedback: {feedback}"
+        );
+        // Claim the review once, preserving its PR number, branch identity and approved base SHA.
+        let updated = sqlx::query(
+            "update samebot.jobs set status='queued',session=null,
+            task=$3,branch='samebot/'||id,updated=now() where thread=$1 and pr=$2
+            and status in ('review','feedback','blocked','failed') and branch is not null",
+        )
+        .bind(ch)
+        .bind(pr)
+        .bind(clip(&task, 8000))
+        .execute(&self.db)
+        .await?;
+        Ok(if updated.rows_affected() == 1 {
+            json!({"status":"queued","revising_pr":pr})
+        } else {
+            json!("This PR is already being updated or no longer available for revision.")
+        })
+    }
+
     pub async fn handle_feedback(&self, id: &str, ch: &str, v: &Value) -> Result<bool> {
-        let text = s(v, "content");
-        let actor = s(&v["author"], "id");
-        const FEEDBACK: &str = "select id, task, pr from samebot.jobs
-            where thread=$1 and status='feedback' and updated>now()-interval '10 minutes'
-            order by updated desc limit 1";
-        if self.is_owner(actor)
-            && let Some((old, task, pr)) = sqlx::query_as::<_, (String, String, i32)>(FEEDBACK)
-                .bind(ch)
-                .fetch_optional(&self.db)
-                .await?
-        {
-            let request = format!(
-                "{task}\nReplace PR #{pr} with a new PR from main including this feedback: {text}"
-            );
-            self.enqueue(id, ch, ch, &request, true).await?;
-            self.say(id, ch, "on it. i'll post the change here for review.")
-                .await?;
-            sqlx::query("update samebot.jobs set status='superseded' where id=$1")
-                .bind(old)
-                .execute(&self.db)
-                .await?;
-            return Ok(true);
+        if !self.is_owner(s(&v["author"], "id")) {
+            return Ok(false);
         }
-        Ok(false)
+        let pr:Option<i32> = sqlx::query_scalar("select pr from samebot.jobs where thread=$1
+            and status='feedback' and updated>now()-interval '10 minutes' order by updated desc limit 1")
+            .bind(ch).fetch_optional(&self.db).await?;
+        let Some(pr) = pr else { return Ok(false) };
+        self.revise(ch, pr, s(v, "content")).await?;
+        self.say(id, ch, &format!("i'll update PR #{pr} here."))
+            .await?;
+        Ok(true)
     }
 
     pub async fn start_fix(&self, id: &str, ch: &str, actor: &str, args: &Value) -> Result<Value> {
@@ -38,6 +55,9 @@ impl Bot {
             return Ok(json!("only the owner can start a fix. no job was started."));
         }
         let task = s(args, "task").trim();
+        if let Some(pr) = self.review_pr(ch).await? {
+            return self.revise(ch, pr, task).await;
+        }
         let request = match &args["issue"] {
             Value::Null => {
                 ensure!(!task.is_empty(), "missing task");
@@ -119,14 +139,26 @@ impl Bot {
             .json()
             .await?)
     }
-    async fn start_job(&self, id: &str, task: &str, code: bool) -> Result<()> {
+    async fn start_job(&self, row: &sqlx::postgres::PgRow) -> Result<()> {
+        let id: &str = row.get("id");
+        let task: &str = row.get("task");
+        let code = row.get::<Option<String>, _>("branch").is_some();
         self.check_budget().await?;
         let mut env = json!({"type":"openai_hosted","network":{"access":"disabled"},"container_size":"small"});
         let mut parent = None;
         let mut agent = json!({"model":"gpt-6.3-astra","tools":[{"type":"web_search"}],"instructions":"Research the question. Return a concise answer with citations. Write requested files to /workspace/outputs."});
         if code {
-            let head = self.gh("git/ref/heads/main", Value::Null).await?;
-            let sha = s(&head["object"], "sha");
+            let sha = if let Some(pr) = row.get::<Option<i32>, _>("pr") {
+                let sha: &str = row.get("sha");
+                self.checked_pull(pr, id, sha).await?;
+                sha.to_owned()
+            } else {
+                let head = self.gh("git/ref/heads/main", Value::Null).await?;
+                head["object"]["sha"]
+                    .as_str()
+                    .context("missing main SHA")?
+                    .to_owned()
+            };
             let archive = self
                 .gh_request(Method::GET, &format!("tarball/{sha}"))?
                 .send()
@@ -138,7 +170,7 @@ impl Bot {
                 archive.len() < 6_000_000,
                 "repo too large for inline transfer"
             );
-            parent = Some(sha.to_owned());
+            parent = Some(sha);
             let logs = self.logs().await?;
             env = json!({"type":"openai_hosted","network":{"access":"enabled"},"container_size":"large","files":[
  {"type":"inline","path":"/workspace/source.tgz","data":STANDARD.encode(archive)},
@@ -274,7 +306,9 @@ impl Bot {
                 evidence["before.html"],
                 evidence["after.html"]
             ));
-            let pull = self.publish(id, row.get("sha"), &change).await?;
+            let pull = self
+                .publish(id, row.get("sha"), row.get("pr"), &change)
+                .await?;
             self.track_pull(id, ch, &pull).await?;
         } else {
             let items = self.agent_get(&format!("/{session}/items")).await?;
@@ -305,11 +339,10 @@ impl Bot {
     }
     async fn advance(&self, row: &sqlx::postgres::PgRow) -> Result<()> {
         let id: &str = row.get("id");
-        let code = row.get::<Option<String>, _>("branch").is_some();
         match row.get::<&str, _>("status") {
             "queued" => {
                 self.set_job(id, "starting").await?;
-                self.start_job(id, row.get("task"), code).await
+                self.start_job(row).await
             }
             "running" => {
                 let session: &str = row.get("session");
@@ -345,7 +378,7 @@ impl Bot {
                         if let Err(e) = self.advance(&row).await {
                             let id: &str = row.get("id");
                             log(50, "job failed", json!({"id":id,"error":e.to_string()}));
-                            let _ = self.set_job(id, "failed").await;
+                            let _ = sqlx::query("update samebot.jobs set status='failed',updated=now() where id=$1 and status<>'review'").bind(id).execute(&self.db).await;
                             let _ = self
                                 .say(
                                     &format!("e{id}"),

@@ -13,6 +13,6 @@ The owner asks naturally for an implementation, directly or in a reply. The mode
 
 ## Review
 
-The gateway persists the session, polls it through restarts, posts recordings in Discord, commits changed text files on a samebot/ branch and opens a PR linking to the recordings. Only the owner can use its controls. Request changes takes the owner's next message in that thread within ten minutes as feedback for a replacement PR based on main. Review and close superseded PRs as appropriate.
+The gateway persists the session, polls it through restarts, posts recordings in Discord, commits changed text files on a samebot/ branch and opens a PR linking to the recordings. Only the owner can use its controls. Ask for revisions in the dedicated review thread, or press Request changes and send feedback within ten minutes. Samebot starts from the recorded PR head, checks it again before publication, fast-forwards its own branch and posts new controls. Older controls cannot merge the revision.
 
 Merge checks the repository, base, branch, recorded head, CI and commit statuses, then sends the expected SHA to GitHub for a squash merge. Main auto-deploys. Revert opens another reviewed PR only while that merge is still the tip of main. If the bot stopped while starting or publishing a job, check the provider session and GitHub before retrying.

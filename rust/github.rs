@@ -34,6 +34,18 @@ impl Bot {
             .await?;
         Ok(issue["html_url"].clone())
     }
+    pub async fn checked_pull(&self, pr: i32, id: &str, sha: &str) -> Result<Value> {
+        let pull = self.gh(&format!("pulls/{pr}"), Value::Null).await?;
+        ensure!(
+            pull["head"]["sha"] == sha
+                && pull["head"]["repo"]["full_name"] == REPO
+                && pull["base"]["ref"] == "main"
+                && pull["head"]["ref"] == format!("samebot/{id}")
+                && pull["state"] == "open",
+            "PR changed, review on GitHub"
+        );
+        Ok(pull)
+    }
     async fn branch_pr(
         &self,
         branch: &str,
@@ -60,7 +72,13 @@ impl Bot {
         )
         .await
     }
-    pub async fn publish(&self, id: &str, parent: &str, change: &Value) -> Result<Value> {
+    pub async fn publish(
+        &self,
+        id: &str,
+        parent: &str,
+        pr: Option<i32>,
+        change: &Value,
+    ) -> Result<Value> {
         let entries = change["files"].as_array().context("missing files")?;
         ensure!(
             !entries.is_empty() && entries.len() <= 100,
@@ -87,6 +105,37 @@ impl Bot {
                 json!({"base_tree":base["tree"]["sha"],"tree":files}),
             )
             .await?;
+        if let Some(pr) = pr {
+            self.checked_pull(pr, id, parent).await?;
+            let revision = self
+                .gh(
+                    "git/commits",
+                    json!({"message":s(change,"title"),"tree":tree["sha"],"parents":[parent]}),
+                )
+                .await?;
+            let sha = revision["sha"].as_str().context("missing revision")?;
+            self.gh_request(Method::PATCH, &format!("git/refs/heads/samebot/{id}"))?
+                .json(&json!({"sha":sha,"force":false}))
+                .send()
+                .await?
+                .error_for_status()?;
+            // Only track our commit, even if the branch moved again during publication.
+            let pull = self.checked_pull(pr, id, sha).await?;
+            if let Err(err) = self
+                .gh_request(Method::PATCH, &format!("pulls/{pr}"))?
+                .json(&json!({"body":change["summary"],"title":clip(s(change,"title"),150)}))
+                .send()
+                .await
+                .and_then(|r| r.error_for_status())
+            {
+                log(
+                    40,
+                    "PR description update failed",
+                    json!({"error":err.to_string()}),
+                );
+            }
+            return Ok(pull);
+        }
         self.branch_pr(
             &format!("samebot/{id}"),
             &clip(s(change, "title"), 150),
@@ -116,8 +165,16 @@ impl Bot {
         )
         .await
     }
-    pub async fn controls(&self, ch: &str, pr: i32, url: &str, merged: bool) -> Result<()> {
-        let button = |action: &str, label: &str, style: i32| json!({"type":2,"custom_id":format!("selffix:{action}:{pr}"),"label":label,"style":style});
+    pub async fn controls(
+        &self,
+        ch: &str,
+        pr: i32,
+        url: &str,
+        merged: bool,
+        revision: Option<&str>,
+    ) -> Result<()> {
+        let suffix = revision.map(|sha| format!(":{sha}")).unwrap_or_default();
+        let button = |action: &str, label: &str, style: i32| json!({"type":2,"custom_id":format!("selffix:{action}:{pr}{suffix}"),"label":label,"style":style});
         let buttons = if merged {
             vec![button("revert", "Revert", 4)]
         } else {
@@ -151,16 +208,18 @@ impl Bot {
             job.get::<&str, _>("status") == "review",
             "not awaiting review"
         );
-        let pull = self.gh(&format!("pulls/{pr}"), Value::Null).await?;
-        ensure!(
-            pull["head"]["sha"] == sha
-                && pull["head"]["repo"]["full_name"] == REPO
-                && pull["base"]["ref"] == "main"
-                && s(&pull["head"], "ref").starts_with("samebot/")
-                && pull["state"] == "open",
-            "PR changed, review on GitHub"
-        );
+        let expected = job
+            .get::<Option<&str>, _>("branch")
+            .filter(|branch| branch.starts_with("samebot/"))
+            .map(|_| sha);
+        if parts.next() != expected {
+            return Ok("this review is stale. use the latest controls.".into());
+        }
+        self.checked_pull(pr, job.get("id"), sha).await?;
         if action == "changes" {
+            if job.get::<Option<String>, _>("branch").is_none() {
+                return Ok("review revert changes on GitHub".into());
+            }
             sqlx::query("update samebot.jobs set status='feedback',updated=now() where pr=$1")
                 .bind(pr)
                 .execute(&self.db)
@@ -200,15 +259,19 @@ impl Bot {
             .bind(s(&merged, "sha"))
             .execute(&self.db)
             .await?;
-        self.controls(ch, pr, &format!("merged #{pr}"), true)
+        self.controls(ch, pr, &format!("merged #{pr}"), true, None)
             .await?;
         Ok("deploy started".into())
     }
     pub async fn track_pull(&self, id: &str, ch: &str, pull: &Value) -> Result<()> {
         let pr = i32::try_from(pull["number"].as_i64().context("PR number")?)?;
-        sqlx::query("insert into samebot.jobs(id,channel,thread,task,status,pr,sha) values($1,$2,$2,$3,'review',$4,$5)
- on conflict(id) do update set status='review',pr=$4,sha=$5,updated=now()").bind(id).bind(ch).bind(s(pull,"title")).bind(pr).bind(s(&pull["head"],"sha")).execute(&self.db).await?;
-        self.controls(ch, pr, s(pull, "html_url"), false).await
+        let branch: Option<String> = sqlx::query_scalar("insert into samebot.jobs(id,channel,thread,task,status,pr,sha) values($1,$2,$2,$3,'review',$4,$5)
+ on conflict(id) do update set status='review',pr=$4,sha=$5,updated=now() returning branch").bind(id).bind(ch).bind(s(pull,"title")).bind(pr).bind(s(&pull["head"],"sha")).fetch_one(&self.db).await?;
+        let revision = branch
+            .filter(|b| b.starts_with("samebot/"))
+            .map(|_| s(&pull["head"], "sha"));
+        self.controls(ch, pr, s(pull, "html_url"), false, revision)
+            .await
     }
 }
 fn safe_path(path: &str) -> bool {

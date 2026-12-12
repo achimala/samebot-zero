@@ -23,6 +23,13 @@ impl Bot {
             && !text.contains(&format!("<@{}>", self.discord.id))
             && !replied
         {
+            // A dedicated code review is already a conversation with the owner.
+            if !reference.is_object()
+                && self.is_owner(s(&v["author"], "id"))
+                && self.review_pr(ch).await?.is_some()
+            {
+                return self.run_chat(id, ch, &trigger, v).await;
+            }
             let lower = text.to_lowercase();
             if lower.contains("dank") || lower.split_whitespace().any(|word| word == "usa") {
                 let dank = lower.contains("dank");
@@ -89,10 +96,14 @@ impl Bot {
                 .bind(id)
                 .fetch_optional(&self.db)
                 .await?;
+        let fresh = saved.is_none();
         let mut items: Vec<Value> = match saved {
             Some(v) => serde_json::from_value(v)?,
             None => self.context(ch, id, trigger, v).await?,
         };
+        if fresh && let Some(pr) = self.review_pr(ch).await? {
+            items.insert(1,json!({"role":"developer","content":format!("This is the review thread for PR #{pr}. For requested changes, use start_fix with the feedback and issue=null to revise this PR in place. Do not file a new issue. For a question about capabilities explain how to request revisions.")}));
+        }
         let mut prev: Option<String> = None;
         for step in 0..9 {
             let start = items.len();
@@ -110,7 +121,11 @@ impl Bot {
                 return Ok(model::text(&json!({"output":[items.last()]})));
             }
             for call in calls.iter().rev() {
-                let key = format!("{id}-{}", s(call, "call_id"));
+                let key = if call["name"] == "start_fix" {
+                    format!("start-fix-{id}")
+                } else {
+                    format!("{id}-{}", s(call, "call_id"))
+                };
                 let output = match self.once(&key, self.tool(ch, id, v, call)).await {
                     Ok(value) => value.to_string(),
                     Err(e) => {
@@ -125,7 +140,7 @@ impl Bot {
                 items.push(json!({"type":"function_call_output","call_id":call["call_id"],"output":output}));
             }
             ensure!(step < 8, "turn limit");
-            let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":crate::tools::definitions()});
+            let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":crate::tools::definitions(ch==self.home)});
             let r = self
                 .response(
                     ch,

@@ -7,8 +7,8 @@ fn tool(name: &str, description: &str, fields: &[&str]) -> Value {
         .collect();
     json!({"type":"function","name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":fields,"additionalProperties":false},"strict":true})
 }
-pub fn definitions() -> Value {
-    Value::Array(vec![
+pub fn definitions(home: bool) -> Value {
+    let mut tools = vec![
         json!({"type":"web_search"}),
         tool(
             "generate_media",
@@ -37,7 +37,7 @@ pub fn definitions() -> Value {
         ),
         json!({
             "type":"function","name":"start_fix","strict":true,
-            "description":"Start a coding job to implement an explicitly requested change to samebot. The runtime checks the current Discord sender. Use an issue number from context when available.",
+            "description":"Start a coding job to implement an explicitly requested change to samebot. Inside a review thread this revises the existing PR. Put the feedback in task and set issue to null. The runtime checks the current Discord sender. Use an issue number from context when available.",
             "parameters":{"type":"object","additionalProperties":false,"required":["issue","task"],
                 "properties":{
                     "issue":{"type":["integer","null"],"description":"GitHub issue number, or null for a standalone change."},
@@ -55,7 +55,11 @@ pub fn definitions() -> Value {
             "Find a saved group quote by keywords, empty for random",
             &["query"],
         ),
-    ])
+    ];
+    if !home {
+        tools.retain(|t| t["name"] != "file_issue" && t["name"] != "scrapbook");
+    }
+    Value::Array(tools)
 }
 impl Bot {
     pub async fn react(&self, ch: &str, id: &str, emoji: &str) -> Result<Value> {
