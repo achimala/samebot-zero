@@ -1,6 +1,6 @@
 # How the worker runs
 
-The original [design and transport experiments](https://github.com/achimala/samebot-zero/pull/99) compared embedding the Codex client with using the Responses wire types. The worker uses async-openai types and tokio-tungstenite. No Codex login, second VM, Anthropic agent or Honcho service is involved.
+The original [design and transport experiments](https://github.com/achimala/samebot-zero/pull/99) compared embedding the Codex client with using the Responses wire types. The worker uses async-openai types and tokio-tungstenite. Optional [personal coding accounts](coding-accounts.md) use Claude Managed Agents for approved coding tasks.
 
 ## From Discord to an answer
 
