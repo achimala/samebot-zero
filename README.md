@@ -7,6 +7,8 @@ Samebot is a Discord bot for one server and its members' DMs. A Rust worker owns
 - The owner and members with [linked Claude coding accounts](docs/coding-accounts.md) can start a fix. Ask “Samebot, can you fix #42?” or reply “Can you implement this?” to a filed issue. Samebot posts recordings and a PR in a thread. The owner can request changes, merge after CI or open a revert PR.
 - Run `/img`, `/video`, `/gif`, `/emoji`, `/gifemoji`, `/rememberimage` or `/debug`. Generated attachments carry the prompt in alt text. Edit makes a new version and appends the edit instructions to that history. React with 🤖 to make an emoji preview.
 
+See the [feature comparison](docs/parity.md) and [test inventory](docs/parity-tests.md) for the behavior carried across the Rust rewrite.
+
 ## Run locally without Discord
 
 Install stable Rust with Cargo, Node 22 and pnpm. Use a current Linux or macOS system with a C compiler.
@@ -44,10 +46,11 @@ Render runs `pnpm install --frozen-lockfile && pnpm build`, then `node dist/inde
 | OPENAI_API_KEY | Responses, embeddings and hosted Agents sessions. The project needs access to all three and gpt-6.3-astra. |
 | OPENROUTER_API_KEY | Jev follow-up, reaction and scrapbook decisions. Missing key disables uninvited participation through Jev. |
 | GOOGLE_API_KEY | Gemini image and video generation. |
+| IMAGE_MODEL, VIDEO_MODEL | Optional Gemini overrides for still images and video. |
 | SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY | Existing reference-images bucket for the main channel. |
 | IMAGE_OF_DAY_CHANNEL_ID, EMOJI_GUILD_ID | Optional destinations, default to the main channel and guild. The emoji server needs a general channel and emoji management permission. |
 | GITHUB_TOKEN | Issues, contents and pull requests with write access to this repo, plus read access to checks and commit statuses. |
-| RENDER_API_KEY | Read production logs for a self-fix. |
+| RENDER_API_KEY | Read filtered logs for an owner self-fix or diagnostic request. |
 | MONTHLY_USD, SELF_FIX_BUDGET_CENTS | Estimated monthly OpenAI threshold (default 180 USD) and individual coding session limit (default 1500 cents). |
 
 The public source stores a SHA-256 digest of the owner's numeric Discord ID in rust/main.rs. Only local fakecord uses a synthetic owner ID. Review the [runtime](docs/rust-runtime.md) and [self-fix](docs/self-fix.md) notes before deployment.
