@@ -6,64 +6,76 @@ impl Bot {
     pub fn is_owner(&self, user: &str) -> bool {
         !user.is_empty() && owner_digest(user) == self.owner_digest
     }
-    pub async fn command(&self, id: &str, ch: &str, v: &Value) -> Result<bool> {
-        let text = s(v, "content");
-        let actor = s(&v["author"], "id");
-        const FEEDBACK: &str = "select id, task, pr from samebot.jobs
-            where thread=$1 and status='feedback' and updated>now()-interval '10 minutes'
-            order by updated desc limit 1";
-        if self.is_owner(actor)
-            && let Some((old, task, pr)) = sqlx::query_as::<_, (String, String, i32)>(FEEDBACK)
-                .bind(ch)
-                .fetch_optional(&self.db)
-                .await?
-        {
-            let request = format!(
-                "{task}\nReplace PR #{pr} with a new PR from main including this feedback: {text}"
-            );
-            self.enqueue(id, ch, ch, &request, true).await?;
-            sqlx::query("update samebot.jobs set status='superseded' where id=$1")
-                .bind(old)
-                .execute(&self.db)
-                .await?;
-            return Ok(true);
+    // A dedicated review thread owns one PR. Never infer a target from user text.
+    pub async fn review_pr(&self, ch: &str) -> Result<Option<i32>> {
+        Ok(sqlx::query_scalar("select pr from samebot.jobs where thread=$1 and thread<>channel
+            and pr is not null and branch is not null and status not in ('merged','superseded') order by created desc limit 1")
+            .bind(ch).fetch_optional(&self.db).await?)
+    }
+
+    async fn revise(&self, ch: &str, pr: i32, feedback: &str) -> Result<Value> {
+        ensure!(!feedback.trim().is_empty(), "missing feedback");
+        let task = format!(
+            "Revise the existing PR #{pr} checkout. Keep the other changes intact. Owner feedback: {feedback}"
+        );
+        // Claim the review once, preserving its PR number, branch identity and approved base SHA.
+        let updated = sqlx::query(
+            "update samebot.jobs set status='queued',session=null,
+            task=$3,branch='samebot/'||id,updated=now() where thread=$1 and pr=$2
+            and status in ('review','feedback','blocked','failed') and branch is not null",
+        )
+        .bind(ch)
+        .bind(pr)
+        .bind(clip(&task, 8000))
+        .execute(&self.db)
+        .await?;
+        Ok(if updated.rows_affected() == 1 {
+            json!({"status":"queued","revising_pr":pr})
+        } else {
+            json!("This PR is already being updated or no longer available for revision.")
+        })
+    }
+
+    pub async fn handle_feedback(&self, id: &str, ch: &str, v: &Value) -> Result<bool> {
+        if !self.is_owner(s(&v["author"], "id")) {
+            return Ok(false);
         }
-        let mention = format!("<@{}>", self.discord.id);
-        let Some(cmd) = text
-            .trim()
-            .strip_prefix(&mention)
-            .or_else(|| text.trim().strip_prefix("samebot"))
-        else {
-            return Ok(false);
-        };
-        let cmd = cmd.trim_start();
-        let Some(task) = cmd
-            .strip_prefix("fix:")
-            .or_else(|| cmd.strip_prefix("fix "))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            return Ok(false);
-        };
-        if !self.is_owner(actor) {
-            self.say(
-                id,
-                ch,
-                "only the owner can start a fix. ask me to file an issue instead.",
-            )
+        let pr:Option<i32> = sqlx::query_scalar("select pr from samebot.jobs where thread=$1
+            and status='feedback' and updated>now()-interval '10 minutes' order by updated desc limit 1")
+            .bind(ch).fetch_optional(&self.db).await?;
+        let Some(pr) = pr else { return Ok(false) };
+        self.revise(ch, pr, s(v, "content")).await?;
+        self.say(id, ch, &format!("i'll update PR #{pr} here."))
             .await?;
-            return Ok(true);
+        Ok(true)
+    }
+
+    pub async fn start_fix(&self, id: &str, ch: &str, actor: &str, args: &Value) -> Result<Value> {
+        if !self.is_owner(actor) {
+            return Ok(json!("only the owner can start a fix. no job was started."));
         }
-        let mut request = task.to_owned();
-        if let Some(digits) = task.strip_prefix('#') {
-            let issue: u32 = digits.parse()?;
-            let info = self.gh(&format!("issues/{issue}"), Value::Null).await?;
-            request = format!(
-                "Fix #{issue}: {}\n{}",
-                s(&info, "title"),
-                clip(s(&info, "body"), 5000)
-            );
+        let task = s(args, "task").trim();
+        if let Some(pr) = self.review_pr(ch).await? {
+            return self.revise(ch, pr, task).await;
         }
+        let request = match &args["issue"] {
+            Value::Null => {
+                ensure!(!task.is_empty(), "missing task");
+                task.to_owned()
+            }
+            number => {
+                let issue = number
+                    .as_u64()
+                    .filter(|n| *n > 0)
+                    .context("invalid issue")?;
+                let info = self.gh(&format!("issues/{issue}"), Value::Null).await?;
+                format!(
+                    "Fix #{issue}: {}\n{}\n{task}",
+                    s(&info, "title"),
+                    clip(s(&info, "body"), 5000)
+                )
+            }
+        };
         let thread = self
             .once(
                 &format!("thread-{id}"),
@@ -77,8 +89,9 @@ impl Bot {
             .unwrap_or_default();
         let target = thread["id"].as_str().unwrap_or(ch);
         self.enqueue(id, ch, target, &request, true).await?;
-        Ok(true)
+        Ok(json!({"status":"queued","thread":target}))
     }
+
     pub async fn enqueue(
         &self,
         id: &str,
@@ -87,11 +100,18 @@ impl Bot {
         task: &str,
         code: bool,
     ) -> Result<()> {
-        sqlx::query("insert into samebot.jobs(id,channel,thread,task,status,branch) values($1,$2,$3,$4,'queued',$5) on conflict do nothing").bind(id).bind(ch).bind(thread).bind(clip(task,8000)).bind(code.then_some("main")).execute(&self.db).await?;
-        if code {
-            self.say(id, thread, "on it. i'll post the change here for review.")
-                .await?;
-        }
+        let inserted = sqlx::query(
+            "insert into samebot.jobs(id,channel,thread,task,status,branch)
+            values($1,$2,$3,$4,'queued',$5) on conflict do nothing",
+        )
+        .bind(id)
+        .bind(ch)
+        .bind(thread)
+        .bind(clip(task, 8000))
+        .bind(code.then_some("main"))
+        .execute(&self.db)
+        .await?;
+        ensure!(inserted.rows_affected() == 1, "message already has a job");
         Ok(())
     }
     pub async fn status(&self, ch: &str) -> Result<Value> {
@@ -119,14 +139,26 @@ impl Bot {
             .json()
             .await?)
     }
-    async fn start_job(&self, id: &str, task: &str, code: bool) -> Result<()> {
+    async fn start_job(&self, row: &sqlx::postgres::PgRow) -> Result<()> {
+        let id: &str = row.get("id");
+        let task: &str = row.get("task");
+        let code = row.get::<Option<String>, _>("branch").is_some();
         self.check_budget().await?;
         let mut env = json!({"type":"openai_hosted","network":{"access":"disabled"},"container_size":"small"});
         let mut parent = None;
         let mut agent = json!({"model":"gpt-6.3-astra","tools":[{"type":"web_search"}],"instructions":"Research the question. Return a concise answer with citations. Write requested files to /workspace/outputs."});
         if code {
-            let head = self.gh("git/ref/heads/main", Value::Null).await?;
-            let sha = s(&head["object"], "sha");
+            let sha = if let Some(pr) = row.get::<Option<i32>, _>("pr") {
+                let sha: &str = row.get("sha");
+                self.checked_pull(pr, id, sha).await?;
+                sha.to_owned()
+            } else {
+                let head = self.gh("git/ref/heads/main", Value::Null).await?;
+                head["object"]["sha"]
+                    .as_str()
+                    .context("missing main SHA")?
+                    .to_owned()
+            };
             let archive = self
                 .gh_request(Method::GET, &format!("tarball/{sha}"))?
                 .send()
@@ -138,7 +170,7 @@ impl Bot {
                 archive.len() < 6_000_000,
                 "repo too large for inline transfer"
             );
-            parent = Some(sha.to_owned());
+            parent = Some(sha);
             let logs = self.logs().await?;
             env = json!({"type":"openai_hosted","network":{"access":"enabled"},"container_size":"large","files":[
  {"type":"inline","path":"/workspace/source.tgz","data":STANDARD.encode(archive)},
@@ -210,19 +242,18 @@ impl Bot {
         let id: &str = row.get("id");
         let ch: &str = row.get("thread");
         let code = row.get::<Option<String>, _>("branch").is_some();
+        const OUTPUTS: [&str; 3] = ["before.mp4", "after.mp4", "change.json"];
         // Hosted artifacts can become visible a few seconds after the session goes idle.
         let path = format!("/{session}/artifacts");
         let mut files = self.agent_get(&path).await?;
         for _ in 0..if code { 6 } else { 2 } {
             let listed = files["data"].as_array().context("missing artifact list")?;
             let ready = if code {
-                ["before.html", "after.html", "change.json"]
-                    .iter()
-                    .all(|name| {
-                        listed
-                            .iter()
-                            .any(|item| s(item, "path") == format!("/workspace/outputs/{name}"))
-                    })
+                OUTPUTS.iter().all(|name| {
+                    listed
+                        .iter()
+                        .any(|item| s(item, "path") == format!("/workspace/outputs/{name}"))
+                })
             } else {
                 !listed.is_empty()
             };
@@ -232,13 +263,27 @@ impl Bot {
             tokio::time::sleep(Duration::from_millis(if self.test { 10 } else { 2000 })).await;
             files = self.agent_get(&path).await?;
         }
-        let mut evidence = std::collections::BTreeMap::new();
+        let listed = files["data"].as_array().context("missing artifact list")?;
+        let mut clips = Vec::new();
         let mut change = None;
-        for item in files["data"].as_array().into_iter().flatten().take(8) {
-            let name = s(item, "path").rsplit('/').next().unwrap_or("");
-            if code && !matches!(name, "change.json" | "before.html" | "after.html") {
-                continue;
-            }
+        let items = if code {
+            listed.as_slice()
+        } else {
+            &listed[..listed.len().min(8)]
+        };
+        for item in items {
+            let path = s(item, "path");
+            let name = if code {
+                let Some(name) = path.strip_prefix("/workspace/outputs/") else {
+                    continue;
+                };
+                if !OUTPUTS.contains(&name) {
+                    continue;
+                }
+                name
+            } else {
+                path.rsplit('/').next().unwrap_or("")
+            };
             let bytes = self
                 .agents(
                     Method::GET,
@@ -250,31 +295,48 @@ impl Bot {
                 .bytes()
                 .await?;
             ensure!(bytes.len() <= 8_000_000, "artifact too large");
-            if code && name == "change.json" {
+            if !code {
+                self.discord.file(ch, name, bytes.to_vec(), "").await?;
+            } else if name == "change.json" {
                 change = Some(serde_json::from_slice::<Value>(&bytes)?);
             } else {
-                let message = self.discord.file(ch, name, bytes.to_vec(), "").await?;
-                if code {
-                    evidence.insert(
-                        name,
-                        format!(
-                            "[{name}](https://discord.com/channels/{}/{ch}/{})",
-                            self.guild,
-                            s(&message, "id")
-                        ),
-                    );
-                }
+                ensure!(
+                    bytes.get(4..8) == Some(b"ftyp"),
+                    "expected an MP4 recording"
+                );
+                clips.push((name, bytes));
             }
         }
         if let Some(mut change) = change {
-            ensure!(evidence.len() == 2, "both fakecord recordings are required");
+            // Artifact listing order is arbitrary. Validate the pair before posting either.
+            let mut links = Vec::new();
+            let before = clips
+                .iter()
+                .find(|(name, _)| *name == "before.mp4")
+                .context("missing before clip")?;
+            let after = clips
+                .iter()
+                .find(|(name, _)| *name == "after.mp4")
+                .context("missing after clip")?;
+            for (label, (name, bytes)) in [("Before", before), ("After", after)] {
+                let message = self
+                    .discord
+                    .file(ch, name, bytes.to_vec(), &format!("**{label}** · Fakecord"))
+                    .await?;
+                links.push(format!(
+                    "[{label}](https://discord.com/channels/{}/{ch}/{})",
+                    self.guild,
+                    s(&message, "id")
+                ));
+            }
             change["summary"] = json!(format!(
-                "{}\n\nFakecord recordings in Discord · {} · {}",
+                "{}\n\nFakecord recordings in Discord · {}",
                 s(&change, "summary"),
-                evidence["before.html"],
-                evidence["after.html"]
+                links.join(" · ")
             ));
-            let pull = self.publish(id, row.get("sha"), &change).await?;
+            let pull = self
+                .publish(id, row.get("sha"), row.get("pr"), &change)
+                .await?;
             self.track_pull(id, ch, &pull).await?;
         } else {
             let items = self.agent_get(&format!("/{session}/items")).await?;
@@ -305,11 +367,10 @@ impl Bot {
     }
     async fn advance(&self, row: &sqlx::postgres::PgRow) -> Result<()> {
         let id: &str = row.get("id");
-        let code = row.get::<Option<String>, _>("branch").is_some();
         match row.get::<&str, _>("status") {
             "queued" => {
                 self.set_job(id, "starting").await?;
-                self.start_job(id, row.get("task"), code).await
+                self.start_job(row).await
             }
             "running" => {
                 let session: &str = row.get("session");
@@ -345,7 +406,7 @@ impl Bot {
                         if let Err(e) = self.advance(&row).await {
                             let id: &str = row.get("id");
                             log(50, "job failed", json!({"id":id,"error":e.to_string()}));
-                            let _ = self.set_job(id, "failed").await;
+                            let _ = sqlx::query("update samebot.jobs set status='failed',updated=now() where id=$1 and status<>'review'").bind(id).execute(&self.db).await;
                             let _ = self
                                 .say(
                                     &format!("e{id}"),

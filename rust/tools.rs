@@ -7,8 +7,8 @@ fn tool(name: &str, description: &str, fields: &[&str]) -> Value {
         .collect();
     json!({"type":"function","name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":fields,"additionalProperties":false},"strict":true})
 }
-pub fn definitions() -> Value {
-    Value::Array(vec![
+pub fn definitions(home: bool) -> Value {
+    let mut tools = vec![
         json!({"type":"web_search"}),
         tool(
             "generate_media",
@@ -35,6 +35,15 @@ pub fn definitions() -> Value {
             "Record a bug or suggestion on GitHub on explicit request. Omit private details.",
             &["title", "description"],
         ),
+        json!({
+            "type":"function","name":"start_fix","strict":true,
+            "description":"Start a coding job to implement an explicitly requested change to samebot. Inside a review thread this revises the existing PR. Put the feedback in task and set issue to null. The runtime checks the current Discord sender. Use an issue number from context when available.",
+            "parameters":{"type":"object","additionalProperties":false,"required":["issue","task"],
+                "properties":{
+                    "issue":{"type":["integer","null"],"description":"GitHub issue number, or null for a standalone change."},
+                    "task":{"type":"string","description":"Requested change or additional directions for the issue. Omit private details."}
+                }}
+        }),
         tool(
             "research",
             "Start a longer research or analysis job. Returns immediately.",
@@ -46,7 +55,11 @@ pub fn definitions() -> Value {
             "Find a saved group quote by keywords, empty for random",
             &["query"],
         ),
-    ])
+    ];
+    if !home {
+        tools.retain(|t| t["name"] != "file_issue" && t["name"] != "scrapbook");
+    }
+    Value::Array(tools)
 }
 impl Bot {
     pub async fn react(&self, ch: &str, id: &str, emoji: &str) -> Result<Value> {
@@ -65,7 +78,7 @@ impl Bot {
             .await?;
         Ok(json!("done"))
     }
-    pub async fn tool(&self, ch: &str, id: &str, call: &Value) -> Result<Value> {
+    pub async fn tool(&self, ch: &str, id: &str, v: &Value, call: &Value) -> Result<Value> {
         let args: Value = serde_json::from_str(s(call, "arguments"))?;
         match s(call, "name") {
             "generate_media" => {
@@ -74,30 +87,25 @@ impl Bot {
                     matches!(kind, "img" | "emoji" | "video" | "gif" | "gifemoji"),
                     "invalid media kind"
                 );
-                let v: Value = sqlx::query_scalar(
-                    "select data from samebot.events where id=$1 and channel=$2",
-                )
-                .bind(id)
-                .bind(ch)
-                .fetch_one(&self.db)
-                .await?;
                 ensure!(
                     !kind.ends_with("emoji") || v["guild_id"] == self.guild,
                     "server emoji unavailable in DMs"
                 );
-                let url = [&v, &v["referenced_message"]]
-                    .iter()
-                    .map(|m| s(&m["attachments"][0], "url"))
-                    .find(|x| !x.is_empty())
-                    .unwrap_or("");
+                let source = if s(&v["attachments"][0], "url").is_empty() {
+                    &v["referenced_message"]
+                } else {
+                    v
+                };
+                let data = self.image_request(kind, s(&args, "prompt"), source);
                 self.draw(
                     ch,
                     s(&v["author"], "id"),
-                    &media::request(kind, s(&args, "prompt")),
-                    url,
+                    &data,
+                    s(&source["attachments"][0], "url"),
                 )
                 .await
             }
+            "start_fix" => self.start_fix(id, ch, s(&v["author"], "id"), &args).await,
             "job_status" => self.status(ch).await,
             "research" => {
                 self.enqueue(id, ch, ch, s(&args, "task"), false).await?;

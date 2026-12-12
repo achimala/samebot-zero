@@ -258,6 +258,13 @@ impl Bot {
             .await?
             .to_vec())
     }
+    pub fn image_request(&self, kind: &str, prompt: &str, source: &Value) -> Value {
+        let mut data = request(kind, prompt);
+        if source["author"]["id"] == self.discord.id {
+            data["previous_prompt"] = source["attachments"][0]["description"].clone();
+        }
+        data
+    }
     pub async fn draw(&self, ch: &str, actor: &str, data: &Value, url: &str) -> Result<Value> {
         let kind = s(data, "name");
         let prompt = opt(data, "prompt").as_str().context("missing prompt")?;
@@ -329,6 +336,7 @@ impl Bot {
                 &format!("samebot.{ext}"),
                 bytes,
                 s(data, "caption"),
+                &prompt_chain(s(data, "previous_prompt"), prompt),
                 components,
             )
             .await?;
@@ -371,7 +379,10 @@ impl Bot {
                 !url.is_empty() && !prompt.is_empty(),
                 "missing image or prompt"
             );
-            self.draw(ch, actor, &request("img", prompt), url).await?;
+            // The modal is private. Chat edits already have a visible request.
+            let mut edit = self.image_request("img", prompt, &original);
+            edit["caption"] = json!(prompt);
+            self.draw(ch, actor, &edit, url).await?;
             return Ok("posted the edit".into());
         }
         if button.starts_with("emoji:") {
@@ -457,7 +468,7 @@ impl Bot {
             self.draw(
                 ch,
                 s(v, "user_id"),
-                &request("emoji", s(&message, "content")),
+                &self.image_request("emoji", s(&message, "content"), &message),
                 s(&message["attachments"][0], "url"),
             )
             .await?;
@@ -474,4 +485,37 @@ fn valid_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
+}
+
+// Keep whole recent edit steps. Discord counts UTF-16 code units.
+fn prompt_chain(previous: &str, prompt: &str) -> String {
+    const SEP: &str = " → ";
+    let mut parts: Vec<_> = previous
+        .split(SEP)
+        .chain([prompt])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    while parts.len() > 1 && parts.join(SEP).encode_utf16().count() > 1024 {
+        parts.remove(0);
+    }
+    let mut length = 0;
+    parts
+        .join(SEP)
+        .chars()
+        .take_while(|c| {
+            length += c.len_utf16();
+            length <= 1024
+        })
+        .collect()
+}
+
+#[test]
+fn newest_prompts_fit_discord_alt_text() {
+    assert_eq!(prompt_chain("bird → sun", "hat"), "bird → sun → hat");
+    assert_eq!(
+        prompt_chain(&format!("{} → sun", "a".repeat(1018)), "hat"),
+        "sun → hat"
+    );
+    assert_eq!(prompt_chain("bird", &"🐈".repeat(513)), "🐈".repeat(512));
 }

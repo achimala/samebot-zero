@@ -441,7 +441,7 @@ export class Fakecord {
         } else if (path.endsWith("/artifacts")) {
           json(response, 200, {
             data: path.includes("code_")
-              ? ["before.html", "after.html", "change.json"].map((id) => ({ id, path: "/workspace/outputs/" + id }))
+              ? ["after.mp4", "before.html", "change.json", "before.mp4"].map((id) => ({ id, path: "/workspace/outputs/" + id }))
               : [],
           });
         } else if (path.endsWith("/items")) {
@@ -456,6 +456,12 @@ export class Fakecord {
             summary: "tested",
             files: [{ path: "rust/main.rs", content: "fn main(){}" }],
           });
+        } else if (path.endsWith(".mp4/content")) {
+          const color = path.endsWith("/before.mp4/content") ? "red" : "green";
+          response.end(execFileSync(ffmpeg.path, [
+            "-loglevel", "error", "-f", "lavfi", "-i", `color=c=${color}:s=64x64`,
+            "-t", "1", "-c:v", "libx264", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
+          ]));
         } else if (path.endsWith(".html/content")) {
           response.end("<html>replay</html>");
         } else json(response, 200, { status: "idle", usage: {}, spend_control: { consumed: 3 } });

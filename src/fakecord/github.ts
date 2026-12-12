@@ -214,6 +214,25 @@ export class FakeGitHub {
       const sha = this.commit((input.parents as string[]) ?? [], String(input.tree), String(input.message));
       return { status: 201, body: { sha } };
     }
+    if (method === "PATCH" && (match = route.match(/^\/git\/refs\/heads\/(.+)$/))) {
+      const branch = match[1]!;
+      const pull = [...this.pulls.values()].find((p) => p.branch === branch);
+      const sha = String(input.sha);
+      if (!pull || input.force !== false || this.commits.get(sha)?.parents[0] !== pull.headSha) {
+        return { status: 422, body: { message: "Not a fast-forward" } };
+      }
+      this.refs.set(branch, sha);
+      pull.headSha = sha;
+      pull.checks = "none";
+      this.trace.record("github.pull", { action: "updated", pr: pull.number, sha });
+      return { status: 200, body: { object: { sha } } };
+    }
+    if (method === "PATCH" && (match = route.match(/^\/pulls\/(\d+)$/))) {
+      const pull = this.pulls.get(Number(match[1]));
+      if (!pull) return notFound();
+      pull.title = String(input.title);
+      return { status: 200, body: this.publicPull(pull) };
+    }
     if (method === "POST" && route === "/git/refs") {
       const name = String(input.ref).replace(/^refs\/heads\//, "");
       if (this.refs.has(name)) {
