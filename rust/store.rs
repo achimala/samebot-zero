@@ -53,10 +53,6 @@ impl Bot {
         self.queued.notify_one();
         Ok(())
     }
-    pub async fn record(&self, id: &str, channel: &str, author: &str, body: &str) -> Result<()> {
-        sqlx::query("insert into samebot.chat(id,channel,author,body) values ($1,$2,$3,$4) on conflict do nothing").bind(id).bind(channel).bind(author).bind(body).execute(&self.db).await?;
-        Ok(())
-    }
     // One process holds the deployment lock. Claim just the oldest event per channel.
     pub async fn dispatch(self) {
         if let Err(e) = self.run_queue().await {

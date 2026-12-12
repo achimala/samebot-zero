@@ -74,7 +74,7 @@ impl Bot {
             let chunk = discord::chunk_message(rest);
             let nonce = nonce(&format!("{id}-{index}"));
             let post=self.once(&format!("reply-{nonce}"),self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),json!({"content":chunk,"allowed_mentions":{"parse":[]},"nonce":nonce,"enforce_nonce":true}))).await?;
-            self.record(s(&post, "id"), ch, "samebot", chunk).await?;
+            self.record_message(ch, &post).await?;
             rest = rest[chunk.len()..].trim_start();
             index += 1;
         }
