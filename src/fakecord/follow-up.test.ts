@@ -26,12 +26,28 @@ it("answers a second follow-up but stays out of replies to another human", async
     server.say("general", "alice", "> can you send this?");
 
     server.setDecisions({ should_respond: 0.55 });
-    server.say("general", "alice", "more formal please");
-    await expect.poll(answers).toBe(3);
-    await expect.poll(scores).toBe(3);
-    server.setDecisions({ should_respond: 0.99 });
-    server.say("general", "bob", "could you clarify?", [], initial.id);
-    server.say("general", "alice", "yes, can you see it?");
+    // People can respond to a visible post before Discord returns its receipt.
+    // The resulting history must use Discord time for both people and the bot.
+    const route = server.rest.match("POST", "/channels/123/messages")!.route;
+    const send = route.handler;
+    let release!: () => void;
+    const receipt = new Promise<void>((resolve) => { release = resolve; });
+    route.handler = async (...args) => {
+      const post = await send(...args);
+      await receipt;
+      return post;
+    };
+    try {
+      server.say("general", "alice", "more formal please");
+      await expect.poll(answers).toBe(3);
+      await expect.poll(scores).toBe(3);
+      server.setDecisions({ should_respond: 0.99 });
+      server.say("general", "bob", "could you clarify?", [], initial.id);
+      server.say("general", "alice", "yes, can you see it?");
+    } finally {
+      route.handler = send;
+      release();
+    }
 
     // The channel queue is serial. Drain preceding work before counting replies.
     server.say("general", "alice", "@samebot back to you");

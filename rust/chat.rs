@@ -50,13 +50,28 @@ impl Bot {
         self.run_chat(id, ch, &trigger, v).await
     }
     async fn run_chat(&self, id: &str, ch: &str, trigger: &str, v: &Value) -> Result<()> {
-        let future = self.turn(id, ch, trigger, v);
+        // Skip renewals while the initial typing request is still in flight.
+        let path = tokio::sync::Mutex::new(format!("/channels/{ch}/typing"));
+        let typing = || async {
+            if let Ok(path) = path.try_lock() {
+                let _ = self.discord.api(Method::POST, &path, Value::Null).await;
+            }
+        };
+        let period = Duration::from_secs(8);
+        let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let future = async {
+            // Finish typing before any tool or reply can clear the indicator.
+            let (initial, _) = tokio::join!(self.begin(id, ch, trigger, v), typing());
+            let (items, prev) = initial?;
+            self.turn(id, ch, v, items, prev).await
+        };
         tokio::pin!(future);
-        let mut timer = tokio::time::interval(Duration::from_secs(8));
         let result = loop {
             tokio::select! {
-            result=&mut future=>break result,
-            _=timer.tick()=>{let _=self.discord.api(Method::POST,&format!("/channels/{ch}/typing"),Value::Null).await;}
+                biased;
+                result = &mut future => break result,
+                _ = timer.tick() => typing().await,
             }
         };
         match result {
@@ -74,28 +89,63 @@ impl Bot {
             let chunk = discord::chunk_message(rest);
             let nonce = nonce(&format!("{id}-{index}"));
             let post=self.once(&format!("reply-{nonce}"),self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),json!({"content":chunk,"allowed_mentions":{"parse":[]},"nonce":nonce,"enforce_nonce":true}))).await?;
-            self.record(s(&post, "id"), ch, "samebot", chunk).await?;
+            self.record_message(ch, &post).await?;
             rest = rest[chunk.len()..].trim_start();
             index += 1;
         }
         Ok(())
     }
-    async fn turn(&self, id: &str, ch: &str, trigger: &str, v: &Value) -> Result<String> {
-        let saved: Option<Value> =
-            sqlx::query_scalar("select items from samebot.turns where id=$1")
-                .bind(id)
-                .fetch_optional(&self.db)
-                .await?;
-        let fresh = saved.is_none();
-        let mut items: Vec<Value> = match saved {
-            Some(v) => serde_json::from_value(v)?,
-            None => self.context(ch, id, trigger, v).await?,
-        };
-        if fresh && let Some(pr) = self.review_pr(ch).await? {
+    async fn begin(
+        &self,
+        id: &str,
+        ch: &str,
+        trigger: &str,
+        v: &Value,
+    ) -> Result<(Vec<Value>, Option<String>)> {
+        let preparing = std::time::Instant::now();
+        // While running, the event's updated timestamp is its claim time.
+        let (saved, queue_ms): (Option<Value>, i64) = sqlx::query_as(
+            "select (select items from samebot.turns where id=$1),
+                    round(1000*extract(epoch from updated-created))::bigint
+             from samebot.events where id=$1",
+        )
+        .bind(id)
+        .fetch_one(&self.db)
+        .await?;
+        if let Some(saved) = saved {
+            return Ok((serde_json::from_value(saved)?, None));
+        }
+        let (mut items, review, computer) = tokio::try_join!(
+            self.context(ch, id, trigger, v),
+            self.review_pr(ch),
+            self.computer(ch)
+        )?;
+        if let Some(pr) = review {
             items.insert(1,json!({"role":"developer","content":format!("This is the review thread for PR #{pr}. For requested changes, use start_fix with the feedback and issue=null to revise this PR in place. Do not file a new issue. For a question about capabilities explain how to request revisions.")}));
         }
-        let mut prev: Option<String> = None;
-        for step in 0..9 {
+
+        let age = s(v, "timestamp")
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .ok()
+            .map(|sent| (chrono::Utc::now() - sent).num_milliseconds());
+        log(
+            30,
+            "chat prepared",
+            json!({"id":id,"age_ms":age,"queue_ms":queue_ms,"prepare_ms":preparing.elapsed().as_millis()}),
+        );
+        let response = self.submit(id, ch, v, &mut items, None, computer).await?;
+        Ok((items, Some(response)))
+    }
+    async fn turn(
+        &self,
+        id: &str,
+        ch: &str,
+        v: &Value,
+        mut items: Vec<Value>,
+        mut prev: Option<String>,
+    ) -> Result<String> {
+        let used = usize::from(prev.is_some());
+        for step in used..=8 {
             let start = items.len();
             let mut calls = vec![];
             for item in items
@@ -107,7 +157,9 @@ impl Bot {
                     calls.push(item.clone())
                 }
             }
-            if calls.is_empty() && items.last().is_some_and(|i| i["role"] == "assistant") {
+            if calls.is_empty()
+                && (prev.is_some() || items.last().is_some_and(|i| i["role"] == "assistant"))
+            {
                 return self.answer(ch, id, &items).await;
             }
             for call in calls.iter().rev() {
@@ -137,36 +189,51 @@ impl Bot {
                 items.push(json!({"type":"function_call_output","call_id":call["call_id"],"output":output}));
             }
             ensure!(step < 8, "turn limit");
-            let mut tools =
-                crate::tools::definitions(ch == self.home, self.is_owner(s(&v["author"], "id")));
-            tools.as_array_mut().unwrap().push(self.computer(ch).await?);
-            let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":tools});
-            let r = self
-                .response(
-                    ch,
+            let continuation = prev.as_deref().map(|p| (p, start));
+            prev = Some(
+                self.submit(
                     id,
-                    req,
-                    prev.as_ref().map(|p| (p.as_str(), &items[start..])),
+                    ch,
+                    v,
+                    &mut items,
+                    continuation,
+                    self.computer(ch).await?,
                 )
-                .await?;
-            let output = r["output"].as_array().context("missing output")?;
-            if let Some(container) = output
-                .iter()
-                .rev()
-                .find(|v| v["type"] == "code_interpreter_call")
-                .and_then(|v| v["container_id"].as_str())
-            {
-                sqlx::query("insert into samebot.computers(channel,container) values($1,$2) on conflict(channel) do update set container=$2,used=now()")
-                    .bind(ch).bind(container).execute(&self.db).await?;
-            }
-            items.extend(output.clone());
-            sqlx::query("insert into samebot.turns values($1,$2) on conflict(id) do update set items=excluded.items").bind(id).bind(json!(items)).execute(&self.db).await?;
-            if !output.iter().any(|i| i["type"] == "function_call") {
-                return self.answer(ch, id, &items).await;
-            }
-            prev = Some(s(&r, "id").into());
+                .await?,
+            );
         }
         anyhow::bail!("turn limit")
+    }
+
+    async fn submit(
+        &self,
+        id: &str,
+        ch: &str,
+        v: &Value,
+        items: &mut Vec<Value>,
+        prev: Option<(&str, usize)>,
+        computer: Value,
+    ) -> Result<String> {
+        let mut tools =
+            crate::tools::definitions(ch == self.home, self.is_owner(s(&v["author"], "id")));
+        tools.as_array_mut().unwrap().push(computer);
+        let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":tools});
+        let r = self
+            .response(ch, id, req, prev.map(|(p, start)| (p, &items[start..])))
+            .await?;
+        let output = r["output"].as_array().context("missing output")?;
+        if let Some(container) = output
+            .iter()
+            .rev()
+            .find(|v| v["type"] == "code_interpreter_call")
+            .and_then(|v| v["container_id"].as_str())
+        {
+            sqlx::query("insert into samebot.computers(channel,container) values($1,$2) on conflict(channel) do update set container=$2,used=now()")
+                    .bind(ch).bind(container).execute(&self.db).await?;
+        }
+        items.extend(output.clone());
+        sqlx::query("insert into samebot.turns values($1,$2) on conflict(id) do update set items=excluded.items").bind(id).bind(json!(items)).execute(&self.db).await?;
+        Ok(s(&r, "id").to_owned())
     }
 }
 

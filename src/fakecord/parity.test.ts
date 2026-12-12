@@ -273,3 +273,40 @@ it("consolidates a busy day, protects concurrent edits and puts core notes befor
     await server.stop();
   }
 }, 30000);
+
+it("keeps the full 50-message history and ranks competing speaker notes across one backfill", async () => {
+  const server = new Fakecord({ brainScript: { replies: [{ steps: [{ say: "ok" }] }] } });
+  await server.start();
+  await server.startDb();
+  const db = new Client({ connectionString: server.db!.url });
+  await db.connect();
+  const older = Array.from({ length: 50 }, (_, i) => server.say("museum", i === 49 ? "bob" : "cara", "row " + i));
+  for (const m of older) m.timestamp = "2025-03-10T12:00:00.000Z";
+  const child = startBot(server, { brain: "scripted" });
+  try {
+    await server.gateway.ready;
+    // Fakecord embeds the query on the first axis. The older card should win on distance.
+    const vector = (a: number) => JSON.stringify([a, 1 - a, ...Array(510).fill(0)]);
+    await db.query(
+      `insert into samebot.notes(channel,name,body,source,embedding,updated) values
+      ($1,'/people/alice.md','old match','legacy',$2,now()-interval '1 day'),
+      ($1,'projects/art.md','newer miss','ALICE',$3,now()),
+      ($1,'people/cara.md','third speaker','legacy',NULL,now()),
+      ('other','people/bob.md','wrong scope','bob',NULL,now())`,
+      [older[0]!.channel_id, vector(1), vector(0)],
+    );
+    const trigger = server.say("museum", "alice", "samebot next");
+    await until(() => server.read("museum").some((m) => m.content === "ok"));
+    const request = server.trace.events.find((e) => e.kind === "brain.request")!;
+    const history = (request.context as string[]).at(-2)!;
+    expect([...history.matchAll(/row (\d+)/g)].map((m) => m[1])).toEqual(older.map((_, i) => String(i)));
+    expect(history).not.toContain(trigger.id);
+    expect(request.text).toContain("- alice: old match\n- cara: third speaker\n- alice: newer miss");
+    expect(request.text).not.toContain("wrong scope");
+    expect(server.unknownRoutes).toEqual([]);
+  } finally {
+    await stopBot(child);
+    await db.end();
+    await server.stop();
+  }
+}, 30000);

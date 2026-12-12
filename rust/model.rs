@@ -201,15 +201,20 @@ impl Bot {
         body["model"] = json!(model);
         body["store"] = json!(false);
         body["prompt_cache_options"] = json!({"mode":"explicit","ttl":"30m"});
+        let start = std::time::Instant::now();
         self.check_budget().await?;
+        let request = std::time::Instant::now();
         let r = self.model.generate(lane, body, prev).await?;
+        let received = std::time::Instant::now();
         let cost = dollars(&r["usage"]);
         sqlx::query("insert into samebot.usage(id,channel,model,tokens,usd) values($1,$2,$3,$4,$5) on conflict do nothing")
  .bind(s(&r,"id")).bind(channel).bind(model).bind(&r["usage"]).bind(cost).execute(&self.db).await?;
         log(
             30,
             "model usage",
-            json!({"channel":channel,"cost":cost,"usage":r["usage"]}),
+            json!({"channel":channel,"cost":cost,"usage":r["usage"],"id":lane,
+                "budget_ms":(request-start).as_millis(),"model_ms":(received-request).as_millis(),
+                "usage_write_ms":received.elapsed().as_millis()}),
         );
         Ok(r)
     }

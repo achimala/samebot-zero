@@ -10,6 +10,16 @@ pub struct Channel {
     pub parent: Option<String>,
 }
 
+#[derive(serde::Serialize)]
+struct MessageRow<'a> {
+    id: &'a str,
+    author: &'a str,
+    body: String,
+    created: Option<&'a str>,
+    images: Value,
+    reply: String,
+}
+
 pub fn regular(v: &Value) -> bool {
     matches!(v["type"].as_u64().unwrap_or(0), 0 | 19 | 20 | 23)
 }
@@ -140,7 +150,7 @@ impl Bot {
             v["referenced_message"] = m;
         }
     }
-    pub async fn record_message(&self, ch: &str, v: &Value) -> Result<String> {
+    async fn message_row<'a>(&self, v: &'a Value) -> MessageRow<'a> {
         let id = s(v, "id");
         let who = if v["author"]["id"] == self.discord.id {
             "samebot"
@@ -188,11 +198,28 @@ impl Bot {
                 .filter_map(|a| a["url"].as_str())
                 .collect::<Vec<_>>()
         );
-        sqlx::query("insert into samebot.chat(id,channel,author,body,created,images,reply) values ($1,$2,$3,$4,coalesce($5::text::timestamptz,now()),$6,$7)
+        MessageRow {
+            id,
+            author: who,
+            body: text,
+            created: v["timestamp"].as_str(),
+            images,
+            reply,
+        }
+    }
+    async fn write_messages(&self, ch: &str, rows: &[MessageRow<'_>]) -> sqlx::Result<()> {
+        sqlx::query("insert into samebot.chat(id,channel,author,body,created,images,reply)
+            select m->>'id',$1,m->>'author',m->>'body',coalesce((m->>'created')::timestamptz,now()),m->'images',m->>'reply'
+            from jsonb_array_elements($2) with ordinality as page(m,position) order by position
             on conflict (id) do update set images=excluded.images,reply=excluded.reply
             where samebot.chat.channel=excluded.channel and (samebot.chat.images,samebot.chat.reply) is distinct from (excluded.images,excluded.reply)")
-            .bind(id).bind(ch).bind(who).bind(&text).bind(v["timestamp"].as_str()).bind(&images).bind(&reply).execute(&self.db).await?;
-        Ok(line(id, who, &text, 0., &reply, &images))
+            .bind(ch).bind(sqlx::types::Json(rows)).execute(&self.db).await?;
+        Ok(())
+    }
+    pub async fn record_message(&self, ch: &str, v: &Value) -> Result<String> {
+        let m = self.message_row(v).await;
+        self.write_messages(ch, std::slice::from_ref(&m)).await?;
+        Ok(line(m.id, m.author, &m.body, 0., &m.reply, &m.images))
     }
 
     pub async fn channel_info(&self, ch: &str) -> Channel {
@@ -300,7 +327,7 @@ impl Bot {
         } else {
             format!("limit=50&before={before}")
         };
-        let recent = self
+        let mut recent = self
             .discord
             .api(
                 Method::GET,
@@ -308,8 +335,8 @@ impl Bot {
                 Value::Null,
             )
             .await?;
-        let mut ids = Vec::new();
-        for m in recent.as_array().into_iter().flatten().rev() {
+        let mut rows = Vec::new();
+        for m in recent.as_array_mut().into_iter().flatten().rev() {
             if !regular(m)
                 || m.to_string().contains("sk-ant-")
                 || m["author"]["bot"] == true
@@ -319,12 +346,22 @@ impl Bot {
             {
                 continue;
             }
-            let mut message = m.clone();
-            self.fill_reply(ch, &mut message).await;
-            self.record_message(ch, &message).await?;
-            ids.push(s(m, "id").to_owned());
+            self.fill_reply(ch, m).await;
+            rows.push(self.message_row(m).await);
         }
-        Ok(ids)
+        if !rows.is_empty()
+            && let Err(error) = self.write_messages(ch, &rows).await
+        {
+            if rows.len() == 1 || error.as_database_error().is_none() {
+                return Err(error.into());
+            }
+            // A malformed row rolls back the whole batch. Keep the original
+            // oldest-first behavior, saving the good prefix before failing.
+            for row in &rows {
+                self.write_messages(ch, std::slice::from_ref(row)).await?;
+            }
+        }
+        Ok(rows.into_iter().map(|r| r.id.to_owned()).collect())
     }
 }
 #[cfg(test)]
