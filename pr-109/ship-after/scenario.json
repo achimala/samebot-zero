@@ -1,0 +1,87 @@
+{
+  "name": "Reviewed fix through a deploy",
+  "description": "Scripted fakecord, GitHub and coding session, using the real Rust worker. The two tiny uploaded MP4s are synthetic fixture files. No production changes.",
+  "as": "anshu",
+  "channel": "general",
+  "brain": {
+    "replies": [
+      {
+        "steps": [
+          {
+            "tool": "start_fix",
+            "input": {
+              "task": "example",
+              "issue": null
+            }
+          },
+          {
+            "say": "working on it"
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "say": "samebot, implement the example"
+    },
+    {
+      "waitIdle": {
+        "quiet": 1600,
+        "timeout": 10000
+      }
+    },
+    {
+      "expect": {
+        "message": {
+          "channel": "fix: example",
+          "contains": "/pull/101"
+        }
+      }
+    },
+    {
+      "checks": "pending",
+      "pr": 101
+    },
+    {
+      "click": "selffix:merge:101",
+      "channel": "fix: example"
+    },
+    {
+      "wait": 1250
+    },
+    {
+      "expect": {
+        "message": {
+          "channel": "fix: example",
+          "contains": "waiting for passing CI"
+        }
+      }
+    },
+    {
+      "checks": "success",
+      "pr": 101
+    },
+    {
+      "click": "selffix:merge:101",
+      "channel": "fix: example"
+    },
+    {
+      "wait": 1300
+    },
+    {
+      "expect": {
+        "message": {
+          "channel": "fix: example",
+          "contains": "merged #101"
+        }
+      }
+    },
+    {
+      "restart": "deploy"
+    },
+    {
+      "wait": 1000
+    }
+  ]
+}

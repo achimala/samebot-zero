@@ -1,0 +1,11 @@
+{
+  "name": "Scrapbook and morning art",
+  "description": "Synthetic conversation and saved memory. The timer events are inserted into the local queue. The Rust worker calls live OpenAI and its Gemini requests are forwarded to Google. No Discord or production data. Rendering accelerates long waits. The replay identifies images from their bytes. The baseline omitted MIME types. The restored daily image was captured before correcting its inherited PNG filename to match JPEG output.",
+  "steps": [
+    "alice the museum has a new security guard",
+    "bob they hired a tiny duck in a blue uniform to guard exactly one slice of bread",
+    "alice he's already eaten the evidence",
+    "Idle timer",
+    "Morning timer"
+  ]
+}

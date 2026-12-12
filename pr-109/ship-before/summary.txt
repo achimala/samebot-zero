@@ -1,0 +1,13 @@
+scenario Reviewed fix through a deploy: 10.77s, 1 user messages, 7 samebot messages, 1 typing requests
+samebot message 1 at 3.12s "working on it": typing visible 0.00s after it ✓
+samebot message 2 at 3.52s "**Before** · Fakecord": typing visible 0.00s after it ✓
+samebot message 3 at 3.53s "**After** · Fakecord": typing visible 0.00s after it ✓
+samebot message 4 at 3.53s "https://github.com/achimala/samebot-zero/pull/101": typing visible 0.00s after it ✓
+samebot message 5 at 5.19s "": typing visible 0.00s after it ✓
+samebot message 6 at 6.44s "": typing visible 0.00s after it ✓
+samebot message 7 at 6.45s "merged #101": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 7 messages
+✓ expect {"message":{"channel":"fix: example","contains":"/pull/101"}} (found 1581148677026611225: https://github.com/achimala/samebot-zero/pull/101)
+✓ expect {"message":{"channel":"fix: example","contains":"waiting for passing CI"}} (found 1581148683972378652: waiting for passing CI on this revision)
+✓ expect {"message":{"channel":"fix: example","contains":"merged #101"}} (found 1581148689244618784: merged #101)

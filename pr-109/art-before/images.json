@@ -1,0 +1,40 @@
+[
+  {
+    "generation_config": {
+      "thinking_level": "minimal"
+    },
+    "input": [
+      {
+        "text": "Illustrate this group chat quote as a funny comic, without text: alice: he's already eaten the evidence",
+        "type": "text"
+      }
+    ],
+    "model": "gemini-nano-banana-3",
+    "response_format": {
+      "aspect_ratio": "1:1",
+      "background": "opaque",
+      "image_size": "1K",
+      "mime_type": "image/jpeg",
+      "type": "image"
+    }
+  },
+  {
+    "generation_config": {
+      "thinking_level": "minimal"
+    },
+    "input": [
+      {
+        "text": "\nA tiny, round duck in a blue museum security uniform and oversized peaked cap stands proudly beside an empty glass display case labeled “ONE SLICE OF BREAD.” Suspicious crumbs cover his beak and uniform. Warm morning sunlight streams through grand museum windows. Deadpan expression, whimsical storybook illustration, cozy colors, perfect meme composition.",
+        "type": "text"
+      }
+    ],
+    "model": "gemini-nano-banana-3",
+    "response_format": {
+      "aspect_ratio": "1:1",
+      "background": "opaque",
+      "image_size": "1K",
+      "mime_type": "image/jpeg",
+      "type": "image"
+    }
+  }
+]

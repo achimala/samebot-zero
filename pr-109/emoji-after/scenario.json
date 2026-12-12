@@ -1,0 +1,12 @@
+{
+  "name": "Contextual emoji preview and reroll",
+  "description": "Real Rust binary with synthetic Discord, scripted model, FFmpeg test pattern in place of generated media. The replay shows Discord messages, not the modal overlay.",
+  "steps": [
+    "Alice says It is raining",
+    "Bob says And I forgot my umbrella",
+    "Alice reacts with 🤖",
+    "Click Reroll",
+    "Edit Previous to Add a yellow umbrella if a modal appears",
+    "Click Save on the current preview"
+  ]
+}

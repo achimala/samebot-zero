@@ -1,0 +1,40 @@
+[
+  {
+    "generation_config": {
+      "thinking_level": "high"
+    },
+    "input": [
+      {
+        "text": "Whimsical storybook illustration of a tiny yellow duck in a crisp blue museum security uniform and oversized peaked cap, standing beside an empty velvet-lined display case labeled “One Slice of Bread.” Golden breadcrumbs cling to his beak and scatter across his uniform. He stares straight ahead with an exaggeratedly innocent expression, standing stiffly at attention. Soft museum spotlight, warm muted colors, dry visual humor, clear focus on the guilty little guard.",
+        "type": "text"
+      }
+    ],
+    "model": "gemini-nano-banana-3",
+    "response_format": {
+      "aspect_ratio": "16:9",
+      "background": "opaque",
+      "image_size": "2K",
+      "mime_type": "image/jpeg",
+      "type": "image"
+    }
+  },
+  {
+    "generation_config": {
+      "thinking_level": "high"
+    },
+    "input": [
+      {
+        "text": "A single-panel meme in a charming, deadpan storybook illustration style. Inside a grand, softly lit museum, a tiny yellow duck wearing a perfectly tailored navy-blue security uniform and peaked cap stands stiffly beside an empty velvet exhibition pedestal. A little brass plaque reads “ONE SLICE OF BREAD.” The duck has conspicuous breadcrumbs all over his beak and uniform, a suspiciously full belly, and an intensely innocent expression as he looks straight at the viewer. A few crumbs remain on the pedestal beneath an open glass display case. Dramatic museum spotlight, warm muted colors, centered composition, expressive comic timing. Bold white meme text with a black outline across the top reads “FIRST DAY ON THE JOB”. No other text besides the plaque and headline.",
+        "type": "text"
+      }
+    ],
+    "model": "gemini-nano-banana-3",
+    "response_format": {
+      "aspect_ratio": "1:1",
+      "background": "opaque",
+      "image_size": "2K",
+      "mime_type": "image/jpeg",
+      "type": "image"
+    }
+  }
+]

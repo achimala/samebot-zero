@@ -1,0 +1,17 @@
+scenario Reviewed fix through a deploy: 10.37s, 1 user messages, 9 samebot messages, 1 typing requests
+samebot message 1 at 2.66s "working on it": typing visible 0.00s after it ✓
+samebot message 2 at 2.84s "started the coding session. i'll post the recordin": typing visible 0.00s after it ✓
+samebot message 3 at 3.07s "**Before** · Fakecord": typing visible 0.00s after it ✓
+samebot message 4 at 3.08s "**After** · Fakecord": typing visible 0.00s after it ✓
+samebot message 5 at 3.08s "**sample fix** · [#101](<https://github.com/achima": typing visible 0.00s after it ✓
+samebot message 6 at 4.76s "": typing visible 0.00s after it ✓
+samebot message 7 at 6.01s "": typing visible 0.00s after it ✓
+samebot message 8 at 6.02s "anshu merged #101 as `2d27592` (checks: 1 passed).": typing visible 0.00s after it ✓
+samebot message 9 at 8.35s "back on `2d27592` with #101. if it's worse, revert": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 9 messages
+✓ expect {"message":{"channel":"fix: example","contains":"/pull/101"}} (found 1581150340831510554: **sample fix** · [#101](<https://github.com/achimala/samebot-zero/pull/101>)
+tes)
+✓ expect {"message":{"channel":"fix: example","contains":"waiting for passing CI"}} (found 1581150347886329885: waiting for passing CI on this revision. its checks are still running.
+-# ci: in)
+✓ expect {"message":{"channel":"fix: example","contains":"merged #101"}} (found 1581150353166958625: anshu merged #101 as `2d27592` (checks: 1 passed). render is deploying it; i'll )

@@ -1,0 +1,7 @@
+scenario Contextual emoji preview and reroll: 8.20s, 2 user messages, 4 samebot messages, 0 typing requests
+samebot message 1 at 5.19s "[samebot.png]": typing visible 0.00s after it ✓
+samebot message 2 at 6.17s "": typing visible 0.00s after it ✓
+samebot message 3 at 6.20s "[samebot.png]": typing visible 0.00s after it ✓
+samebot message 4 at 7.18s "": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 4 messages
