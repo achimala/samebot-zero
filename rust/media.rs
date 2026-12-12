@@ -371,7 +371,10 @@ impl Bot {
                 !url.is_empty() && !prompt.is_empty(),
                 "missing image or prompt"
             );
-            self.draw(ch, actor, &request("img", prompt), url).await?;
+            // The modal is private. Chat edits already have a visible request.
+            let mut edit = request("img", prompt);
+            edit["caption"] = json!(prompt);
+            self.draw(ch, actor, &edit, url).await?;
             return Ok("posted the edit".into());
         }
         if button.starts_with("emoji:") {
