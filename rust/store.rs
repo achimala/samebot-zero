@@ -115,7 +115,7 @@ impl Bot {
             tokio::select! {
                 _=self.queued.notified()=>{},
                 Some(done)=tasks.join_next(), if !tasks.is_empty()=>done??,
-                _=tokio::time::sleep(Duration::from_secs(30))=>{}
+                _=tokio::time::sleep(Duration::from_millis(if self.test {200} else {5000}))=>{}
             }
         }
     }

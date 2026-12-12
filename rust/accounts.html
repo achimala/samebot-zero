@@ -1,79 +1,124 @@
 <!doctype html>
 <html lang="en">
-  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Coding account · Samebot</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{title}} · Samebot</title>
   <style>
     * {
       box-sizing: border-box;
     }
     body {
-      font: 16px/1.5 system-ui;
-      background: #14161b;
-      color: #f6f7fa;
       margin: 0;
+      color: #262422;
+      background: #faf9f6;
+      font:
+        16px/1.5 system-ui,
+        sans-serif;
     }
     main {
-      max-width: 520px;
-      margin: 2vh auto;
-      padding: 24px;
+      max-width: 30rem;
+      margin: clamp(32px, 10vh, 110px) auto;
+      padding: 0 24px;
     }
-    small,
-    p {
-      color: #bcc3cf;
-    }
-    small {
+    header {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 14px;
+      color: #65605b;
       overflow-wrap: anywhere;
     }
+    strong {
+      color: #262422;
+      letter-spacing: -0.03em;
+    }
     h1 {
-      letter-spacing: -0.04em;
-      margin: 8px 0;
+      font:
+        normal clamp(35px, 9vw, 44px) / 1.1 Georgia,
+        serif;
+      letter-spacing: -0.045em;
+      margin: 44px 0 12px;
+    }
+    p {
+      margin: 0;
+      color: #5c5852;
     }
     form {
-      background: #21252d;
-      padding: 22px;
-      border: 1px solid #353b47;
-      border-radius: 16px;
-      margin-top: 20px;
+      margin-top: 32px;
     }
-    label {
-      display: block;
+    label,
+    summary {
+      font-size: 14px;
       font-weight: 600;
-      margin-top: 14px;
+    }
+    a {
+      color: #934223;
+      text-underline-offset: 3px;
     }
     input,
     button {
-      display: block;
-      width: 100%;
-      padding: 12px;
-      border-radius: 8px;
-      border: 1px solid #49505d;
       font: inherit;
-      background: #15181f;
+      border-radius: 6px;
+      padding: 12px;
+      width: 100%;
+    }
+    input {
       color: inherit;
-      margin: 6px 0;
+      background: white;
+      border: 1px solid #b5b0a9;
+      margin: 7px 0 6px;
+      font-size: 16px;
+    }
+    button,
+    summary {
+      cursor: pointer;
+    }
+    :focus-visible {
+      outline: 2px solid #994625;
+      outline-offset: 3px;
     }
     button {
-      cursor: pointer;
-      font-weight: 650;
-      background: #63e6c7;
-      color: #092721;
+      font-weight: 600;
+      background: #272522;
+      color: white;
       border: 0;
+    }
+    button:hover {
+      background: #48443e;
     }
     button[value="disconnect"] {
       background: none;
-      color: #ffab9e;
-    }
-    p {
+      color: #923920;
       font-size: 14px;
+      margin-top: 8px;
     }
-    a {
-      color: #86f0d6;
+    details {
+      margin: 24px 0;
+      border-block: 1px solid #dedbd4;
+    }
+    summary {
+      padding: 15px 0;
+    }
+    section {
+      display: flex;
+      gap: 16px;
+    }
+    section label {
+      min-width: 0;
+    }
+    small,
+    form p {
+      font-size: 14px;
+      color: #65605b;
+    }
+    form p {
+      margin: 12px 0 18px;
     }
   </style>
   <main>
-    <small>SAMEBOT &nbsp; / &nbsp; DISCORD</small>
-    <h1>Coding account</h1>
-    Signed in as <strong>{{name}}</strong> <small>({{actor}})</small>
+    <header><strong>samebot</strong><span>Discord · @{{name}}</span></header>
+    <h1>{{title}}</h1>
+    <p>Use your Claude API credits for code changes. You’ll approve each run in Discord.</p>
     <form method="post" action="/account" autocomplete="off">
       <input type="hidden" name="csrf" value="{{csrf}}" />
       <label
@@ -82,42 +127,47 @@
           name="key"
           autocomplete="new-password"
           maxlength="512"
-          placeholder="sk-ant-api…"
+          placeholder="{{label}}"
+          {{required}}
       /></label>
-      <small>{{label}}</small>
-      <p>
-        Use a dedicated
-        <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer">Claude Console key</a>.
-        Samebot encrypts it and can decrypt it for jobs you approve. Never paste a login token.
-      </p>
-      <label
-        >Per job · USD<input
-          type="number"
-          name="job"
-          inputmode="decimal"
-          step="0.01"
-          min="0.01"
-          max="50"
-          value="{{job}}"
-          required
-      /></label>
-      <label
-        >Monthly · USD<input
-          type="number"
-          name="month"
-          inputmode="decimal"
-          step="0.01"
-          min="0.01"
-          max="500"
-          value="{{month}}"
-          required
-      /></label>
-      <p>
-        ${{used}} spent or reserved this UTC month. Each revision has its own budget. Anthropic can finish a request
-        over budget and can use purchased credits when included credits run out. Check your Console limits.
-      </p>
-      <p>Replacing or disconnecting stops future use. Submitted jobs can still run. Revoke old keys in Console.</p>
-      <button name="action" value="save">Save Claude account</button>
+      <small
+        ><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer"
+          >Create a dedicated key in Claude Console ↗</a
+        ></small
+      >
+      <details>
+        <summary>Advanced · Spending limits</summary>
+        <section>
+          <label
+            >Per run (USD)<input
+              type="number"
+              name="job"
+              inputmode="decimal"
+              step="0.01"
+              min="0.01"
+              max="50"
+              value="{{job}}"
+              required
+          /></label>
+          <label
+            >Monthly (USD)<input
+              type="number"
+              name="month"
+              inputmode="decimal"
+              step="0.01"
+              min="0.01"
+              max="500"
+              value="{{month}}"
+              required
+          /></label>
+        </section>
+        <p>
+          ${{used}} spent or reserved this month (UTC). Revisions count as separate runs. The final request can exceed a
+          limit.
+        </p>
+      </details>
+      <button name="action" value="save">{{button}}</button>
+      <p>Samebot encrypts your key. Claude may use paid credits when included credits run out.</p>
       {{disconnect}}
     </form>
   </main>

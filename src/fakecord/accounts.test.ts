@@ -25,8 +25,10 @@ it("links only the Discord sender and reserves Claude credits for one confirmed 
   let child = launch();
   const until = (f: () => boolean) => expect.poll(f, { timeout: 8000 }).toBe(true);
   const says = (ch: string, t: string) => server.read(ch).some((m) => m.author.bot && m.content.includes(t));
-  const form = async (name: string, identity = name) => {
-    const event = server.slash("general", name, "coding");
+  const form = async (name: string, identity = name, connect?: string) => {
+    const event = connect
+      ? server.click("general", name, "button:" + connect, connect)
+      : server.slash("general", name, "coding");
     const reply = () => server.read("general").find((m) => m.interaction_metadata?.id === event.id);
     await until(() => !!reply()?.content);
     expect(reply()?.ephemeral_to).toBe(server.discord.user(name).id);
@@ -68,6 +70,7 @@ it("links only the Discord sender and reserves Claude credits for one confirmed 
     const msg = server.say(ch, user, "Samebot " + text);
     const button = "coding:run:" + msg.id;
     return {
+      connect: "coding:connect:" + msg.id,
       ready: () => until(() => server.read(ch).some((m) => JSON.stringify(m.components).includes(button))),
       click: (who = user) => server.click(ch, who, "button:" + button, button),
     };
@@ -129,14 +132,22 @@ it("links only the Discord sender and reserves Claude credits for one confirmed 
     await stale.ready();
     expect((await (await form("bob")).save("", "disconnect")).status).toBe(200);
     stale.click();
-    await ask("general", "bob", "try without credits");
-    await until(() => says("general", "only the owner can start"));
+    const own = await ask("general", "bob", "another caption");
+    await until(() => says("general", "Connect Claude"));
+    server.click("general", "alice", "button:" + own.connect, own.connect);
+    await until(() => says("general", "Only the requester can use"));
+    await form("bob", "alice", own.connect);
+    const setup = await form("bob", "bob", own.connect);
+    const otherTab = await form("bob", "bob", own.connect);
+    expect(setup.html).toContain("<details>");
+    expect(setup.html).toContain('value="5.00"');
+    expect((await setup.save("sk-ant-api03-fixture-bob")).status).toBe(200);
+    expect((await otherTab.save("sk-ant-api03-fixture-alice")).status).toBe(400);
+    await own.ready();
+    expect(server.claudeRuns).toHaveLength(2);
     const lowered = await form("alice");
     expect(lowered.html).toContain("$0.44 spent");
     expect((await lowered.save("", "save", "0.90")).status).toBe(200);
-    expect((await (await form("bob")).save("sk-ant-api03-fixture-bob")).status).toBe(200);
-    const own = await ask("general", "bob", "another caption");
-    await own.ready();
     own.click();
     await until(() => says("fix: another caption", "/pull/102"));
     expect(server.claudeRuns.map((r) => r.user)).toEqual(["alice", "alice", "bob"]);

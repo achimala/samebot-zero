@@ -62,7 +62,10 @@ struct Bot {
 
 impl Bot {
     async fn process(&self, id: &str, channel: &str, kind: &str, v: Value) -> Result<()> {
-        if kind == "SCHEDULE" {
+        if kind == "CODING_LINKED" {
+            self.post_proposal(channel, s(&v, "actor"), &v["request"])
+                .await?;
+        } else if kind == "SCHEDULE" {
             self.scheduled(id, channel, &v).await?;
         } else if kind == "MESSAGE_CREATE" {
             if !self.handle_feedback(id, channel, &v).await? {
@@ -75,9 +78,13 @@ impl Bot {
             })
             .await?;
         } else if kind == "INTERACTION_CREATE" {
-            if v["data"]["custom_id"] == "coding:account" || v["data"]["name"] == "coding" {
+            let request = s(&v["data"], "custom_id").strip_prefix("coding:connect:");
+            if request.is_some()
+                || v["data"]["custom_id"] == "coding:account"
+                || v["data"]["name"] == "coding"
+            {
                 let link = self
-                    .invite(s(&v["member"]["user"], "id"))
+                    .invite(s(&v["member"]["user"], "id"), channel, request)
                     .await
                     .unwrap_or_else(|_| "Account setup unavailable.".into());
                 return self.discord.edit(&v, &link).await;

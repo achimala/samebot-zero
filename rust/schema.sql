@@ -46,11 +46,12 @@ create table if not exists public.samebot_runtime_locks (
     expires_at timestamptz not null, updated_at timestamptz not null default now()
 );
 
--- Link tickets hold only digests. Billing history outlives unlink/relink.
+-- Only digests of link secrets are stored. Billing history outlives unlink/relink.
 create table if not exists samebot.link_tickets (
  digest text primary key, actor text not null, phase text not null,
  expires timestamptz not null default now()+interval '10 minutes'
 );
+alter table samebot.link_tickets add column if not exists request jsonb;
 create table if not exists samebot.coding_accounts (
  actor text not null, provider text not null, credential bytea not null,
  version uuid not null default gen_random_uuid(), job_limit int not null check(job_limit between 1 and 5000),
