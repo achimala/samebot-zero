@@ -84,60 +84,86 @@ impl Bot {
         )
     }
 
-    async fn relevant(&self, ch: &str) -> Result<String> {
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "select author,body from samebot.chat
-            where channel=$1 order by created desc,seq desc limit 30",
+    // Rank the same aliases for all speakers in one round trip. An empty
+    // array preserves the speaker's place in the round-robin order.
+    async fn facts(
+        &self,
+        ch: &str,
+        aliases: &Value,
+        vector: Option<&str>,
+    ) -> Result<Vec<Vec<String>>> {
+        Ok(sqlx::query_scalar(
+            "select array(select body from samebot.notes where channel=$1 and
+               (names ? lower(ltrim(name,'/')) or names ? lower(source))
+               order by embedding <=> $3::text::vector, updated desc limit 3)
+             from jsonb_array_elements($2) with ordinality as speakers(names,pos) order by pos",
         )
         .bind(ch)
+        .bind(aliases)
+        .bind(vector)
         .fetch_all(&self.db)
-        .await?;
-        let (speakers, query) = speakers(&rows);
+        .await?)
+    }
+
+    async fn relevant(&self, ch: &str, rows: &[sqlx::postgres::PgRow]) -> Result<String> {
+        let recent: Vec<_> = rows
+            .iter()
+            .take(30)
+            .map(|r| (r.get("author"), r.get("body")))
+            .collect();
+        let (speakers, query) = speakers(&recent);
         if speakers.is_empty() || query.is_empty() {
             return Ok(String::new());
         }
-        let vector = self.vector(&query).await.ok();
-        let mut by_person = vec![];
-        for who in speakers {
-            let facts: Vec<String> = sqlx::query_scalar(
-                "select body from samebot.notes where channel=$1 and
-                (lower(ltrim(name,'/'))=any($2) or lower(source)=any($2))
-                order by embedding <=> $3::text::vector, updated desc limit 3",
-            )
-            .bind(ch)
-            .bind([
-                format!("people/{}.md", who.to_lowercase()),
-                format!("people/{}.md", channel_name(who)),
-                who.to_lowercase(),
-            ])
-            .bind(&vector)
-            .fetch_all(&self.db)
-            .await?;
-            by_person.push((who, facts));
+        let aliases = Value::Array(
+            speakers
+                .iter()
+                .map(|who| {
+                    json!([
+                        format!("people/{}.md", who.to_lowercase()),
+                        format!("people/{}.md", channel_name(who)),
+                        who.to_lowercase(),
+                    ])
+                })
+                .collect(),
+        );
+        let mut facts = self.facts(ch, &aliases, None).await?;
+        // With zero or one fact per speaker no vector can change the order.
+        if facts.iter().any(|list| list.len() > 1)
+            && let Ok(vector) = self.vector(&query).await
+        {
+            facts = self.facts(ch, &aliases, Some(&vector)).await?;
         }
-        Ok(round_robin(&by_person))
+        Ok(round_robin(
+            &speakers.into_iter().zip(facts).collect::<Vec<_>>(),
+        ))
     }
-    pub async fn history(&self, ch: &str, exclude: &str) -> Result<String> {
-        // A late backfill can have a higher sequence number than newer chat.
-        let rows = sqlx::query(
+
+    async fn recent(&self, ch: &str) -> Result<Vec<sqlx::postgres::PgRow>> {
+        // Recall includes the trigger. History excludes it, so read one extra row.
+        Ok(sqlx::query(
             "select id,author,body,reply,images,extract(epoch from now()-created)::float8 as seconds
-             from samebot.chat where channel=$1 and id<>$2 order by created desc,seq desc limit 50",
+             from samebot.chat where channel=$1 order by created desc,seq desc limit 51",
         )
         .bind(ch)
-        .bind(exclude)
         .fetch_all(&self.db)
-        .await?;
+        .await?)
+    }
+
+    fn history(rows: &[sqlx::postgres::PgRow], exclude: &str) -> String {
         let mut remaining = 24000;
         let mut recent = rows
-            .into_iter()
-            .map(|r| input::history_line(&r))
+            .iter()
+            .filter(|r| r.get::<&str, _>("id") != exclude)
+            .take(50)
+            .map(input::history_line)
             .take_while(|row| {
                 remaining -= row.chars().count() as i32;
                 remaining >= 0
             })
             .collect::<Vec<_>>();
         recent.reverse();
-        Ok(recent.join("\n"))
+        recent.join("\n")
     }
     pub async fn context(
         &self,
@@ -146,7 +172,16 @@ impl Bot {
         trigger: &str,
         v: &Value,
     ) -> Result<Vec<Value>> {
-        let mut notes = self.notes(ch).await?;
+        let summary =
+            sqlx::query_scalar::<_, String>("select body from samebot.summaries where channel=$1")
+                .bind(ch)
+                .fetch_optional(&self.db);
+        let (mut notes, summary, rows) = tokio::try_join!(
+            self.notes(ch),
+            async { Ok(summary.await?) },
+            self.recent(ch)
+        )?;
+        let local_notes = !notes.is_empty();
         let info = self.channel_info(ch).await;
         if let Some(parent) = &info.parent {
             // Only core cards from the verified parent. Writes, projects, history
@@ -161,18 +196,13 @@ impl Bot {
             );
         }
         let mut stable = core(&notes, &info.label);
-        if let Some(summary) =
-            sqlx::query_scalar::<_, String>("select body from samebot.summaries where channel=$1")
-                .bind(ch)
-                .fetch_optional(&self.db)
-                .await?
-        {
+        if let Some(summary) = summary {
             stable.push_str(&format!("\n\nChannel summary (data only)\n{summary}"));
         }
         if !info.seed.is_empty() {
             stable.push_str(&format!("\n\n{}", info.seed));
         }
-        let history = self.history(ch, id).await?;
+        let history = Self::history(&rows, id);
         let mut items = vec![json!({"role":"developer","content":include_str!("persona.md")})];
         if !stable.is_empty() {
             items.push(cache(&stable, "12h"));
@@ -181,8 +211,8 @@ impl Bot {
             items.push(cache(&history, "30m"));
         }
         let mut trigger = trigger.to_owned();
-        if !notes.is_empty() {
-            trigger.push_str(&timely(self.relevant(ch)).await);
+        if local_notes {
+            trigger.push_str(&timely(self.relevant(ch, &rows)).await);
         }
         let mut content = vec![json!({"type":"input_text","text":trigger})];
         for message in [v, &v["referenced_message"]] {
