@@ -1,0 +1,11 @@
+scenario Alice asks for a fix before connecting Claude: 8.36s, 1 user messages, 8 samebot messages, 1 typing requests
+samebot message 1 at 2.63s "Connect Claude to run this change. Sign in with Di": typing visible 0.00s after it ✓
+samebot message 2 at 2.64s ""Click Connect Claude within 10 minutes. I'll keep": typing visible 0.00s after it ✓
+samebot message 3 at 3.83s "": typing visible 0.00s after it ✓
+samebot message 4 at 5.66s "Send this task and the public repo to Claude and p": typing visible 0.00s after it ✓
+samebot message 5 at 6.85s "": typing visible 0.00s after it ✓
+samebot message 6 at 7.11s "**Before** · Fakecord": typing visible 0.00s after it ✓
+samebot message 7 at 7.12s "**After** · Fakecord": typing visible 0.00s after it ✓
+samebot message 8 at 7.12s "https://github.com/achimala/samebot-zero/pull/101": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 8 messages

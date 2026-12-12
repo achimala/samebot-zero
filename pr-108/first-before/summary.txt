@@ -1,0 +1,4 @@
+scenario Alice asks for a fix before connecting Claude: 4.07s, 1 user messages, 1 samebot messages, 1 typing requests
+samebot message 1 at 2.88s ""Without a linked account only the owner can start": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 1 messages

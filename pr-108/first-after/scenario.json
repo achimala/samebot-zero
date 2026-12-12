@@ -1,0 +1,9 @@
+{
+  "name": "Alice asks for a fix before connecting Claude",
+  "description": "Synthetic Discord, OAuth, GitHub and hosted sessions. Only click available buttons. Setup link omitted.",
+  "steps": [
+    "@samebot improve the image caption",
+    "Connect Claude and sign in as alice if offered",
+    "Run with my Claude credits if offered"
+  ]
+}
