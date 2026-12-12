@@ -1,0 +1,11 @@
+{
+  "name": "Reply during a delayed receipt",
+  "description": "Fakecord and scripted responses. Discord shows Samebot’s reply immediately but holds the HTTP receipt until Bob asks Alice a question and she replies. The scripted Jev score is 0.99 if the bot asks for one.",
+  "steps": [
+    "alice asks for a museum name",
+    "samebot answers",
+    "bob replies directly to alice",
+    "alice replies in the channel",
+    "release the first receipt"
+  ]
+}

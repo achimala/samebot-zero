@@ -1,0 +1,7 @@
+scenario First visible response: 10.86s, 1 user messages, 1 samebot messages, 1 typing requests (latency typing=600ms)
+samebot message 1 at 9.65s "the duck ate the evidence.": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 1 messages
+✓ expect {"message":{"from":"samebot","contains":"the duck ate the evidence."}} (found 1581159316935671829: the duck ate the evidence.)
+✓ expect {"botTyping":false} (bot typing: false)
+✓ expect {"typingAfterBotMessages":{"maxMs":0}} (max typing after a samebot message 0.00s, 0 of 1 lingering)

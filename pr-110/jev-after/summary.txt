@@ -1,0 +1,4 @@
+scenario Reply during a delayed receipt: 3.79s, 3 user messages, 1 samebot messages, 1 typing requests
+samebot message 1 at 2.67s "the bread gallery": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 1 messages

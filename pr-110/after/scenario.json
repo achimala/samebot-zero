@@ -1,0 +1,8 @@
+{
+"name":"First visible response",
+"description":"Synthetic Fakecord. Typing takes 600 ms, the scripted model takes 800 ms. Same input for both binaries. Check typing clears when the response arrives.",
+"latency":{"typing":600},
+"channel":"museum",
+"brain":{"replies":[{"steps":[{"delay":800},{"say":"the duck ate the evidence."}]}]},
+"steps":[{"say":"samebot who stole the bread?"},{"waitIdle":{"quiet":1100,"timeout":11000}},{"expect":{"message":{"from":"samebot","contains":"the duck ate the evidence."}}},{"expect":{"botTyping":false}},{"expect":{"typingAfterBotMessages":{"maxMs":0}}}]
+}
