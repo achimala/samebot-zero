@@ -46,7 +46,7 @@ impl Bot {
                 }
                 return self.say(id, ch, &answer).await;
             }
-            if self.participate(id, ch, text).await? {
+            if self.participate(id, ch, v).await? {
                 return self.run_chat(id, ch, &trigger, v).await;
             }
             return Ok(());
