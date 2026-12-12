@@ -1,0 +1,12 @@
+scenario Alice connects Claude and asks for a fix: 9.12s, 2 user messages, 9 samebot messages, 2 typing requests
+samebot message 1 at 3.21s "Manage your own coding account. Never paste a key ": typing visible 0.00s after it ✓
+samebot message 2 at 3.22s ""Posted a button. Click it to get a private setup ": typing visible 0.00s after it ✓
+samebot message 3 at 4.40s "": typing visible 0.00s after it ✓
+samebot message 4 at 6.40s "Send this task and the public repo to Claude and p": typing visible 0.00s after it ✓
+samebot message 5 at 6.40s ""Waiting for the requester to confirm the Claude r": typing visible 0.00s after it ✓
+samebot message 6 at 7.59s "": typing visible 0.00s after it ✓
+samebot message 7 at 7.91s "**Before** · Fakecord": typing visible 0.00s after it ✓
+samebot message 8 at 7.91s "**After** · Fakecord": typing visible 0.00s after it ✓
+samebot message 9 at 7.91s "https://github.com/achimala/samebot-zero/pull/101": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 9 messages

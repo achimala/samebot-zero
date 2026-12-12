@@ -1,0 +1,5 @@
+scenario Alice connects Claude and asks for a fix: 5.70s, 2 user messages, 2 samebot messages, 2 typing requests
+samebot message 1 at 3.31s "Tool failed or was interrupted. Do not retry autom": typing visible 0.00s after it ✓
+samebot message 2 at 4.51s ""only the owner can start a fix. no job was starte": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 2 messages
