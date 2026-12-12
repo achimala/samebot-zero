@@ -148,6 +148,11 @@ describe.sequential("Rust worker", () => {
     server.say("general", "anshu", "Samebot, would you implement the example?");
     const thread = "fix: example";
     await until(() => says(thread, "/pull/101"));
+    const uploads = server.read(thread).filter((m) => m.attachments.length);
+    expect(uploads.map((m) => [m.content, m.attachments[0]?.filename, m.attachments[0]?.content_type])).toEqual([
+      ["**Before** · Fakecord", "before.mp4", "video/mp4"],
+      ["**After** · Fakecord", "after.mp4", "video/mp4"],
+    ]);
     const pull = server.github.pulls.get(101)!;
     const original = pull.headSha;
     const reviews = () => server.read(thread).filter((m) => m.content.includes("/pull/101")).length;

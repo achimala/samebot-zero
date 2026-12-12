@@ -72,6 +72,11 @@ impl Discord {
         components: Value,
     ) -> Result<Value> {
         let part = reqwest::multipart::Part::bytes(data).file_name(name.to_string());
+        let part = if name.ends_with(".mp4") {
+            part.mime_str("video/mp4")?
+        } else {
+            part
+        };
         let mut payload =
             json!({"content":caption,"components":components,"allowed_mentions":{"parse":[]}});
         if !description.is_empty() {

@@ -242,19 +242,18 @@ impl Bot {
         let id: &str = row.get("id");
         let ch: &str = row.get("thread");
         let code = row.get::<Option<String>, _>("branch").is_some();
+        const OUTPUTS: [&str; 3] = ["before.mp4", "after.mp4", "change.json"];
         // Hosted artifacts can become visible a few seconds after the session goes idle.
         let path = format!("/{session}/artifacts");
         let mut files = self.agent_get(&path).await?;
         for _ in 0..if code { 6 } else { 2 } {
             let listed = files["data"].as_array().context("missing artifact list")?;
             let ready = if code {
-                ["before.html", "after.html", "change.json"]
-                    .iter()
-                    .all(|name| {
-                        listed
-                            .iter()
-                            .any(|item| s(item, "path") == format!("/workspace/outputs/{name}"))
-                    })
+                OUTPUTS.iter().all(|name| {
+                    listed
+                        .iter()
+                        .any(|item| s(item, "path") == format!("/workspace/outputs/{name}"))
+                })
             } else {
                 !listed.is_empty()
             };
@@ -264,13 +263,27 @@ impl Bot {
             tokio::time::sleep(Duration::from_millis(if self.test { 10 } else { 2000 })).await;
             files = self.agent_get(&path).await?;
         }
-        let mut evidence = std::collections::BTreeMap::new();
+        let listed = files["data"].as_array().context("missing artifact list")?;
+        let mut clips = Vec::new();
         let mut change = None;
-        for item in files["data"].as_array().into_iter().flatten().take(8) {
-            let name = s(item, "path").rsplit('/').next().unwrap_or("");
-            if code && !matches!(name, "change.json" | "before.html" | "after.html") {
-                continue;
-            }
+        let items = if code {
+            listed.as_slice()
+        } else {
+            &listed[..listed.len().min(8)]
+        };
+        for item in items {
+            let path = s(item, "path");
+            let name = if code {
+                let Some(name) = path.strip_prefix("/workspace/outputs/") else {
+                    continue;
+                };
+                if !OUTPUTS.contains(&name) {
+                    continue;
+                }
+                name
+            } else {
+                path.rsplit('/').next().unwrap_or("")
+            };
             let bytes = self
                 .agents(
                     Method::GET,
@@ -282,29 +295,44 @@ impl Bot {
                 .bytes()
                 .await?;
             ensure!(bytes.len() <= 8_000_000, "artifact too large");
-            if code && name == "change.json" {
+            if !code {
+                self.discord.file(ch, name, bytes.to_vec(), "").await?;
+            } else if name == "change.json" {
                 change = Some(serde_json::from_slice::<Value>(&bytes)?);
             } else {
-                let message = self.discord.file(ch, name, bytes.to_vec(), "").await?;
-                if code {
-                    evidence.insert(
-                        name,
-                        format!(
-                            "[{name}](https://discord.com/channels/{}/{ch}/{})",
-                            self.guild,
-                            s(&message, "id")
-                        ),
-                    );
-                }
+                ensure!(
+                    bytes.get(4..8) == Some(b"ftyp"),
+                    "expected an MP4 recording"
+                );
+                clips.push((name, bytes));
             }
         }
         if let Some(mut change) = change {
-            ensure!(evidence.len() == 2, "both fakecord recordings are required");
+            // Artifact listing order is arbitrary. Validate the pair before posting either.
+            let mut links = Vec::new();
+            let before = clips
+                .iter()
+                .find(|(name, _)| *name == "before.mp4")
+                .context("missing before clip")?;
+            let after = clips
+                .iter()
+                .find(|(name, _)| *name == "after.mp4")
+                .context("missing after clip")?;
+            for (label, (name, bytes)) in [("Before", before), ("After", after)] {
+                let message = self
+                    .discord
+                    .file(ch, name, bytes.to_vec(), &format!("**{label}** · Fakecord"))
+                    .await?;
+                links.push(format!(
+                    "[{label}](https://discord.com/channels/{}/{ch}/{})",
+                    self.guild,
+                    s(&message, "id")
+                ));
+            }
             change["summary"] = json!(format!(
-                "{}\n\nFakecord recordings in Discord · {} · {}",
+                "{}\n\nFakecord recordings in Discord · {}",
                 s(&change, "summary"),
-                evidence["before.html"],
-                evidence["after.html"]
+                links.join(" · ")
             ));
             let pull = self
                 .publish(id, row.get("sha"), row.get("pr"), &change)
