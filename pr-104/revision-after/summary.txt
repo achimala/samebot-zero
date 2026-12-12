@@ -1,0 +1,12 @@
+scenario Owner revises a bot PR in its thread: 9.93s, 2 user messages, 8 samebot messages, 2 typing requests
+samebot message 1 at 3.42s "requested {"status":"queued","thread":"15810986531": typing visible 0.00s after it ✓
+samebot message 2 at 3.81s "[before.html]": typing visible 0.00s after it ✓
+samebot message 3 at 3.81s "[after.html]": typing visible 0.00s after it ✓
+samebot message 4 at 3.82s "https://github.com/achimala/samebot-zero/pull/101": typing visible 0.00s after it ✓
+samebot message 5 at 6.72s "result {"revising_pr":101,"status":"queued"}": typing visible 0.00s after it ✓
+samebot message 6 at 7.08s "[before.html]": typing visible 0.00s after it ✓
+samebot message 7 at 7.08s "[after.html]": typing visible 0.00s after it ✓
+samebot message 8 at 7.08s "https://github.com/achimala/samebot-zero/pull/101": typing visible 0.00s after it ✓
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 8 messages
+✓ expect {"message":{"channel":"fix: example","contains":"/pull/101"}} (found 1581098654821777431: https://github.com/achimala/samebot-zero/pull/101)
