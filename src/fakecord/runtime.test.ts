@@ -74,6 +74,46 @@ describe.sequential("Rust worker", () => {
     expect(server.trace.events.some((e) => e.kind === "brain.request" && e.http)).toBe(true);
   });
 
+  it("recovers rejected requests once, including after a tool, without leaking errors", async () => {
+    const start = server.trace.events.length;
+    const events = () => server.trace.events.slice(start);
+    const error = { code: "unsupported_parameter", message: "hidden provider text" };
+    server.brain.setScript({
+      replies: [
+        { once: true, steps: [{ error }] },
+        { steps: [
+          { tool: "remember", input: { name: "fixture", text: "test" } },
+          { error: { ...error, param: "previous_response_id" } },
+          { say: "recovered" },
+        ] },
+      ],
+    });
+    server.say("rejection", "alice", "samebot remember this");
+    await until(() => says("rejection", "recovered"));
+    expect(events().filter(e => e.kind === "brain.request").map(e => e.http)).toEqual([false, true, false, true]);
+    expect(events().filter(e => e.kind === "reaction.add")).toHaveLength(0);
+    expect(events().filter(e => e.msg === "model usage")).toHaveLength(2);
+    expect(events().filter(e => e.msg === "model request rejected").map(e => e.data)).toMatchObject([
+      { transport: "websocket", code: error.code, param: null },
+      { transport: "websocket", code: error.code, param: "previous_response_id" },
+    ]);
+    expect(JSON.stringify(events().filter(e => e.kind === "bot.log"))).not.toContain(error.message);
+  });
+
+  it("stops after one HTTP rejection and keeps private provider text out of logs", async () => {
+    const start = server.trace.events.length;
+    const events = () => server.trace.events.slice(start);
+    const error = { code: "unsupported_parameter", param: "tools[0].type", message: "hidden provider text" };
+    server.brain.setScript({ replies: [{ steps: [{ error }] }] });
+    server.say("bad-request", "alice", "samebot hello");
+    await until(() => events().some(e => e.msg === "event failed"));
+    expect(events().filter(e => e.kind === "brain.request").map(e => e.http)).toEqual([false, true]);
+    expect(events().filter(e => e.kind === "reaction.add").map(e => e.emoji)).toEqual(["⚠️"]);
+    expect(events().find(e => e.msg === "model request rejected" && e.data &&
+      (e.data as { transport: string }).transport === "http")?.data).toMatchObject({ status: 400, param: error.param });
+    expect(JSON.stringify(events().filter(e => e.kind === "bot.log"))).not.toContain(error.message);
+  });
+
   it("uploads a reference from a slash command and includes it in a matching image request", async () => {
     const data = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",

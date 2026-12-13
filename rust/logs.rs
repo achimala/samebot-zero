@@ -57,6 +57,7 @@ fn diagnostic(row: &Value) -> Option<Value> {
             | "socket reset"
             | "lost socket, replaying full request over HTTP"
             | "model usage"
+            | "model request rejected"
             | "poll failed"
             | "job failed"
             | "job queue unavailable"
@@ -71,6 +72,10 @@ fn diagnostic(row: &Value) -> Option<Value> {
         .as_str()
         .unwrap_or_else(|| s(&record["err"], "message"));
     let reason = match error {
+        _ if msg == "model request rejected" && record["code"] == "unsupported_parameter" => {
+            let param = model::parameter(s(&record, "param")).unwrap_or("unknown");
+            Some(format!("unsupported_parameter {param}"))
+        }
         "" => None,
         "Missing Access"
         | "Discord rate limited"
@@ -264,6 +269,15 @@ fn excludes_private_data_and_arbitrary_errors() {
     ))
     .unwrap();
     assert_eq!(format_line(&entry), "t ERROR event failed");
+    let rejected = |param: &str| json!({"timestamp":"t","message":json!({"msg":"model request rejected","level":40,"code":"unsupported_parameter","param":param,"message":"private"}).to_string()});
+    assert_eq!(
+        format_line(&diagnostic(&rejected("tools[0].type")).unwrap()),
+        "t WARN model request rejected — unsupported_parameter tools[0].type"
+    );
+    assert_eq!(
+        format_line(&diagnostic(&rejected("input.secret")).unwrap()),
+        "t WARN model request rejected — unsupported_parameter unknown"
+    );
     assert_eq!(
         format_line(&diagnostic(&row("job failed", "Missing Access")).unwrap()),
         "t ERROR job failed — Missing Access"

@@ -531,7 +531,8 @@ export class Fakecord {
         this.trace.record("computer.download", { path });
         response.end("9876");
       } else if (path === "/v1/responses") {
-        json(response, 200, await this.brain.reply(JSON.parse(body.toString()), true));
+        const result = await this.brain.reply(JSON.parse(body.toString()), true);
+        json(response, result && "error" in result ? 400 : 200, result);
       } else if (path.startsWith("/github/")) {
         const method = request.method ?? "GET";
         const answer = this.github.handle(method, path.slice("/github".length), url.searchParams, body);
