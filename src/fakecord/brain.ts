@@ -8,6 +8,7 @@ type Step =
   | { delay: number }
   | { say: string }
   | { tool: string; input?: Record<string, unknown> }
+  | { error: { code: string; param?: string; message?: string } }
   | { disconnect: true };
 export interface BrainScript {
   replies?: Array<{ match?: string; instructions?: string; steps: Step[]; once?: boolean }>;
@@ -50,6 +51,10 @@ export class ScriptedBrain {
           const response = await this.reply(body, false);
           if (!response) {
             ws.terminate();
+            return;
+          }
+          if ("error" in response) {
+            ws.send(JSON.stringify({ type: "error", stream_id: body.stream_id, error: response.error }));
             return;
           }
           ws.send(JSON.stringify({ type: "response.completed", stream_id: body.stream_id, response }));
@@ -96,6 +101,7 @@ export class ScriptedBrain {
         const step = steps.shift();
         if (!step) break;
         if ("delay" in step) await sleep(step.delay);
+        if ("error" in step) return step;
         if ("disconnect" in step && !http) return null;
         if ("file" in step) {
           const container_id = "cntr_" + id;
