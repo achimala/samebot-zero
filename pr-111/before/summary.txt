@@ -1,0 +1,5 @@
+scenario Recover a rejected model request: 5.41s, 1 user messages, 0 samebot messages, 1 typing requests
+typing visible 0.00s after last message
+max typing after a samebot message: 0.00s; lingering after 0 of 0 messages
+✗ expect {"message":{"from":"samebot","contains":"the bread gallery"}} (no such message)
+samebot logged 1 errors, first: event failed

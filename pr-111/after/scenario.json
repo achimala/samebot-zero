@@ -1,0 +1,13 @@
+{
+  "name": "Recover a rejected model request",
+  "description": "Fakecord injects unsupported_parameter on the first Responses WebSocket call. The provider accepts a full HTTP request. The parameter is omitted because the old production log did not record it.",
+  "brain": {"replies":[
+    {"once":true,"steps":[{"delay":450},{"error":{"code":"unsupported_parameter"}}]},
+    {"steps":[{"delay":550},{"say":"the bread gallery"}]}
+  ]},
+  "steps":[
+    {"say":"samebot, name my museum of bread"},
+    {"wait":2200},
+    {"expect":{"message":{"from":"samebot","contains":"the bread gallery"}}}
+  ]
+}
