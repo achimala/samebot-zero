@@ -8,6 +8,74 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 
 type Answer = oneshot::Sender<Result<Value>>;
+
+// Provider messages can quote private input. Keep only paths from our request schema.
+pub fn parameter(path: &str) -> Option<&str> {
+    const FIELDS: &str = "model store stream stream_id previous_response_id input role content type
+        text instructions include reasoning encrypted_content max_output_tokens image_url detail
+        tools container name strict parameters description format schema prompt_cache_options
+        prompt_cache_breakpoint mode ttl";
+    let valid = |part: &str| {
+        (part.len() <= 3 && part.bytes().all(|b| b.is_ascii_digit()))
+            || FIELDS.split_ascii_whitespace().any(|field| field == part)
+    };
+    (!path.is_empty() && path.len() <= 128 && path.split(['.', '[', ']']).all(valid))
+        .then_some(path)
+}
+
+fn rejection(body: &Value, status: Option<u16>) -> (&str, Option<&str>) {
+    let err = if body["error"].is_object() {
+        &body["error"]
+    } else {
+        &body["response"]["error"]
+    };
+    let code = s(err, "code");
+    let code = if !code.is_empty()
+        && code.len() <= 64
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
+    {
+        code
+    } else {
+        "unknown"
+    };
+    let param = parameter(s(err, "param")).or_else(|| {
+        let msg = s(err, "message").strip_prefix("Unsupported parameter: '")?;
+        parameter(msg.split_once('\'')?.0)
+    });
+    let transport = if status.is_some() {
+        "http"
+    } else {
+        "websocket"
+    };
+    log(
+        40,
+        "model request rejected",
+        json!({"transport":transport,"status":status,"code":code,"param":param}),
+    );
+    (code, param)
+}
+
+// Drop only optional cache metadata, and only on the rejected request's replay.
+fn omit_cache_hints(request: &mut Value) {
+    let Some(body) = request.as_object_mut() else {
+        return;
+    };
+    body.remove("prompt_cache_options");
+    let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for item in items {
+        let Some(parts) = item.get_mut("content").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for part in parts.iter_mut().filter_map(Value::as_object_mut) {
+            part.remove("prompt_cache_breakpoint");
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Model {
     tx: mpsc::Sender<(Value, Answer)>,
@@ -129,16 +197,22 @@ impl Model {
                 if v["type"] == "response.completed" {
                     return Ok(v["response"].clone());
                 }
-                let code = s(&v["error"], "code");
-                ensure!(
-                    code == "previous_response_not_found"
-                        || code == "websocket_connection_limit_reached"
-                        || code == "previous_response_id_not_found",
-                    "model {} {} {}",
-                    v["type"],
-                    code,
-                    v["response"]["error"]["code"]
-                );
+                let (code, param) = rejection(&v, None);
+                match code {
+                    "previous_response_not_found"
+                    | "websocket_connection_limit_reached"
+                    | "previous_response_id_not_found" => {}
+                    "unsupported_parameter" if v["type"] == "error" => {
+                        if param.is_none_or(|p| p.contains("prompt_cache_")) {
+                            omit_cache_hints(&mut request);
+                        }
+                    }
+                    _ => anyhow::bail!(
+                        "model {} {code} param={}",
+                        v["type"],
+                        param.unwrap_or("unknown")
+                    ),
+                }
             }
             _ => log(
                 40,
@@ -147,15 +221,16 @@ impl Model {
             ),
         }
         request["stream"] = json!(false);
-        let r = self
-            .post("responses")
-            .json(&request)
-            .send()
-            .await?
-            .error_for_status()?
-            .json::<Value>()
-            .await?;
-        ensure!(r["status"] == "completed", "incomplete replay");
+        let response = self.post("responses").json(&request).send().await?;
+        let status = response.status();
+        let r = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() || r["status"] != "completed" {
+            let (code, param) = rejection(&r, Some(status.as_u16()));
+            anyhow::bail!(
+                "model HTTP {status} {code} param={}",
+                param.unwrap_or("unknown")
+            );
+        }
         Ok(r)
     }
 }
@@ -230,6 +305,50 @@ pub fn text(r: &Value) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+#[test]
+fn isolates_cache_hints_from_tool_replay() {
+    let original = json!({"store":false,"tools":[{"type":"web_search"}],"input":[
+        {"role":"developer","content":"keep this"},
+        {"role":"user","content":[{"type":"input_text","text":"hi"}]},
+        {"type":"function_call","arguments":"{}"},
+        {"type":"function_call_output","output":"done"}
+    ]});
+    let mut request = original.clone();
+    request["prompt_cache_options"] = json!({"mode":"explicit","ttl":"30m"});
+    request["input"][1]["content"][0]["prompt_cache_breakpoint"] = json!({"ttl":"12h"});
+    omit_cache_hints(&mut request);
+    assert_eq!(request, original);
+}
+
+#[test]
+fn reads_rejection_paths_without_logging_provider_prose() {
+    let err = json!({"code":"unsupported_parameter","param":"input[2].content[0].prompt_cache_breakpoint.ttl","message":"private"});
+    for body in [json!({"error":err}), json!({"response":{"error":err}})] {
+        assert_eq!(
+            rejection(&body, None),
+            (
+                "unsupported_parameter",
+                Some("input[2].content[0].prompt_cache_breakpoint.ttl")
+            )
+        );
+    }
+    assert_eq!(
+        rejection(
+            &json!({"error":{"message":"Unsupported parameter: 'stream_id'. Hidden input"}}),
+            Some(400)
+        )
+        .1,
+        Some("stream_id")
+    );
+    assert_eq!(
+        rejection(
+            &json!({"error":{"code":"user text", "param":"input.private", "message":"hidden"}}),
+            None
+        ),
+        ("unknown", None)
+    );
+}
+
 #[test]
 fn cache_prices_are_not_additive() {
     let u = json!({"input_tokens":10000,"output_tokens":500,"input_tokens_details":{"cached_tokens":6000,"cache_write_tokens":3000,"cache_write_tokens_details":{"ttl_12h_tokens":1000}}});
