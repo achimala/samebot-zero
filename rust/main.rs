@@ -1,4 +1,5 @@
 mod accounts;
+mod automation;
 mod chat;
 mod claude;
 mod computer;
@@ -189,7 +190,7 @@ impl Bot {
                         announcer.announce_deploy().await;
                     });
                     tokio::spawn(self.clone().jobs());
-                    if !self.test {
+                    if !self.test || env::var("FAKECORD_NOW").is_ok() {
                         tokio::spawn(self.clone().schedule());
                     }
                     let bot = self.clone();

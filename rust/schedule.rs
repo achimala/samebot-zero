@@ -26,7 +26,9 @@ impl Bot {
             .await?;
         }
         let idle = self.scrapbook_state.lock().unwrap().idle();
-        if let Some(id) = idle {
+        if let Some(id) = idle
+            && !automation::quiet(Utc::now())
+        {
             self.ingest(
                 "SCHEDULE",
                 json!({"id":format!("idle-{id}"),"channel_id":self.home,"task":"idle","last":id}),
@@ -37,10 +39,15 @@ impl Bot {
     }
     pub async fn schedule(self) {
         loop {
-            if let Err(e) = self.schedule_tick().await {
+            if let Err(e) = self.due_schedules().await {
+                log(40, "schedule failed", json!({"error":e.to_string()}));
+            }
+            if !self.test
+                && let Err(e) = self.schedule_tick().await
+            {
                 log(40, "schedule failed", json!({"error":e.to_string()}))
             }
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            tokio::time::sleep(Duration::from_millis(if self.test { 250 } else { 60000 })).await;
         }
     }
     pub async fn scheduled(&self, id: &str, ch: &str, data: &Value) -> Result<()> {
@@ -53,6 +60,7 @@ impl Bot {
                 delete from samebot.events where state in ('done','failed') and updated<now()-interval '7 days'").execute(&self.db).await?;
                 self.consolidate().await
             }
+            "idle" | "daily" if automation::quiet(self.clock()) => Ok(()),
             "idle" => {
                 self.once(id, async {
                     self.idle_scrapbook(id, s(data, "last")).await?;
@@ -98,6 +106,9 @@ impl Bot {
             .as_str()
             .context("missing daily caption")?;
         let (ext, picture) = self.still(prompt, "1:1", true).await?;
+        if automation::quiet(self.clock()) {
+            return Ok(());
+        }
         let alt = if caption.is_empty() { prompt } else { caption };
         let sent = self
             .discord

@@ -507,7 +507,8 @@ export class Fakecord {
           json(response, 200, {
             data: path.includes("code_")
               ? outputs.map((id) => ({ id, path: "/workspace/outputs/" + id }))
-              : [],
+              : this.options.diagram && path.includes("research_auto-")
+                ? [{id:"diagram.png",path:"/workspace/outputs/diagram.png"}] : [],
           });
         } else if (path.endsWith("/items")) {
           json(response, 200, {

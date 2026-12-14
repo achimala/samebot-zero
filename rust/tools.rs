@@ -66,6 +66,7 @@ pub fn definitions(home: bool) -> Value {
         ),
         tool("job_status", "Inspect jobs in this conversation", &[]),
         crate::logs::tool(),
+        crate::automation::tool(),
     ];
     if home {
         tools.push(crate::scrapbook::tool());
@@ -238,6 +239,7 @@ impl Bot {
                 })
             }
             "generate_media" => self.chat_media(ch, s(call, "call_id"), v, &args).await,
+            "schedule" => self.manage_schedule(ch, s(&v["author"], "id"), &args).await,
             "read_logs" => self.read_logs(&args).await,
             "start_fix" => self.start_fix(id, ch, s(&v["author"], "id"), &args).await,
             "coding_account" => self.coding_button(ch).await,

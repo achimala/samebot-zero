@@ -17,7 +17,13 @@ impl Bot {
         let text = s(v, "content");
         let reference = &v["referenced_message"];
         let line = self.record_message(ch, v).await?;
-        let trigger = format!("{label}, messages since you last looked:\n{line}\n→ reply to this");
+        let trigger = format!(
+            "{label}, current Pacific time {now}, messages since you last looked:\n{line}\n→ reply to this",
+            now = self
+                .clock()
+                .with_timezone(&chrono_tz::America::Los_Angeles)
+                .format("%A %Y-%m-%d %H:%M")
+        );
         if let Err(e) = self.scrapbook_activity(ch, id, v).await {
             log(
                 40,

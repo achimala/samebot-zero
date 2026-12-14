@@ -76,3 +76,20 @@ alter table samebot.chat add column if not exists reply text not null default ''
 create table if not exists samebot.computers (
  channel text primary key, container text not null unique, used timestamptz not null default now()
 );
+
+-- Times are Unix seconds. Recurrence is evaluated in the schedule's wall clock.
+create table if not exists samebot.schedules (
+ id bigserial primary key, channel text not null, creator text not null, task text not null,
+ kind text not null check(kind in ('reminder','report','artifact','idea','watch')),
+ zone text not null, cadence text not null check(cadence in ('once','daily','weekly','weekdays','monthly')),
+ due bigint, remaining int check(remaining>0), cancelled boolean not null default false,
+ anchor_day int not null, created timestamptz not null default now()
+);
+create index if not exists due_schedules on samebot.schedules(due) where due is not null;
+alter table samebot.jobs add column if not exists schedule_id bigint references samebot.schedules(id);
+alter table samebot.jobs add column if not exists scheduled_at bigint;
+alter table samebot.jobs add column if not exists reserved int;
+alter table samebot.jobs add column if not exists publication jsonb;
+alter table samebot.jobs add column if not exists receipt text;
+create unique index if not exists occurrences on samebot.jobs(schedule_id,scheduled_at) where schedule_id is not null;
+create index if not exists scheduled_sessions on samebot.jobs(session) where schedule_id is not null;

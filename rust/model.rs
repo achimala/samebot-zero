@@ -259,9 +259,16 @@ impl Bot {
         let result = self.response(ch, id, request, None).await?;
         Ok(serde_json::from_str(&text(&result))?)
     }
-    pub async fn check_budget(&self) -> Result<()> {
+    pub async fn check_budget(&self, lane: &str) -> Result<()> {
         let limit: f64 = env_or("MONTHLY_USD", "180").parse()?;
-        let spent:f64=sqlx::query_scalar("select coalesce(sum(usd),0) from samebot.usage where created>=date_trunc('month',now())").fetch_one(&self.db).await?;
+        let spent: f64 = sqlx::query_scalar(
+            "select coalesce(sum(usd),0) +
+            (select coalesce(sum(reserved),0)/100.0 from samebot.jobs where reserved>0 and id<>$1)
+            from samebot.usage where created>=date_trunc('month',now())",
+        )
+        .bind(lane)
+        .fetch_one(&self.db)
+        .await?;
         ensure!(spent < limit, "monthly model limit reached");
         Ok(())
     }
@@ -277,7 +284,7 @@ impl Bot {
         body["store"] = json!(false);
         body["prompt_cache_options"] = json!({"mode":"explicit","ttl":"30m"});
         let start = std::time::Instant::now();
-        self.check_budget().await?;
+        self.check_budget(lane).await?;
         let request = std::time::Instant::now();
         let r = self.model.generate(lane, body, prev).await?;
         let received = std::time::Instant::now();

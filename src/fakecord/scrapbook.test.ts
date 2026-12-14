@@ -14,7 +14,7 @@ it("saves conservatively, remembers context across a restart, and illustrates th
   await server.startDb();
   const db = new Client({ connectionString: server.db!.url });
   await db.connect();
-  const launch = () => startBot(server, { brain: "scripted" });
+  const launch = () => startBot(server, { brain: "scripted",env:{FAKECORD_NOW:"2030-01-06T18:00:00Z"} });
   let child = launch();
   const until = (f: () => boolean | Promise<boolean>) => expect.poll(f, { timeout: 8000, interval: 80 }).toBe(true);
   const events = (kind: string) => server.trace.events.filter((e) => e.kind === kind);
@@ -151,7 +151,7 @@ it("uses only the last day of chat for the morning meme and posts its caption se
   await server.start();
   await server.startDb();
   const db = new Client({ connectionString: server.db!.url });
-  const child = startBot(server, { brain: "scripted" });
+  const child = startBot(server, { brain: "scripted",env:{FAKECORD_NOW:"2030-01-06T18:00:00Z"} });
   try {
     await server.gateway.ready;
     await db.connect();

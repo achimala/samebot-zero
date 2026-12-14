@@ -117,7 +117,9 @@ impl Discord {
         components: Value,
     ) -> Result<Value> {
         let (method, path) = match target {
-            Upload::Post(ch) => (Method::POST, format!("/channels/{ch}/messages")),
+            Upload::Post(ch) | Upload::Scheduled(ch, _) => {
+                (Method::POST, format!("/channels/{ch}/messages"))
+            }
             Upload::Update(ch, id) => (Method::PATCH, format!("/channels/{ch}/messages/{id}")),
             Upload::Reply(v) => (Method::PATCH, self.original(v)),
         };
@@ -131,6 +133,10 @@ impl Discord {
         };
         let mut payload =
             json!({"content":caption,"components":components,"allowed_mentions":{"parse":[]}});
+        if let Upload::Scheduled(_, nonce) = target {
+            payload["nonce"] = json!(nonce);
+            payload["enforce_nonce"] = json!(true);
+        }
         payload["attachments"] = json!([{"id":0,"filename":name}]);
         if !description.is_empty() {
             payload["attachments"][0]["description"] = json!(truncate(description, 1024));
@@ -215,6 +221,7 @@ impl Discord {
 
 pub enum Upload<'a> {
     Post(&'a str),
+    Scheduled(&'a str, &'a str),
     Update(&'a str, &'a str),
     Reply(&'a Value),
 }
