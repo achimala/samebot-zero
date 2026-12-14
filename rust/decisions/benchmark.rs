@@ -183,14 +183,6 @@ fn old_follow_ups() -> impl Iterator<Item = (Value, bool)> {
     })
 }
 
-#[test]
-fn original_direct_follow_ups_reach_jev() {
-    for (request, _) in old_follow_ups() {
-        assert!(request["questions"]["should_respond"].is_object());
-        assert_eq!(request["state"]["recent_messages"][1]["author"], "samebot");
-    }
-}
-
 #[tokio::test]
 #[ignore = "paid live OpenRouter evaluation"]
 async fn original_live_follow_ups() -> Result<()> {

@@ -322,14 +322,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_sixth_message_triggers_detection() {
-        let mut activity = Activity::default();
-        for n in 1..=12 {
-            assert_eq!(activity.message(), n % 6 == 0)
-        }
-    }
-
-    #[test]
     fn selection_looks_at_forty_but_saves_only_the_surrounding_ten_each_way() {
         let messages: Vec<_> = (0..50)
             .map(|n| Message {

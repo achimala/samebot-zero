@@ -147,7 +147,7 @@ it("edits the exact image by id and uses recent photos as references for a new s
     await until(() => posts().length === 2);
     expect(posts()[1]!.attachments[0]!.description).toBe("an owl → give it a crown");
     expect(posts()[1]!.content).toBe("");
-    expect(requests().at(-1)?.references).toBe(1);
+    expect(requests().at(-1)).toMatchObject({ references: 1, prompt: expect.stringContaining("the image to edit") });
     edit("a new mountain scene", null, first.id);
     await until(() => posts().length === 3);
     expect(requests().at(-1)?.references).toBe(4);

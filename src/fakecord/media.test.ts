@@ -54,7 +54,7 @@ it("converts a plain GIF, keeps MP4, and reports provider failures without posti
   const until = (f: () => boolean) => expect.poll(f, { timeout: 15000 }).toBe(true);
   const messages = () => server.read("general").filter((m) => m.author.bot);
   const files = () => messages().flatMap((m) => m.attachments);
-  const format = () => server.trace.events.filter((e) => e.kind === "gemini").at(-1)?.format;
+  const generation = () => server.trace.events.filter((e) => e.kind === "gemini").at(-1)!;
   try {
     await server.gateway.ready;
     server.slash("general", "alice", "gif", { prompt: "owl waving", frames: "4", fps: "4", loop_delay: "2" });
@@ -64,7 +64,8 @@ it("converts a plain GIF, keeps MP4, and reports provider failures without posti
       content_type: "image/gif",
       description: "owl waving",
     });
-    expect(format()).toEqual({ type: "video", aspect_ratio: "16:9", duration: "3s", resolution: "360p" });
+    expect(generation().format).toEqual({ type: "video", aspect_ratio: "16:9", duration: "3s", resolution: "360p" });
+    expect(generation().prompt).toContain("loops cleanly");
     const gif = Buffer.from(await (await fetch(files()[0]!.url)).arrayBuffer());
     expect(gif.subarray(0, 3).toString()).toBe("GIF");
     server.slash("general", "alice", "video", { prompt: "owl flying", aspect_ratio: "9:16" });
@@ -74,7 +75,13 @@ it("converts a plain GIF, keeps MP4, and reports provider failures without posti
       content_type: "video/mp4",
       description: "owl flying",
     });
-    expect(format()).toEqual({ type: "video", aspect_ratio: "9:16" });
+    const { prompt, format } = generation();
+    expect(format).toEqual({ type: "video", aspect_ratio: "9:16" });
+    expect(prompt).toContain("owl flying");
+    expect(prompt).toMatch(/no scene cuts/i);
+    expect(prompt).toMatch(/no dialogue/i);
+    expect(prompt).toMatch(/no sound effects/i);
+    expect(prompt).not.toContain("GIF");
     const mp4 = Buffer.from(await (await fetch(files()[1]!.url)).arrayBuffer());
     expect(mp4.subarray(4, 8).toString()).toBe("ftyp");
     server.geminiFailure = true;

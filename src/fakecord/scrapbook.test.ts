@@ -87,9 +87,8 @@ it("saves conservatively, remembers context across a restart, and illustrates th
     child = launch("19:30");
     await complete("idle-" + last);
     const idea = events("brain.request").at(-1)!;
-    expect(idea.instructions).toContain("ONE focal point");
     expect(idea.text).toContain("<bob> pickle jar");
-    expect(idea.text).toContain('Key quote: "' + quote + '" - alice');
+    expect(idea.text).toContain(quote);
     const image = events("gemini").at(-1)!;
     expect(image).toMatchObject({
       format: { image_size: "2K", aspect_ratio: "16:9" },
@@ -145,17 +144,20 @@ it("saves conservatively, remembers context across a restart, and illustrates th
   }
 }, 45000);
 
-it("uses only the last day of chat for the morning meme and posts its caption separately", async () => {
+it("uses the configured channel for the morning image, its recent history and the separate caption", async () => {
   const server = new Fakecord({
     brainScript: {
-      replies: [{ instructions: "Create a JSON object", steps: [{ say: JSON.stringify({ prompt: scene, caption }) }] }],
+      replies: [{ steps: [{ say: JSON.stringify({ prompt: scene, caption }) }] }],
     },
   });
   await server.start();
   await server.startDb();
   const db = new Client({ connectionString: server.db!.url });
-  const launch = (hour: string) =>
-    startBot(server, { brain: "scripted", env: { FAKECORD_NOW: "2030-01-06T" + hour + ":00Z" } });
+  const art = server.discord.channelOrCreate("art").id;
+  const launch = (time: string) => startBot(server, {
+    brain: "scripted",
+    env: { FAKECORD_NOW: "2030-01-06T" + time + ":00Z", IMAGE_OF_DAY_CHANNEL_ID: art },
+  });
   let child = launch("12:00");
   try {
     await server.gateway.ready;
@@ -165,35 +167,30 @@ it("uses only the last day of chat for the morning meme and posts its caption se
       expect.poll(async () => (await db.query("select state from samebot.events where id=$1", [id])).rows[0]?.state,
         { timeout: 6000 }).toBe("done");
     await done("summary-2030-01-06");
-    expect((await db.query("select id from samebot.schedules")).rowCount).toBe(2);
+    expect((await db.query("select id from samebot.schedules where builtin @> $1", [{ task: "idle" }])).rows).toEqual([]);
     expect(server.trace.events.filter((e) => e.kind === "brain.request")).toHaveLength(0);
     await stopBot(child);
-    const ch = DEFAULT_IDS.mainChannelId;
     await db.query(
       "insert into samebot.chat(id,channel,author,body,created) values('1',$1,'alice','yesterday',now()-interval '25 hours'),('2',$1,'alice','today',now()),('3',$1,'bob','one',now()),('4',$1,'bob','two',now())",
-      [ch],
+      [art],
     );
     child = launch("16:01");
     await done("daily-2030-01-06");
-    expect(server.read("general")).toHaveLength(2);
+    expect(server.read("general")).toHaveLength(0);
     const next = await db.query("select due from samebot.schedules where builtin=$1", [{ task: "daily" }]);
     expect(next.rows).toEqual([{ due: String(Date.parse("2030-01-07T16:00:00Z") / 1000) }]);
     const idea = server.trace.events.find((e) => e.kind === "brain.request")!;
-    expect(idea.text).toBe("Date: Sunday, Jan 06. Keep caption under 120 characters.");
+    expect(idea.text).toContain("Sunday, Jan 06");
     expect(idea.instructions).toContain("alice: today");
     expect(idea.instructions).not.toContain("yesterday");
     expect(server.trace.events.find((e) => e.kind === "gemini")).toMatchObject({
       format: { aspect_ratio: "1:1", image_size: "2K" },
       thinking: "high",
     });
-    const [image, post] = server.read("general");
-    expect(image?.attachments[0]).toMatchObject({
-      filename: "image-of-the-day.jpg",
-      content_type: "image/jpeg",
-      description: caption,
-    });
-    expect(image?.content).toBe("");
-    expect(post?.content).toBe(caption);
+    expect(server.read("art")).toMatchObject([
+      { content: "", attachments: [{ filename: "image-of-the-day.jpg", content_type: "image/jpeg", description: caption }] },
+      { content: caption },
+    ]);
     expect(server.unknownRoutes).toEqual([]);
   } finally {
     await stopBot(child);

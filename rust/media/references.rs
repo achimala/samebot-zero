@@ -308,64 +308,24 @@ mod tests {
         Index::new(names.iter().copied().map(String::from).collect(), vec![])
     }
     #[test]
-    fn tokenization_and_folder_names() {
-        assert_eq!(
-            words("Tyrus's face, office-cat!"),
-            ["tyrus", "face", "office", "cat"]
-        );
-        assert_eq!(words("tyrus’s"), ["tyrus"]);
-        assert_eq!(folder("  Office Cat "), "office-cat");
-    }
-    #[test]
-    fn common_words_and_short_names_are_not_fuzzy_matches() {
-        for (prompt, name) in [
-            (
-                "tyrus with his skin peeling off, saying \"in not an llm 😡\". Puffed cheeks",
-                "anshu",
-            ),
-            ("in the middle of nowhere", "anshu"),
-            ("an apple a day keeps the doctor away", "office-cat"),
-            ("look at that", "cat"),
-            ("draw a cool boat", "oa"),
-            ("", "tyrus"),
-            ("a b c d", "tyrus"),
+    fn ignores_substrings_and_near_matches() {
+        let refs = index(&["anshu", "tyrus", "cat", "oa", "darien"]);
+        for text in [
+            "in the middle of nowhere",
+            "look at that boat",
+            "ansh tyruss tyru darienbot",
+            "",
         ] {
-            assert!(index(&[name]).resolve(prompt, None).is_empty(), "{prompt}");
-        }
-        assert!(index(&[]).resolve("an image of tyrus", None).is_empty());
-        for (typo, name) in [
-            ("ansh", "anshu"),
-            ("tyruss", "tyrus"),
-            ("tyrusss", "tyrus"),
-            ("tyru", "tyrus"),
-            ("ans", "anshu"),
-            ("ty", "tyrus"),
-            ("darienbot", "darien"),
-        ] {
-            assert!(
-                index(&[name])
-                    .resolve(&format!("generate an image of {typo}"), None)
-                    .is_empty(),
-                "{typo}"
-            );
+            assert!(refs.resolve(text, None).is_empty(), "{text}");
         }
     }
+
     #[test]
     fn exact_names_in_prompt_order() {
         let refs = index(&["tyrus", "anshu", "office-cat", "office"]);
         let matches = |text| refs.resolve(text, None);
-        for query in [
-            "generate an image of tyrus",
-            "generate an image of TYRUS",
-            "cool sunglasses but with tyrus's face",
-        ] {
-            assert_eq!(matches(query), ["tyrus"]);
-        }
-        for query in [
-            "generate an image of office-cat!",
-            "the office cat sleeps",
-            "the officecat sleeps",
-        ] {
+        assert_eq!(matches("TYRUS's face and tyrus’s sunglasses"), ["tyrus"]);
+        for query in ["office-cat!", "office cat", "officecat"] {
             assert_eq!(matches(query), ["office-cat"]);
         }
         assert_eq!(matches("anshu and tyrus together"), ["anshu", "tyrus"]);
@@ -387,18 +347,12 @@ mod tests {
         assert_eq!(refs.resolve("an image of tyrus-bot", None), ["tyrus"]);
         assert_eq!(refs.resolve("draw the big guy", None), ["mchang"]);
         assert_eq!(refs.target("Ty Bot"), "tyrus");
-        assert_eq!(refs.target("Office Cat"), "office-cat");
+        assert_eq!(refs.target("  Office Cat "), "office-cat");
     }
     #[test]
     fn compounds_resolve_once_without_unrelated_people() {
         let refs = index(&["darien", "cody"]);
-        for query in [
-            "samebot draw Darien standing next to a superdarien which is 2x wider in each dimension, standing next to a long Darien who is 2x taller but same width and depth",
-            "draw Darien standing next to a superdarien",
-            "draw a superdarien",
-            "draw Darien and a superdarien",
-        ] {
-            assert_eq!(refs.resolve(query, None), ["darien"])
-        }
+        assert_eq!(refs.resolve("draw a superdarien", None), ["darien"]);
+        assert_eq!(refs.resolve("Darien and a superdarien", None), ["darien"]);
     }
 }

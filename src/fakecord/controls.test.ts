@@ -40,8 +40,7 @@ it("restores contextual robot emoji, edits a preview across restart, saves at ca
     expect((await db.query("select 1 from samebot.events where kind='MESSAGE_REACTION_ADD'")).rows).toHaveLength(1);
     const robot = events("brain.request").find((e) => String(e.instructions).includes("TARGET MESSAGE"));
     expect(robot?.text).toContain("alice: It is raining\n[TARGET MESSAGE] bob: And I forgot my umbrella");
-    expect(robot?.instructions).toContain("If images are present");
-    expect(events("gemini").at(-1)).toMatchObject({ references: 1 });
+    expect(events("gemini").at(-1)).toMatchObject({ references: 1, format: { background: "transparent" } });
     const first = find("**:wet_owl:**")!;
     expect(first.content).toBe("**:wet_owl:** A soggy owl caught in the rain");
     expect(first.attachments[0]).toMatchObject({ filename: "wet_owl.png", content_type: "image/png" });
@@ -71,6 +70,7 @@ it("restores contextual robot emoji, edits a preview across restart, saves at ca
     server.slash("general", "alice", "gifemoji", { prompt: "Flying owl", frames: "30", fps: "8", loop_delay: "2" });
     await until(() => !!find("**:wet_owl:** Flying owl"));
     const gif = find("**:wet_owl:** Flying owl")!;
+    expect(events("gemini").at(-1)?.prompt).toContain("#FF00FF");
     expect(gif.attachments[0]).toMatchObject({ filename: "wet_owl.gif", content_type: "image/gif" });
     expect(JSON.stringify(gif.components)).toContain("gifemoji-reroll-30.8.2");
     server.click("general", "alice", gif.id, "gifemoji-reroll-30.8.2");

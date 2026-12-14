@@ -115,56 +115,25 @@ describe.sequential("Rust worker", () => {
     expect(JSON.stringify(events().filter(e => e.kind === "bot.log"))).not.toContain(error.message);
   });
 
-  it("uploads a reference from a slash command and includes it in a matching image request", async () => {
-    const data = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-      "base64",
-    );
-    const m = server.say("general", "alice", "photos", [{ name: "bird.png", contentType: "image/png", data }]);
-    server.slash("general", "alice", "rememberimage", { name: "bird", image: m.attachments[0]!.id });
-    await until(() => says("general", "Created new entity **bird**"));
-    server.slash("general", "alice", "img", { prompt: "a tiny bird" });
-    await until(() => server.read("general").some((m) => m.attachments.some((a) => a.filename === "samebot-image.jpg")));
-    expect(server.trace.events.find((e) => e.kind === "gemini")?.references).toBe(1);
-  });
-
-  it("captions only private Edit form submissions, never an already visible chat request", async () => {
-    const images = () => server.read("general").filter((m) => m.attachments.some((a) => a.filename === "samebot-image.jpg"));
-    const start = images().length;
-    server.slash("general", "alice", "img", { prompt: "a sunset" });
-    await until(() => images().length === start + 1);
-    server.click("general", "alice", images().at(-1)!.id, "image:edit");
-    await until(() => server.trace.events.some((e) => e.kind === "interaction.modal"));
-    server.editImage("general", "alice", "Make the sky blue");
-    await until(() => images().length === start + 2);
-    server.brain.setScript({
-      replies: [{ steps: [{ tool: "generate_media", input: { kind: "img", prompt: "add stars", aspect_ratio: null, edit_message_id: images().at(-1)!.id } }, { say: "done" }] }],
-    });
-    server.say("general", "alice", "Samebot, add three stars", [], images().at(-1)!.id);
-    await until(() => images().length === start + 3);
-    expect(images().slice(start).map((m) => m.content)).toEqual(["", "Make the sky blue", ""]);
-    expect(server.trace.events.filter((e) => e.kind === "gemini").at(-1)?.references).toBe(1);
-  });
-
-  it("keeps the prompt chain on the Discord attachment across repeated edits", async () => {
+  it("captions private edits and keeps the prompt chain on the attachment", async () => {
     const images = () => server.read("general").filter((m) => m.attachments.some((a) => a.filename === "samebot-image.jpg"));
     const initial = images().length;
     server.slash("general", "alice", "img", { prompt: "a fox" });
     await until(() => images().length === initial + 1);
-    let description = "a fox";
-    expect(images().at(-1)?.attachments[0]?.description).toBe(description);
-    for (const prompt of ["add a hat", "turn it blue"]) {
+    expect(images().at(-1)?.content).toBe("");
+    for (const [previous, prompt, description] of [
+      ["a fox", "add a hat", "a fox → add a hat"],
+      ["add a hat", "turn it blue", "a fox → add a hat → turn it blue"],
+    ] as const) {
       const before = images().length;
-      const modals = () => server.trace.events.filter((e) => e.kind === "interaction.modal").length;
-      const previous = modals();
+      const modals = () => server.trace.events.filter((e) => e.kind === "interaction.modal");
+      const count = modals().length;
       server.click("general", "alice", images().at(-1)!.id, "image:edit");
-      await until(() => modals() > previous);
-      const modal = server.trace.events.filter((e) => e.kind === "interaction.modal").at(-1)?.modal;
-      expect(modal).toMatchObject({title:"Edit Image", components:[{components:[{value:description.split(" → ").at(-1)}]}]});
+      await until(() => modals().length > count);
+      expect(modals().at(-1)?.modal).toMatchObject({ components: [{ components: [{ value: previous }] }] });
       server.editImage("general", "alice", prompt);
       await until(() => images().length > before);
-      description += " → " + prompt;
-      expect(images().at(-1)?.attachments[0]?.description).toBe(description);
+      expect(images().at(-1)).toMatchObject({ content: prompt, attachments: [{ description }] });
     }
   });
 

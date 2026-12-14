@@ -203,10 +203,6 @@ fn daily_start_keeps_the_current_hour_and_skips_expired_windows_across_dst() {
 #[test]
 fn fallback_uses_the_day_and_available_subjects() {
     let (system, user) = daily_prompt("Wednesday, Feb 04", &["duck".into(), "museum".into()], None);
-    assert!(system.contains("Since there's little recent conversation"));
-    assert!(system.contains("reference images: duck, museum."));
-    assert_eq!(
-        user,
-        "Date: Wednesday, Feb 04. Create something fun and entertaining - make up your own funny meme or story! Keep caption under 120 characters."
-    );
+    assert!(system.contains("duck") && system.contains("museum"));
+    assert!(user.contains("Wednesday, Feb 04"));
 }

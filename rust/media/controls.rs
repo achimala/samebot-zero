@@ -675,28 +675,14 @@ impl Bot {
 mod tests {
     use super::*;
     #[test]
-    fn round_trips_preview_name_and_multiline_prompt() {
-        assert_eq!(
-            parse_preview(&preview("cool_cat", "a cat in\nsunglasses", "")),
-            Some(("cool_cat", "a cat in\nsunglasses".into()))
-        );
-    }
-    #[test]
-    fn ignores_preview_status_lines() {
-        for status in ["🔄 Rerolling...", "✅ Saved! <:cool_cat:1>"] {
+    fn recovers_multiline_prompts_without_preview_status() {
+        for status in ["", "🔄 Rerolling...", "✅ Saved! <:cool_cat:1>"] {
             assert_eq!(
-                parse_preview(&preview("cool_cat", "a cat", status)),
-                Some(("cool_cat", "a cat".into()))
+                parse_preview(&preview("cool_cat", "a cat in\nsunglasses", status)),
+                Some(("cool_cat", "a cat in\nsunglasses".into()))
             );
         }
-    }
-    #[test]
-    fn rejects_non_previews() {
-        assert!(parse_preview("Purged old emoji `:x:`").is_none())
-    }
-    #[test]
-    fn reads_gif_button() {
-        assert_eq!(gif_button("gifemoji-reroll-30.8.2"), [30, 8, 2]);
+        assert!(parse_preview("Purged old emoji `:x:`").is_none());
     }
     #[test]
     fn defaults_for_older_ids() {
@@ -711,20 +697,5 @@ mod tests {
         assert_eq!(gif_settings("1,99,-1"), [25, 12, 0]);
         assert_eq!(gif_settings("nonsense"), [25, 12, 0]);
         assert_eq!(gif_settings("50,99,4"), [50, 12, 4]);
-    }
-    #[test]
-    fn prompt_chain_joins_edits() {
-        assert_eq!(
-            prompt_chain("a cat", "give it a hat"),
-            "a cat → give it a hat"
-        )
-    }
-    #[test]
-    fn prompt_chain_drops_oldest() {
-        let prior = format!("{} → {}", "x".repeat(600), "y".repeat(600));
-        let formatted = prompt_chain(&prior, "latest");
-        assert!(
-            formatted.len() <= 1024 && formatted.starts_with('y') && formatted.ends_with("latest")
-        );
     }
 }

@@ -113,103 +113,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plain_and_edit_prompts() {
-        let plain = Inputs::default().parts(MediaKind::Img, "draw a cat", false);
-        assert_eq!(plain, [json!({"type":"text","text":"draw a cat"})]);
-        let edit = || Inputs {
-            edit: Some(json!("base")),
-            ..Inputs::default()
-        };
-        let still = edit().parts(MediaKind::Img, "make it sunset", false);
-        assert_eq!(
-            still[0]["text"],
-            format!("Image 1 {EDIT_INSTRUCTION}\n\nmake it sunset")
-        );
-        for kind in [MediaKind::Gif, MediaKind::Video] {
-            let video = edit().parts(kind, "wave", false);
-            let prompt = video[1]["text"].as_str().unwrap();
-            assert!(prompt.starts_with("Image 1 is the starting image"));
-            assert!(!prompt.contains("is the image to edit"));
-            assert_eq!(video[0], "base");
-        }
-    }
-    #[test]
-    fn labels_follow_actual_image_order() {
-        assert_eq!(label(2, 1), "Image 2");
-        assert_eq!(label(2, 3), "Images 2-4");
-        let inputs = Inputs {
-            references: vec![json!("a"), json!("b")],
-            ..Inputs::default()
-        };
-        let parts = inputs.parts(MediaKind::Img, "draw a cat", false);
-        assert_eq!(
-            parts[0]["text"],
-            format!("Images 1-2: reference images\n{LIKENESS_INSTRUCTION}\n\ndraw a cat")
-        );
-        assert_eq!(parts[1..], [json!("a"), json!("b")]);
-        let inputs = Inputs {
-            edit: Some(json!("base")),
-            references: vec![],
-            subjects: vec![
-                ("tyrus".into(), vec![json!("t1"), json!("t2")]),
-                ("anshu".into(), vec![json!("a1")]),
-            ],
-        };
-        let parts = inputs.parts(MediaKind::Img, "a picnic", false);
-        assert_eq!(
-            parts[0]["text"],
-            format!(
-                "Image 1 {EDIT_INSTRUCTION}\nImages 2-3: likeness reference for tyrus\nImage 4: likeness reference for anshu\n{LIKENESS_INSTRUCTION}\n\na picnic"
-            )
-        );
-        assert_eq!(
-            parts[1..],
-            [json!("base"), json!("t1"), json!("t2"), json!("a1")]
-        );
-    }
-    #[test]
-    fn emoji_and_animation_instructions() {
-        for (kind, alpha, expected) in [
-            (
-                MediaKind::Emoji,
-                true,
-                format!("{EMOJI_INSTRUCTION}\n{TRANSPARENT_STILL_INSTRUCTION}"),
-            ),
-            (
-                MediaKind::GifEmoji,
-                true,
-                format!(
-                    "{EMOJI_INSTRUCTION}\n{ANIMATION_INSTRUCTION}\n{TRANSPARENT_ANIMATION_INSTRUCTION}"
-                ),
-            ),
-            (MediaKind::Gif, false, ANIMATION_INSTRUCTION.into()),
-            (MediaKind::Video, false, VIDEO_INSTRUCTION.into()),
-        ] {
-            let input = Inputs::default().parts(kind, "wave", alpha);
-            assert_eq!(input[0]["text"], format!("{expected}\n\nwave"));
-            assert_eq!(
-                input[0]["text"].as_str().unwrap().contains("magenta"),
-                kind == MediaKind::GifEmoji
-            );
-        }
-    }
-    #[test]
-    fn image_budget_retains_base_subjects_and_newest_references() {
+    fn edit_and_subjects_leave_one_reference_slot() {
         let mut inputs = Inputs {
             edit: Some(json!("base")),
-            subjects: vec![
-                ("a".into(), vec![json!("a"); 9]),
-                ("b".into(), vec![json!("b"); 3]),
-            ],
+            subjects: ["cat", "dog", "fox", "bird"]
+                .into_iter()
+                .map(|name| (name.into(), vec![json!(name); 3]))
+                .collect(),
             references: vec![],
         };
-        let slots = inputs.reference_slots();
-        assert_eq!(slots, 1);
-        let refs = (0..5).map(|i| json!(i)).collect::<Vec<_>>();
-        inputs.references = refs[refs.len() - slots..].to_vec();
-        let parts = inputs.parts(MediaKind::Img, "caption", false);
-        assert_eq!(parts.len(), 1 + MAX_IMAGES);
-        assert_eq!(parts[2], 4);
-        assert!(parts[0]["text"].as_str().unwrap().contains("Image 2: reference images\nImages 3-11: likeness reference for a\nImages 12-14: likeness reference for b"));
+        assert_eq!(inputs.reference_slots(), 1);
+        inputs.references.push(json!("sky"));
+        let parts = inputs.parts(MediaKind::Img, "a picnic", false);
+        let prompt = parts[0]["text"].as_str().unwrap();
+        assert!(prompt.contains("Image 1 is the image to edit"));
+        assert!(prompt.contains("Image 2: reference"));
+        assert!(prompt.contains("Images 3-5: likeness reference for cat"));
+        assert!(prompt.contains("Images 12-14: likeness reference for bird"));
+        assert!(prompt.ends_with("a picnic"));
+        assert_eq!(parts[1..=2], [json!("base"), json!("sky")]);
+        assert_eq!(parts[3], "cat");
+        assert_eq!(parts[14], "bird");
+    }
+
+    #[test]
+    fn animation_starts_from_the_edit_image() {
+        for kind in [MediaKind::Gif, MediaKind::Video] {
+            let inputs = Inputs {
+                edit: Some(json!("base")),
+                ..Default::default()
+            };
+            let parts = inputs.parts(kind, "wave", false);
+            assert_eq!(parts[0], "base");
+            assert!(
+                parts[1]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("starting image")
+            );
+        }
     }
 }
