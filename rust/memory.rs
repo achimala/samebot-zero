@@ -203,7 +203,9 @@ impl Bot {
             stable.push_str(&format!("\n\n{}", info.seed));
         }
         let history = Self::history(&rows, id);
-        let mut items = vec![json!({"role":"developer","content":include_str!("persona.md")})];
+        let mut items = vec![
+            json!({"role":"developer","content":format!("{}\n\n{}",decisions::PERSONA,include_str!("persona.md"))}),
+        ];
         if !stable.is_empty() {
             items.push(cache(&stable, "12h"));
         }
