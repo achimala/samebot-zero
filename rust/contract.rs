@@ -216,7 +216,11 @@ fn strict(schema: &mut Value) {
     let Some(obj) = schema.as_object_mut() else {
         return;
     };
+    obj.remove("$schema");
     obj.remove("format");
+    if let Some(items) = obj.get_mut("items") {
+        strict(items)
+    }
     obj.remove("default");
     if let Some(tag) = obj.remove("const") {
         obj.insert("enum".into(), json!([tag]));
@@ -238,24 +242,40 @@ fn strict(schema: &mut Value) {
         for property in props.values_mut() {
             strict(property)
         }
-        let required = props.keys().collect::<Vec<_>>();
-        let keys = json!(required);
+        let keys = json!(props.keys().collect::<Vec<_>>());
         obj.insert("required".into(), keys);
         obj.insert("additionalProperties".into(), json!(false));
     }
 }
 
+fn schema<T: JsonSchema>() -> Value {
+    let mut settings = SchemaSettings::default();
+    settings.inline_subschemas = true;
+    json!(settings.into_generator().into_root_schema_for::<T>())
+}
+pub fn output_schema<T: JsonSchema>() -> Value {
+    let mut schema = schema::<T>();
+    strict(&mut schema);
+    schema
+}
 pub fn definitions(home: bool, scheduled: bool) -> Vec<Value> {
     static TOOLS: std::sync::LazyLock<Vec<Value>> = std::sync::LazyLock::new(|| {
-        let mut settings = SchemaSettings::default();
-        settings.inline_subschemas = true;
-        let schema = settings.into_generator().into_root_schema_for::<Tool>();
-        schema.get("oneOf").unwrap().as_array().unwrap().iter().map(|variant|{
-            let name=&variant["properties"]["tool"]["const"];
-            let mut parameters=variant["properties"]["input"].clone();
-            strict(&mut parameters);
-            json!({"type":"function","strict":true,"name":name,"description":variant["description"],"parameters":parameters})
-        }).collect()
+        schema::<Tool>()["oneOf"]
+            .as_array()
+            .expect("Tool is a tagged enum")
+            .iter()
+            .map(|variant| {
+                let properties = &variant["properties"];
+                let mut parameters = properties["input"].clone();
+                strict(&mut parameters);
+                json!({
+                    "type":"function", "strict":true,
+                    "name":properties["tool"]["const"],
+                    "description":variant["description"],
+                    "parameters":parameters
+                })
+            })
+            .collect()
     });
     std::iter::once(json!({"type":"web_search"}))
         .chain(

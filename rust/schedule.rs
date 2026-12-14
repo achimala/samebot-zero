@@ -111,18 +111,14 @@ impl Bot {
             &subjects,
             if count > 2 { Some(&history) } else { None },
         );
-        let result = self.structured(ch,id,&system,&user,&[],json!({
-            "type":"object","additionalProperties":false,"required":["prompt","caption"],
-            "properties":{
-                "prompt":{"type":"string","description":"The image generation prompt"},
-                "caption":{"type":"string","description":"A short caption to post with the image"}
-            }
-        })).await?;
-        let prompt = s(&result, "prompt");
+        #[derive(schemars::JsonSchema, serde::Deserialize)]
+        struct DailyImage {
+            prompt: String,
+            caption: String,
+        }
+        let result: DailyImage = self.structured(ch, id, &system, &user, &[]).await?;
+        let (prompt, caption) = (result.prompt.as_str(), result.caption.as_str());
         ensure!(!prompt.is_empty(), "missing daily prompt");
-        let caption = result["caption"]
-            .as_str()
-            .context("missing daily caption")?;
         let (ext, picture) = self.still(prompt, "1:1", true).await?;
         if automation::quiet(self.clock()) {
             return Ok(());

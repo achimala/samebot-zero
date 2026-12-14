@@ -117,6 +117,6 @@ impl Bot {
         if automation::quiet(self.clock()) {
             return Ok(());
         }
-        self.say(&id, ch, &model::text(&response)).await
+        self.say(&id, ch, &model::text(&response.output)).await
     }
 }

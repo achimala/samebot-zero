@@ -219,12 +219,15 @@ impl Bot {
                 if let Some(name) = data["emoji_name"].as_str() {
                     return Ok(sanitize(name));
                 }
-                let schema = json!({"type":"object","additionalProperties":false,"required":["name"],"properties":{
-                    "name":{"type":"string","description":"The emoji name (2-32 chars, lowercase alphanumeric and underscores only, must start with a letter)"}}});
-                let generated = self
-                    .structured(ch, &format!("emoji-name-{ch}"), NAME, prompt, &[], schema)
+                #[derive(serde::Deserialize, schemars::JsonSchema)]
+                struct EmojiName {
+                    /// 2-32 lowercase alphanumeric characters or underscores, starting with a letter.
+                    name: String,
+                }
+                let generated: EmojiName = self
+                    .structured(ch, &format!("emoji-name-{ch}"), NAME, prompt, &[])
                     .await?;
-                Ok::<_, anyhow::Error>(sanitize(s(&generated, "name")))
+                Ok::<_, anyhow::Error>(sanitize(&generated.name))
             };
             let (name, (ext, bytes)) = tokio::try_join!(name, self.generate(ch, data, url))?;
             let general;
@@ -618,12 +621,15 @@ impl Bot {
         if !images.is_empty() {
             system.push_str("If images are present in the context, consider them when generating the emoji prompt.")
         }
-        let schema = json!({"type":"object","required":["prompt"],"additionalProperties":false,"properties":{
-            "prompt":{"type":"string","description":"A short image prompt (5-15 words) for the emoji to generate"}}});
-        let result = self
-            .structured(ch, id, &system, &lines.join("\n"), &images, schema)
+        #[derive(serde::Deserialize, schemars::JsonSchema)]
+        struct EmojiPrompt {
+            /// A short image prompt (5-15 words).
+            prompt: String,
+        }
+        let result: EmojiPrompt = self
+            .structured(ch, id, &system, &lines.join("\n"), &images)
             .await?;
-        let mut data = request(MediaKind::Emoji, s(&result, "prompt"));
+        let mut data = request(MediaKind::Emoji, &result.prompt);
         data["references"] = json!(images);
         self.draw(ch, actor, &data, "").await?;
         Ok(())

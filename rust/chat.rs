@@ -270,7 +270,7 @@ impl Bot {
         let r = self
             .response(ch, id, req, prev.map(|(p, start)| (p, &items[start..])))
             .await?;
-        let output = r["output"].as_array().context("missing output")?;
+        let output = r.output;
         if let Some(container) = output
             .iter()
             .rev()
@@ -279,9 +279,9 @@ impl Bot {
         {
             sqlx::query!("insert into samebot.computers(channel,container) values($1,$2) on conflict(channel) do update set container=$2,used=now()",ch,container).execute(&self.db).await?;
         }
-        items.extend(output.clone());
+        items.extend(output);
         sqlx::query!("insert into samebot.turns values($1,$2) on conflict(id) do update set items=excluded.items",id,json!(items)).execute(&self.db).await?;
-        Ok(s(&r, "id").to_owned())
+        Ok(r.id)
     }
 }
 
@@ -328,7 +328,7 @@ impl Bot {
                     {"role":"user","content":format!("Recent conversation context:\n{context}")},
                     {"role":"user","content":user}
                 ],"max_output_tokens":1200});
-                let result=model::text(&self.response(ch,id,request,None).await?);
+                let result=model::text(&self.response(ch,id,request,None).await?.output);
                 let mut post=json!({"allowed_mentions":{"parse":[],"replied_user":false},"content":result.trim()});
                 if trigger=="usa" {
                     post["content"]=json!(format!("```\n{}\n```",normalize_ascii(&result)));

@@ -416,7 +416,7 @@ impl Bot {
             self.say(
                 &format!("j{id}"),
                 ch,
-                &model::text(&json!({"output":[last]})),
+                &model::text(std::slice::from_ref(last)),
             )
             .await?;
             self.set_job(
@@ -512,7 +512,7 @@ impl Bot {
                 }
                 let cost = info["spend_control"]["consumed"]
                     .as_f64()
-                    .unwrap_or_default()
+                    .context("missing agent spend")?
                     / 100.;
                 sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,'agents',$3,$4,$5) on conflict do nothing",session,&row.channel,&info["usage"],cost,row.scheduled).execute(&self.db).await?;
                 ensure!(info["status"] == "idle", "job ended: {}", info["status"]);

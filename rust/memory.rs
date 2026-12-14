@@ -1,8 +1,23 @@
 //! All recall is scoped to the conversation. Never infer DM visibility from a display name.
 use super::*;
 
-// Keep the stored key of a legacy /path note. Its leading slash is optional
-// when reading or writing. The cutoff protects concurrent foreground edits.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Consolidation {
+    summary: String,
+    notes: Vec<Note>,
+    idea: Option<Idea>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Note {
+    name: String,
+    text: String,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Idea {
+    topic: String,
+    at: String,
+}
+
 impl Bot {
     async fn vector(&self, text: &str) -> Result<String> {
         if self.test {
@@ -285,22 +300,17 @@ impl Bot {
             "instructions":system,
             "input":[{"role":"user","content":format!("{info}\n\n{label}:\n{transcript}")}],
             "max_output_tokens":8000,
-            "text":{"format":{"type":"json_schema","name":"memory","strict":true,"schema":{
-                "type":"object","additionalProperties":false,"required":["summary","notes","idea"],"properties":{
-                    "idea":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["topic","at"],"properties":{"topic":{"type":"string"},"at":{"type":"string"}}}]},
-                    "summary":{"type":"string"},"notes":{"type":"array","items":{"type":"object","additionalProperties":false,
-                        "required":["name","text"],"properties":{"name":{"type":"string"},"text":{"type":"string"}}}}
-                }}}}
+            "text":{"format":{"type":"json_schema","name":"memory","strict":true,"schema":contract::output_schema::<Consolidation>()}}
         });
         let lane = format!("summary-{through}");
         let response = self.response(ch, &lane, request, None).await?;
-        let result: Value = serde_json::from_str(&model::text(&response))?;
-        let body = s(&result, "summary");
+        let result: Consolidation = serde_json::from_str(&model::text(&response.output))?;
+        let body = result.summary;
         ensure!(!body.trim().is_empty(), "missing summary");
         let mut writes = vec![];
-        for update in result["notes"].as_array().context("missing notes")? {
-            let name = s(update, "name").trim_start_matches('/');
-            let text = s(update, "text");
+        for update in &result.notes {
+            let name = update.name.trim_start_matches('/');
+            let text = update.text.as_str();
             ensure!(valid(name, text), "invalid memory update");
             if let Some((_, old)) = notes.iter().find(|(path, _)| path == name)
                 && (!supplied.contains(name) || old == text)
@@ -324,19 +334,19 @@ impl Bot {
             .await?;
         }
         // A suggestion can only enter the same channel's backlog. The bot owns it.
-        let idea = &result["idea"];
-        let topic = s(idea, "topic").trim();
-        if !topic.is_empty()
-            && !topic.contains("sk-ant-")
-            && let Some(at) = automation::idea_time(s(idea, "at"), self.clock())
+        if let Some(idea) = result.idea
+            && !idea.topic.trim().is_empty()
+            && !idea.topic.contains("sk-ant-")
+            && let Some(at) = automation::idea_time(&idea.at, self.clock())
         {
+            let topic = idea.topic.trim();
             sqlx::query!("insert into samebot.schedules(channel,creator,task,zone,cadence,due,remaining,anchor_day)
                 select $1,$2,$3,'America/Los_Angeles','once',$4,1,1 where not exists
                 (select from samebot.schedules where channel=$1 and task=$3 and creator=$2 and due is not null)",ch,&self.discord.id,topic,at).execute(&mut *tx).await?;
         }
         sqlx::query!("insert into samebot.summaries values ($1,$2,$3) on conflict(channel) do update set through=excluded.through,body=excluded.body",ch,through,body).execute(&mut *tx).await?;
         tx.commit().await?;
-        Ok((through, body.into()))
+        Ok((through, body))
     }
 }
 

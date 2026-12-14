@@ -230,17 +230,12 @@ For custom emoji, use just the name (e.g. "happy_cat"). For Unicode emoji, use t
         let user = format!(
             "Conversation context:\n{context}\n\nMost recent message to react to:\n{latest}"
         );
-        let result=self.structured(ch,id,&system,&user,&[],json!({
-            "type":"object","additionalProperties":false,"required":["emojis"],
-            "properties":{"emojis":{"type":"array","items":{"type":"string"},"description":"Emoji names (for custom) or Unicode emoji characters"}}
-        })).await?;
-        for emoji in result["emojis"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .take(3)
-        {
+        #[derive(schemars::JsonSchema, serde::Deserialize)]
+        struct Reactions {
+            emojis: Vec<String>,
+        }
+        let result: Reactions = self.structured(ch, id, &system, &user, &[]).await?;
+        for emoji in result.emojis.iter().take(3) {
             if self.react(ch, id, emoji).await.is_err() {
                 log(40, "could not react", json!({"id":id}))
             }
@@ -249,7 +244,7 @@ For custom emoji, use just the name (e.g. "happy_cat"). For Unicode emoji, use t
     }
     pub async fn simple(&self, ch: &str, lane: &str, prompt: &str, text: &str) -> Result<String> {
         let r=self.response(ch,lane,json!({"instructions":prompt,"input":[{"role":"user","content":text}],"max_output_tokens":1200}),None).await?;
-        Ok(model::text(&r))
+        Ok(model::text(&r.output))
     }
 }
 

@@ -3,6 +3,7 @@
 use super::*;
 use async_openai::types::responses::websocket::ResponsesClientEvent;
 use futures_util::SinkExt;
+use serde::Deserialize;
 use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
@@ -83,15 +84,50 @@ pub struct Model {
     key: String,
     http: reqwest::Client,
 }
-fn dollars(u: &Value) -> f64 {
-    let d = &u["input_tokens_details"];
-    let n = |v: &Value| v.as_f64().unwrap_or_default();
-    let hit = n(&d["cached_tokens"]);
-    let write = n(&d["cache_write_tokens"]);
-    let long = n(&d["cache_write_tokens_details"]["ttl_12h_tokens"]);
-    let input = n(&u["input_tokens"]);
-    let output = n(&u["output_tokens"]);
-    ((input - hit - write).max(0.) * 8. + hit * 0.4 + write * 10. + long * 10. + output * 40.) / 1e6
+#[derive(serde::Deserialize)]
+pub struct Completion {
+    pub id: String,
+    pub output: Vec<Value>,
+    // Keep the entire provider record, including fields that don't affect this price.
+    usage: Value,
+}
+
+#[derive(serde::Deserialize)]
+struct Usage {
+    input_tokens: u64,
+    output_tokens: u64,
+    #[serde(default)]
+    input_tokens_details: InputDetails,
+}
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct InputDetails {
+    cached_tokens: u64,
+    cache_write_tokens: u64,
+    cache_write_tokens_details: Option<CacheWrites>,
+}
+#[derive(serde::Deserialize)]
+struct CacheWrites {
+    ttl_12h_tokens: Option<u64>,
+}
+
+fn dollars(u: &Value) -> Result<f64> {
+    let usage = Usage::deserialize(u)?;
+    let d = usage.input_tokens_details;
+    let long = d
+        .cache_write_tokens_details
+        .and_then(|v| v.ttl_12h_tokens)
+        .unwrap_or(0);
+    let fresh = usage
+        .input_tokens
+        .saturating_sub(d.cached_tokens)
+        .saturating_sub(d.cache_write_tokens);
+    Ok((fresh as f64 * 8.
+        + d.cached_tokens as f64 * 0.4
+        + d.cache_write_tokens as f64 * 10.
+        + long as f64 * 10.
+        + usage.output_tokens as f64 * 40.)
+        / 1e6)
 }
 impl Model {
     pub fn new(http: reqwest::Client, test: bool) -> Result<Self> {
@@ -235,15 +271,15 @@ impl Model {
     }
 }
 impl Bot {
-    pub async fn structured(
+    pub async fn structured<T: schemars::JsonSchema + serde::de::DeserializeOwned>(
         &self,
         ch: &str,
         id: &str,
         system: &str,
         user: &str,
         images: &[String],
-        schema: Value,
-    ) -> Result<Value> {
+    ) -> Result<T> {
+        let schema = contract::output_schema::<T>();
         let mut content = vec![json!({"type":"input_text","text":user})];
         content.extend(
             images
@@ -257,7 +293,7 @@ impl Bot {
             "max_output_tokens":2000
         });
         let result = self.response(ch, id, request, None).await?;
-        Ok(serde_json::from_str(&text(&result))?)
+        Ok(serde_json::from_str(&text(&result.output))?)
     }
     pub async fn spending(&self) -> Result<(f64, f64)> {
         let row = sqlx::query!(r#"select coalesce(sum(usd),0) as "spent!",coalesce(sum(usd) filter(where scheduled),0) as "automatic!"
@@ -280,7 +316,7 @@ impl Bot {
         lane: &str,
         mut body: Value,
         prev: Option<(&str, &[Value])>,
-    ) -> Result<Value> {
+    ) -> Result<Completion> {
         let model = "gpt-6.3-astra";
         body["model"] = json!(model);
         body["store"] = json!(false);
@@ -288,25 +324,24 @@ impl Bot {
         let start = std::time::Instant::now();
         self.check_budget(self.origin == Origin::Scheduled).await?;
         let request = std::time::Instant::now();
-        let r = self.model.generate(lane, body, prev).await?;
+        let r: Completion = serde_json::from_value(self.model.generate(lane, body, prev).await?)?;
+        ensure!(!r.id.is_empty(), "empty response id");
         let received = std::time::Instant::now();
-        let cost = dollars(&r["usage"]);
-        sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,$3,$4,$5,$6) on conflict do nothing",s(&r,"id"),channel,model,&r["usage"],cost,self.origin==Origin::Scheduled).execute(&self.db).await?;
+        let cost = dollars(&r.usage)?;
+        sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,$3,$4,$5,$6) on conflict do nothing",r.id,channel,model,&r.usage,cost,self.origin==Origin::Scheduled).execute(&self.db).await?;
         log(
             30,
             "model usage",
-            json!({"channel":channel,"cost":cost,"usage":r["usage"],"id":lane,
+            json!({"channel":channel,"cost":cost,"usage":r.usage,"id":lane,
                 "budget_ms":(request-start).as_millis(),"model_ms":(received-request).as_millis(),
                 "usage_write_ms":received.elapsed().as_millis()}),
         );
         Ok(r)
     }
 }
-pub fn text(r: &Value) -> String {
-    r["output"]
-        .as_array()
-        .into_iter()
-        .flatten()
+pub fn text(output: &[Value]) -> String {
+    output
+        .iter()
         .filter(|v| v["type"] == "message")
         .flat_map(|v| v["content"].as_array().into_iter().flatten())
         .map(|v| s(v, "text"))
@@ -360,5 +395,12 @@ fn reads_rejection_paths_without_logging_provider_prose() {
 #[test]
 fn cache_prices_are_not_additive() {
     let u = json!({"input_tokens":10000,"output_tokens":500,"input_tokens_details":{"cached_tokens":6000,"cache_write_tokens":3000,"cache_write_tokens_details":{"ttl_12h_tokens":1000}}});
-    assert!((dollars(&u) - 0.0704).abs() < 1e-8);
+    assert!((dollars(&u).unwrap() - 0.0704).abs() < 1e-8);
+}
+
+#[test]
+fn incomplete_accounting_is_not_free() {
+    assert!(dollars(&json!({"input_tokens":200})).is_err());
+    assert!(dollars(&json!({"input_tokens":"200","output_tokens":10})).is_err());
+    assert!(serde_json::from_value::<Completion>(json!({"output":[],"usage":{}})).is_err());
 }

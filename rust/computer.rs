@@ -11,7 +11,7 @@ impl Bot {
     }
 
     pub async fn answer(&self, ch: &str, id: &str, items: &[Value]) -> Result<String> {
-        let mut text = model::text(&json!({"output":[items.last()]}));
+        let mut text = model::text(items.last_chunk::<1>().context("missing response")?);
         let mut count = 0;
         for part in items
             .iter()

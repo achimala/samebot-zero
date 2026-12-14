@@ -165,11 +165,14 @@ impl Bot {
         m: &Memory,
         quality: bool,
     ) -> Result<(String, &'static str, Vec<u8>)> {
-        let idea=self.structured(&self.home,id,IMAGE_SYSTEM,&m.prompt(),&[],json!({
-            "type":"object","additionalProperties":false,"required":["prompt"],
-            "properties":{"prompt":{"type":"string","description":"The image generation prompt"}}
-        })).await?;
-        let prompt = s(&idea, "prompt").trim();
+        #[derive(schemars::JsonSchema, serde::Deserialize)]
+        struct Illustration {
+            prompt: String,
+        }
+        let idea: Illustration = self
+            .structured(&self.home, id, IMAGE_SYSTEM, &m.prompt(), &[])
+            .await?;
+        let prompt = idea.prompt.trim();
         ensure!(!prompt.is_empty(), "missing illustration prompt");
         let (ext, bytes) = self.still(prompt, "16:9", quality).await?;
         Ok((prompt.to_owned(), ext, bytes))
