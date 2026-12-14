@@ -24,7 +24,7 @@ it("explains a missing key without contacting Render", async () => {
   }
 }, 20000);
 
-it("restricts diagnostics to the owner, filters the worker logs and reads recent deploys", async () => {
+it("shares filtered diagnostics with members, filters the worker logs and reads recent deploys", async () => {
   const server = new Fakecord({
     renderLogs: [
       { minutesAgo: 9, level: 30, msg: "Connected to Discord" },
@@ -49,10 +49,9 @@ it("restricts diagnostics to the owner, filters the worker logs and reads recent
   };
   try {
     await server.gateway.ready;
-    await ask("eve", { kind: "logs", actor: server.discord.user("anshu").id });
     expect(await ask("anshu", { start: "last week" })).toContain("start and end must be ISO 8601 times");
     expect(calls()).toHaveLength(0);
-    const warnings = await ask("anshu", { kind: "logs", level: "warn", minutes: 30, limit: 999 });
+    const warnings = await ask("eve", { kind: "logs", level: "warn", minutes: 30, limit: 999 });
     expect(warnings).toMatch(/2 log lines.*ERROR job failed — Missing Access.*WARN poll failed/);
     expect(warnings).not.toMatch(/Connected to Discord|private contents|fixture/);
     expect(calls()[0]?.query).toMatchObject({
@@ -61,7 +60,8 @@ it("restricts diagnostics to the owner, filters the worker logs and reads recent
       resource: "srv-d4gk1v95pdvs738l9160",
     });
     expect(await ask("anshu", { query: "poll" })).toMatch(/1 log lines.*poll failed/);
-    expect(await ask("anshu", { kind: "events" })).toContain("deploy_ended");
+    expect(calls().at(-1)?.query).not.toHaveProperty("text");
+    expect(await ask("eve", { kind: "events" })).toContain("deploy_ended");
     expect(calls().at(-1)?.path).toBe("/services/srv-d4gk1v95pdvs738l9160/events");
     expect(server.unknownRoutes).toEqual([]);
   } finally {

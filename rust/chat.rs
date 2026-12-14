@@ -133,7 +133,7 @@ impl Bot {
             "chat prepared",
             json!({"id":id,"age_ms":age,"queue_ms":queue_ms,"prepare_ms":preparing.elapsed().as_millis()}),
         );
-        let response = self.submit(id, ch, v, &mut items, None, computer).await?;
+        let response = self.submit(id, ch, &mut items, None, computer).await?;
         Ok((items, Some(response)))
     }
     async fn turn(
@@ -191,15 +191,8 @@ impl Bot {
             ensure!(step < 8, "turn limit");
             let continuation = prev.as_deref().map(|p| (p, start));
             prev = Some(
-                self.submit(
-                    id,
-                    ch,
-                    v,
-                    &mut items,
-                    continuation,
-                    self.computer(ch).await?,
-                )
-                .await?,
+                self.submit(id, ch, &mut items, continuation, self.computer(ch).await?)
+                    .await?,
             );
         }
         anyhow::bail!("turn limit")
@@ -209,13 +202,11 @@ impl Bot {
         &self,
         id: &str,
         ch: &str,
-        v: &Value,
         items: &mut Vec<Value>,
         prev: Option<(&str, usize)>,
         computer: Value,
     ) -> Result<String> {
-        let mut tools =
-            crate::tools::definitions(ch == self.home, self.is_owner(s(&v["author"], "id")));
+        let mut tools = crate::tools::definitions(ch == self.home);
         tools.as_array_mut().unwrap().push(computer);
         let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":tools});
         let r = self

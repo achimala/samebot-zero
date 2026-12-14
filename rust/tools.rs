@@ -7,7 +7,7 @@ fn tool(name: &str, description: &str, fields: &[&str]) -> Value {
         .collect();
     json!({"type":"function","name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":fields,"additionalProperties":false},"strict":true})
 }
-pub fn definitions(home: bool, owner: bool) -> Value {
+pub fn definitions(home: bool) -> Value {
     let mut tools = vec![
         json!({"type":"web_search"}),
         json!({
@@ -70,9 +70,7 @@ pub fn definitions(home: bool, owner: bool) -> Value {
     if !home {
         tools.retain(|t| t["name"] != "file_issue" && t["name"] != "scrapbook");
     }
-    if owner {
-        tools.push(crate::logs::tool());
-    }
+    tools.push(crate::logs::tool());
     Value::Array(tools)
 }
 impl Bot {
@@ -230,7 +228,7 @@ impl Bot {
                 })
             }
             "generate_media" => self.chat_media(ch, s(call, "call_id"), v, &args).await,
-            "read_logs" if self.is_owner(s(&v["author"], "id")) => self.read_logs(&args).await,
+            "read_logs" => self.read_logs(&args).await,
             "start_fix" => self.start_fix(id, ch, s(&v["author"], "id"), &args).await,
             "coding_account" => self.coding_button(ch).await,
             "job_status" => self.status(ch).await,

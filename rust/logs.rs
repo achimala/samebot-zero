@@ -8,7 +8,7 @@ const OWNER: &str = "tea-d4gjus95pdvs738l6vv0";
 
 pub fn tool() -> Value {
     json!({"type":"function","name":"read_logs","strict":true,
-        "description":"Read samebot's prod logs from Render (newest window first, returned oldest first), or with kind 'events' its recent deploys, crashes and restarts. Lines are 'time LEVEL msg {fields} — error (src frame)'.",
+        "description":"Read samebot's prod logs from Render (newest window first, returned oldest first), or with kind 'events' its recent deploys, crashes and restarts. Only filtered worker diagnostics are visible. Account website errors and private fields are omitted.",
         "parameters":{"type":"object","additionalProperties":false,
             "required":["kind","minutes","start","end","level","query","limit"],
             "properties":{
@@ -227,9 +227,7 @@ impl Bot {
             params.push(("level", "error"))
         }
         let query = s(args, "query");
-        if !query.is_empty() {
-            params.push(("text", query))
-        }
+        // Match only public fields. Render text search would expose matches in private fields.
         let data = self.render_data(false, &params).await?;
         let query = query.to_lowercase();
         let mut lines = data["logs"]
