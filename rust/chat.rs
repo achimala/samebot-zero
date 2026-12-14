@@ -25,7 +25,7 @@ impl Bot {
                 .with_timezone(&chrono_tz::America::Los_Angeles)
                 .format("%A %Y-%m-%d %H:%M")
         );
-        if let Err(e) = self.scrapbook_activity(ch, id, v).await {
+        if let Err(e) = self.scrapbook_activity(ch, id).await {
             log(
                 Log::ScrapbookDetectionFailed,
                 json!({"error":e.to_string()}),

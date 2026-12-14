@@ -1,5 +1,5 @@
 use super::*;
-use chrono::{Timelike, Utc};
+use chrono::{DateTime, Days, TimeZone, Timelike, Utc};
 use chrono_tz::America::Los_Angeles;
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -11,52 +11,65 @@ pub enum Task {
     Idle { last: String },
 }
 
-fn daily(hour: u32) -> Option<Task> {
-    match hour {
-        4 => Some(Task::Summary),
-        8 => Some(Task::Daily),
-        _ => None,
+impl Task {
+    // Match existing event IDs so a deploy during a posting window cannot repeat it.
+    pub fn event_id(&self, now: DateTime<Utc>) -> String {
+        let date = now.with_timezone(&Los_Angeles).date_naive();
+        match self {
+            Self::Daily => format!("daily-{date}"),
+            Self::Summary => format!("summary-{date}"),
+            Self::Idle { last } => format!("idle-{last}"),
+            Self::Detect { last } => format!("detect-{last}"),
+        }
     }
 }
+
+fn first_daily(now: DateTime<Utc>, hour: u32) -> Result<i64> {
+    let local = now.with_timezone(&Los_Angeles);
+    // A restart within the original hour can catch up. Don't send breakfast at noon.
+    let date = local
+        .date_naive()
+        .checked_add_days(Days::new(u64::from(local.hour() > hour)))
+        .context("invalid schedule date")?;
+    let wall = date
+        .and_hms_opt(hour, 0, 0)
+        .context("invalid schedule hour")?;
+    Ok(Los_Angeles
+        .from_local_datetime(&wall)
+        .single()
+        .context("invalid Pacific time")?
+        .timestamp())
+}
+
 impl Bot {
-    pub async fn schedule_task(&self, id: String, ch: &str, task: Task) -> Result<()> {
-        self.queue_event(EventKind::Schedule, &id, ch, serde_json::to_value(task)?)
-            .await
-    }
-    async fn schedule_tick(&self) -> Result<()> {
-        let now = Utc::now().with_timezone(&Los_Angeles);
-        if let Some(task) = daily(now.hour()) {
-            let ch = if task == Task::Daily {
-                env_or("IMAGE_OF_DAY_CHANNEL_ID", &self.home)
-            } else {
-                "maintenance".into()
-            };
-            let key = if task == Task::Daily {
-                "daily"
-            } else {
-                "summary"
-            };
-            self.schedule_task(format!("{key}-{}", now.date_naive()), &ch, task)
-                .await?;
-        }
-        let idle = self.scrapbook_state.lock().unwrap().idle();
-        if let Some(id) = idle
-            && !automation::quiet(Utc::now())
-        {
-            self.schedule_task(format!("idle-{id}"), &self.home, Task::Idle { last: id })
-                .await?;
+    async fn daily_schedules(&self) -> Result<()> {
+        let image_channel = env_or("IMAGE_OF_DAY_CHANNEL_ID", &self.home);
+        let now = self.clock();
+        for (task, channel, hour, name) in [
+            (Task::Summary, "maintenance", 4, "Nightly maintenance"),
+            (Task::Daily, image_channel.as_str(), 8, "Image of the day"),
+        ] {
+            let due = first_daily(now, hour)?;
+            sqlx::query!("insert into samebot.schedules as s(channel,creator,task,zone,cadence,due,anchor_day,builtin)
+                values($1,$2,$3,$4,'daily',$5,1,$6)
+                on conflict ((builtin->>'task')) do update set channel=excluded.channel,
+                creator=excluded.creator,due=greatest(s.due,excluded.due)", channel,&self.discord.id,name,Los_Angeles.name(),due,json!(task))
+                .execute(&self.db).await?;
         }
         Ok(())
     }
+
     pub async fn schedule(self) {
+        let mut initialized = false;
         loop {
+            if !initialized {
+                match self.daily_schedules().await {
+                    Ok(()) => initialized = true,
+                    Err(e) => log(Log::ScheduleFailed, json!({"error":e.to_string()})),
+                }
+            }
             if let Err(e) = self.due_schedules().await {
                 log(Log::ScheduleFailed, json!({"error":e.to_string()}));
-            }
-            if !self.test
-                && let Err(e) = self.schedule_tick().await
-            {
-                log(Log::ScheduleFailed, json!({"error":e.to_string()}))
             }
             tokio::time::sleep(Duration::from_millis(if self.test { 250 } else { 60000 })).await;
         }
@@ -100,7 +113,8 @@ impl Bot {
     async fn image_of_day(&self, ch: &str, id: &str) -> Result<()> {
         let (count, history) = self.recent_context(ch, true).await?;
         let subjects = self.list_subjects().await?;
-        let today = Utc::now()
+        let today = self
+            .clock()
             .with_timezone(&Los_Angeles)
             .format("%A, %b %d")
             .to_string();
@@ -175,10 +189,15 @@ Pick one joke or visual idea and commit to it — one scene, one style, not a co
     }
 }
 #[test]
-fn daily_tasks_have_distinct_windows() {
-    assert_eq!(daily(4), Some(Task::Summary));
-    assert_eq!(daily(8), Some(Task::Daily));
-    assert_eq!(daily(9), None);
+fn daily_start_keeps_the_current_hour_and_skips_expired_windows_across_dst() {
+    let now = "2026-03-07T16:59:00Z".parse().unwrap();
+    let at = |iso: &str| iso.parse::<DateTime<Utc>>().unwrap().timestamp();
+    assert_eq!(first_daily(now, 8).unwrap(), at("2026-03-07T16:00:00Z"));
+    assert_eq!(first_daily(now, 4).unwrap(), at("2026-03-08T11:00:00Z"));
+    assert_eq!(
+        first_daily(now + chrono::TimeDelta::minutes(1), 8).unwrap(),
+        at("2026-03-08T15:00:00Z")
+    );
 }
 
 #[test]

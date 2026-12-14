@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id from samebot.schedules where due <= $1 and not ($2 and creator=$3) order by due,id",
+  "query": "select id from samebot.schedules where due <= $1 and not ($2 and creator=$3 and builtin is distinct from $4::jsonb) order by due,id",
   "describe": {
     "columns": [
       {
@@ -13,12 +13,13 @@
       "Left": [
         "Int8",
         "Bool",
-        "Text"
+        "Text",
+        "Jsonb"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "fa6ad12fcd8103aade7321f6aa0d093a76059b79e1537634e6b53a1067870743"
+  "hash": "a96f759f5a011d1f067f374f8962d1ee21f058ca8b8286155d6407bf67d419d4"
 }

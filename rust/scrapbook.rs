@@ -1,26 +1,15 @@
 use super::*;
 
-// A restart alone must never trigger a conversation starter. Only activity
-// from a person in the main channel arms the 90-minute timer.
 #[derive(Default)]
 pub struct Activity {
-    last: Option<(String, std::time::Instant)>,
     messages: u8,
     last_saved: Option<i64>,
 }
 
 impl Activity {
-    fn message(&mut self, id: &str) -> bool {
-        self.last = Some((id.into(), std::time::Instant::now()));
+    fn message(&mut self) -> bool {
         self.messages = (self.messages + 1) % 6;
         self.messages == 0
-    }
-
-    pub fn idle(&self) -> Option<String> {
-        self.last
-            .as_ref()
-            .filter(|(_, at)| at.elapsed() >= Duration::from_secs(90 * 60))
-            .map(|(id, _)| id.clone())
     }
 }
 
@@ -111,14 +100,25 @@ impl Memory {
 }
 
 impl Bot {
-    pub async fn scrapbook_activity(&self, ch: &str, id: &str, v: &wire::Message) -> Result<()> {
-        if ch == self.home && input::regular(v) && self.scrapbook_state.lock().unwrap().message(id)
-        {
-            // Keep the detection request off the critical path of the triggering turn.
-            self.schedule_task(
-                format!("detect-{id}"),
+    pub async fn scrapbook_activity(&self, ch: &str, id: &str) -> Result<()> {
+        if ch != self.home {
+            return Ok(());
+        }
+        let idle = schedule::Task::Idle { last: id.into() };
+        sqlx::query!("insert into samebot.schedules(channel,creator,task,zone,cadence,due,remaining,anchor_day,builtin)
+            values($1,$2,'Idle scrapbook',$3,'once',$4,1,1,$5)
+            on conflict ((builtin->>'task')) do update set channel=excluded.channel,
+            creator=excluded.creator,due=excluded.due,remaining=1,builtin=excluded.builtin
+            where samebot.schedules.builtin is distinct from excluded.builtin",
+            ch,&self.discord.id,chrono_tz::America::Los_Angeles.name(),self.clock().timestamp()+90*60,json!(idle))
+            .execute(&self.db).await?;
+        if self.scrapbook_state.lock().unwrap().message() {
+            let detect = schedule::Task::Detect { last: id.into() };
+            self.queue_event(
+                EventKind::Schedule,
+                &detect.event_id(self.clock()),
                 ch,
-                schedule::Task::Detect { last: id.into() },
+                json!(detect),
             )
             .await?;
         }
@@ -192,26 +192,16 @@ impl Bot {
     }
 
     pub async fn idle_scrapbook(&self, id: &str, last: &str) -> Result<()> {
-        let stale = self
-            .scrapbook_state
-            .lock()
-            .unwrap()
-            .last
-            .as_ref()
-            .is_some_and(|(current, _)| current != last);
-        if stale {
-            return Ok(());
-        }
-        if let Some(m) = self.random_memory().await? {
+        // A newer message can rearm the timer while this event waits in the channel queue.
+        let stale = sqlx::query_scalar!(
+            r#"select exists(select from samebot.schedules
+            where builtin->>'task'=$1::jsonb->>'task' and builtin<>$1) as "stale!""#,
+            json!(schedule::Task::Idle { last: last.into() })
+        )
+        .fetch_one(&self.db)
+        .await?;
+        if !stale && let Some(m) = self.random_memory().await? {
             self.post_memories(id, &[m], true).await?;
-            let mut state = self.scrapbook_state.lock().unwrap();
-            if state
-                .last
-                .as_ref()
-                .is_some_and(|(current, _)| current == last)
-            {
-                state.last = None
-            }
         }
         Ok(())
     }
@@ -332,17 +322,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_human_activity_arms_the_idle_timer_and_every_sixth_triggers_detection() {
+    fn every_sixth_message_triggers_detection() {
         let mut activity = Activity::default();
-        assert_eq!(activity.idle(), None);
         for n in 1..=12 {
-            assert_eq!(activity.message(&n.to_string()), n % 6 == 0)
+            assert_eq!(activity.message(), n % 6 == 0)
         }
-        assert_eq!(activity.idle(), None);
-        activity.last.as_mut().unwrap().1 -= Duration::from_secs(90 * 60);
-        assert_eq!(activity.idle().as_deref(), Some("12"));
-        activity.message("13");
-        assert_eq!(activity.idle(), None);
     }
 
     #[test]

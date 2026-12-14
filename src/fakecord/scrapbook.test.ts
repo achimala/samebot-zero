@@ -15,7 +15,8 @@ it("saves conservatively, remembers context across a restart, and illustrates th
   await server.startDb();
   const db = new Client({ connectionString: server.db!.url });
   await db.connect();
-  const launch = () => startBot(server, { brain: "scripted",env:{FAKECORD_NOW:"2030-01-06T18:00:00Z"} });
+  const launch = (time = "18:00") =>
+    startBot(server, { brain: "scripted", env: { FAKECORD_NOW: "2030-01-06T" + time + ":00Z" } });
   let child = launch();
   const until = (f: () => boolean | Promise<boolean>) => expect.poll(f, { timeout: 8000, interval: 80 }).toBe(true);
   const events = (kind: string) => server.trace.events.filter((e) => e.kind === kind);
@@ -23,15 +24,6 @@ it("saves conservatively, remembers context across a restart, and illustrates th
   const rows = async () => (await db.query("select key_message,author,context from public.scrapbook_memories")).rows;
   const complete = async (id: string) =>
     until(async () => (await db.query("select state from samebot.events where id=$1", [id])).rows[0]?.state === "done");
-  const schedule = async (task: string, last: string) => {
-    const id = task + "-" + last;
-    await db.query("insert into samebot.events(id,channel,kind,data) values($1,$2,'SCHEDULE',$3)", [
-      id,
-      DEFAULT_IDS.mainChannelId,
-      { task, last },
-    ]);
-    await complete(id);
-  };
   const describeScene = {
     instructions: "You write image generation prompts",
     steps: [{ say: JSON.stringify({ prompt: scene }) }],
@@ -83,7 +75,17 @@ it("saves conservatively, remembers context across a restart, and illustrates th
     const last = await batch();
     expect(await rows()).toHaveLength(1);
     server.brain.setScript({ replies: [describeScene] });
-    await schedule("idle", last);
+    // An old queued event loses to the latest message. The new deadline survives a restart.
+    await db.query("insert into samebot.events(id,channel,kind,data) values($1,$2,'SCHEDULE',$3)", [
+      "idle-" + sixth.id, DEFAULT_IDS.mainChannelId, { task: "idle", last: sixth.id },
+    ]);
+    await complete("idle-" + sixth.id);
+    expect(posts()).toEqual([]);
+    const idle = await db.query("select due from samebot.schedules where builtin=$1", [{ task: "idle", last }]);
+    expect(idle.rows).toEqual([{ due: String(Date.parse("2030-01-06T19:30:00Z") / 1000) }]);
+    await stopBot(child);
+    child = launch("19:30");
+    await complete("idle-" + last);
     const idea = events("brain.request").at(-1)!;
     expect(idea.instructions).toContain("ONE focal point");
     expect(idea.text).toContain("<bob> pickle jar");
@@ -152,22 +154,32 @@ it("uses only the last day of chat for the morning meme and posts its caption se
   await server.start();
   await server.startDb();
   const db = new Client({ connectionString: server.db!.url });
-  const child = startBot(server, { brain: "scripted",env:{FAKECORD_NOW:"2030-01-06T18:00:00Z"} });
+  const launch = (hour: string) =>
+    startBot(server, { brain: "scripted", env: { FAKECORD_NOW: "2030-01-06T" + hour + ":00Z" } });
+  let child = launch("12:00");
   try {
     await server.gateway.ready;
     await db.connect();
+    // Only private maintenance runs at 4 am Pacific. No activity means no idle timer.
+    const done = async (id: string) =>
+      expect.poll(async () => (await db.query("select state from samebot.events where id=$1", [id])).rows[0]?.state,
+        { timeout: 6000 }).toBe("done");
+    await done("summary-2030-01-06");
+    expect((await db.query("select id from samebot.schedules")).rowCount).toBe(2);
+    expect(server.trace.events.filter((e) => e.kind === "brain.request")).toHaveLength(0);
+    await stopBot(child);
     const ch = DEFAULT_IDS.mainChannelId;
     await db.query(
       "insert into samebot.chat(id,channel,author,body,created) values('1',$1,'alice','yesterday',now()-interval '25 hours'),('2',$1,'alice','today',now()),('3',$1,'bob','one',now()),('4',$1,'bob','two',now())",
       [ch],
     );
-    await db.query("insert into samebot.events(id,channel,kind,data) values('morning',$1,'SCHEDULE',$2)", [
-      ch,
-      { task: "daily" },
-    ]);
-    await expect.poll(() => server.read("general").length, { timeout: 6000 }).toBe(2);
+    child = launch("16:01");
+    await done("daily-2030-01-06");
+    expect(server.read("general")).toHaveLength(2);
+    const next = await db.query("select due from samebot.schedules where builtin=$1", [{ task: "daily" }]);
+    expect(next.rows).toEqual([{ due: String(Date.parse("2030-01-07T16:00:00Z") / 1000) }]);
     const idea = server.trace.events.find((e) => e.kind === "brain.request")!;
-    expect(idea.text).toMatch(/^Date: .*\. Keep caption under 120 characters\.$/);
+    expect(idea.text).toBe("Date: Sunday, Jan 06. Keep caption under 120 characters.");
     expect(idea.instructions).toContain("alice: today");
     expect(idea.instructions).not.toContain("yesterday");
     expect(server.trace.events.find((e) => e.kind === "gemini")).toMatchObject({

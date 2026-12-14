@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select creator,channel,zone,remaining,due as \"due!\",cadence as \"cadence!: Cadence\",anchor_day\n            from samebot.schedules where id=$1 and due <= $2 for update skip locked",
+  "query": "select creator,channel,zone,remaining,due as \"due!\",cadence as \"cadence!: Cadence\",anchor_day,builtin as \"builtin: sqlx::types::Json<schedule::Task>\"\n            from samebot.schedules where id=$1 and due <= $2 for update skip locked",
   "describe": {
     "columns": [
       {
@@ -37,6 +37,11 @@
         "ordinal": 6,
         "name": "anchor_day",
         "type_info": "Int4"
+      },
+      {
+        "ordinal": 7,
+        "name": "builtin: sqlx::types::Json<schedule::Task>",
+        "type_info": "Jsonb"
       }
     ],
     "parameters": {
@@ -52,8 +57,9 @@
       true,
       true,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "77c6be33367f4fc8fa5209ca0d1cb2b8e2d9893fa3a4308b1a1211d43bc05d1c"
+  "hash": "e2348c0507e0ad9c16812e5cf4010f60c43715887f8f195ec63eb808fed42ef0"
 }

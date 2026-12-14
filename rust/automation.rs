@@ -57,13 +57,13 @@ impl Bot {
             }
             Schedule::List => {
                 let rows:Vec<Value>=sqlx::query_scalar!(r#"select jsonb_build_object('id',id,'proactive',creator=$3,'task',task,'repeat',cadence,'remaining',remaining,'timezone',zone,'next',to_timestamp(due) at time zone zone,'mine',creator=$2)
-                as "value!" from samebot.schedules where channel=$1 and due is not null order by due,id"#,ch,actor,&self.discord.id).fetch_all(&self.db).await?;
+                as "value!" from samebot.schedules where channel=$1 and builtin is null and due is not null order by due,id"#,ch,actor,&self.discord.id).fetch_all(&self.db).await?;
                 return Ok(json!(rows));
             }
             Schedule::Create { plan } => (plan, self.db.begin().await?),
             Schedule::Cancel { id } | Schedule::Replace { id, .. } => {
                 let mut tx = self.db.begin().await?;
-                let changed=sqlx::query!("update samebot.schedules set due=null,cancelled=true where id=$1 and channel=$2 and (creator=$3 or $4 or (creator=$5 and $6)) and not cancelled",id,ch,actor,self.is_owner(actor),&self.discord.id,matches!(request,Schedule::Cancel{..})).execute(&mut *tx).await?;
+                let changed=sqlx::query!("update samebot.schedules set due=null,cancelled=true where id=$1 and channel=$2 and builtin is null and (creator=$3 or $4 or (creator=$5 and $6)) and not cancelled",id,ch,actor,self.is_owner(actor),&self.discord.id,matches!(request,Schedule::Cancel{..})).execute(&mut *tx).await?;
                 if changed.rows_affected() == 0 {
                     return Ok(json!(
                         "No matching schedule you can change in this conversation."
@@ -131,8 +131,8 @@ impl Bot {
 
     pub async fn due_schedules(&self) -> Result<()> {
         let now = self.clock();
-        let ids = sqlx::query_scalar!("select id from samebot.schedules where due <= $1 and not ($2 and creator=$3) order by due,id",
-            now.timestamp(), quiet(now), &self.discord.id).fetch_all(&self.db).await?;
+        let ids = sqlx::query_scalar!("select id from samebot.schedules where due <= $1 and not ($2 and creator=$3 and builtin is distinct from $4::jsonb) order by due,id",
+            now.timestamp(), quiet(now), &self.discord.id,json!(schedule::Task::Summary)).fetch_all(&self.db).await?;
         for id in ids {
             if let Err(e) = self.advance_schedule(id, now).await {
                 log(
@@ -146,7 +146,7 @@ impl Bot {
 
     async fn advance_schedule(&self, id: i64, now: DateTime<Utc>) -> Result<()> {
         let mut tx = self.db.begin().await?;
-        let Some(row)=sqlx::query!(r#"select creator,channel,zone,remaining,due as "due!",cadence as "cadence!: Cadence",anchor_day
+        let Some(row)=sqlx::query!(r#"select creator,channel,zone,remaining,due as "due!",cadence as "cadence!: Cadence",anchor_day,builtin as "builtin: sqlx::types::Json<schedule::Task>"
             from samebot.schedules where id=$1 and due <= $2 for update skip locked"#,id,now.timestamp()).fetch_optional(&mut *tx).await? else {return Ok(())};
         let proactive = row.creator == self.discord.id;
         let zone: Tz = row.zone.parse()?;
@@ -175,15 +175,22 @@ impl Bot {
             due = t.timestamp();
         };
         // Use the normal per-channel queue. Advancing and enqueueing commit together.
+        let (key, kind, data) = if let Some(sqlx::types::Json(task)) = row.builtin {
+            (task.event_id(now), EventKind::Schedule, json!(task))
+        } else {
+            (
+                format!("wake-{id}-{due}"),
+                EventKind::Wake,
+                json!(Wake {
+                    schedule: id,
+                    due,
+                    proactive
+                }),
+            )
+        };
         sqlx::query!(
-            "insert into samebot.events(id,channel,kind,data) values($1,$2,'WAKE',$3)",
-            format!("wake-{id}-{due}"),
-            row.channel,
-            json!(Wake {
-                schedule: id,
-                due,
-                proactive
-            })
+            "insert into samebot.events(id,channel,kind,data) values($1,$2,$3,$4) on conflict (id) do nothing",
+            key, row.channel, kind as EventKind, data
         )
         .execute(&mut *tx)
         .await?;

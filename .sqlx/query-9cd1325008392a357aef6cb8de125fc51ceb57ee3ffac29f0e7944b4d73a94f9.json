@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.schedules set due=null,cancelled=true where id=$1 and channel=$2 and builtin is null and (creator=$3 or $4 or (creator=$5 and $6)) and not cancelled",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Bool",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9cd1325008392a357aef6cb8de125fc51ceb57ee3ffac29f0e7944b4d73a94f9"
+}

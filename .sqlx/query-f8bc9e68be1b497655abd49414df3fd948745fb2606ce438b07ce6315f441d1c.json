@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.events(id,channel,kind,data) values($1,$2,$3,$4) on conflict (id) do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8bc9e68be1b497655abd49414df3fd948745fb2606ce438b07ce6315f441d1c"
+}
