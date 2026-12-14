@@ -286,7 +286,9 @@ impl Bot {
             .or_else(|| key.strip_prefix("img-edit-modal-"))
             .or_else(|| key.strip_prefix("scrapbook-edit-modal-"))
         {
-            let original = self.source_message(ch, id).await.unwrap_or_default();
+            let Some(original) = self.source_message(ch, id).await? else {
+                return Ok("Couldn't find the original image to edit.".into());
+            };
             let Some(file) = discord::image_attachment(&original)
                 .filter(|_| original["author"]["id"] == self.discord.id)
             else {

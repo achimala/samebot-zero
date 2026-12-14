@@ -163,27 +163,37 @@ impl Bot {
                 return self.answer(ch, id, &items).await;
             }
             for call in calls.iter().rev() {
-                let key = if call["name"] == "start_fix" {
-                    format!("start-fix-{id}")
-                } else {
-                    format!("{id}-{}", s(call, "call_id"))
-                };
-                let result = if call["name"] == "read_images" {
-                    // Refresh signed URLs on retry without retaining copies in actions.
-                    self.tool(ch, id, v, call).await
-                } else {
-                    self.once(&key, self.tool(ch, id, v, call)).await
+                let name = s(call, "name");
+                let action = self.tool(ch, id, v, call);
+                // Reads can run again after a restart. Only external effects need a receipt.
+                let result = match name {
+                    "read_images" | "read_logs" | "search_memory" | "job_status" => action.await,
+                    "start_fix" => self.once(&format!("start-fix-{id}"), action).await,
+                    _ => {
+                        self.once(&format!("{id}-{}", s(call, "call_id")), action)
+                            .await
+                    }
                 };
                 let output = match result {
-                    Ok(value) if call["name"] == "read_images" => value,
+                    Ok(value) if name == "read_images" || value.is_string() => value,
                     Ok(value) => Value::String(value.to_string()),
                     Err(e) => {
-                        log(
-                            40,
-                            "tool failed",
-                            json!({"tool":call["name"],"error":e.to_string()}),
-                        );
-                        "Tool failed or was interrupted. Do not retry automatically.".into()
+                        let reason = if let Some(http) = e.downcast_ref::<reqwest::Error>() {
+                            match http.status() {
+                                Some(status) => format!("HTTP {status}"),
+                                None if http.is_timeout() => "request timed out".into(),
+                                None if http.is_decode() => "invalid response".into(),
+                                None => "connection failed".into(),
+                            }
+                        } else if e.is::<sqlx::Error>() {
+                            "database error".into()
+                        } else if e.is::<serde_json::Error>() {
+                            "invalid JSON".into()
+                        } else {
+                            "could not confirm the result".into()
+                        };
+                        log(40, "tool failed", json!({"tool":name,"error":reason}));
+                        format!("{name}: {reason}").into()
                     }
                 };
                 items.push(json!({"type":"function_call_output","call_id":call["call_id"],"output":output}));
