@@ -87,8 +87,7 @@ impl Discord {
                 .await
             {
                 log(
-                    40,
-                    "emoji guild registration failed",
+                    Log::EmojiGuildRegistrationFailed,
                     json!({"error":e.to_string()}),
                 );
             }

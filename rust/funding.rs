@@ -137,14 +137,7 @@ impl Bot {
                 return Ok("That review changed. Request a fresh revision.".into());
             }
         } else {
-            let thread = self
-                .discord
-                .api(
-                    reqwest::Method::POST,
-                    &format!("/channels/{ch}/messages/{id}/threads"),
-                    json!({"name":format!("fix: {}",clip(&task.replace('\n'," "),70))}),
-                )
-                .await?;
+            let thread = self.fix_thread(id, ch, task).await?;
             let target = wire::Id::deserialize(thread)?.id;
             sqlx::query!(
                 "insert into samebot.jobs(id,channel,thread,task,status,branch,requester,run_id)

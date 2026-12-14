@@ -19,7 +19,10 @@ struct Idea {
 }
 
 impl Bot {
-    async fn vector(&self, text: &str) -> Result<String> {
+    async fn vector(&self, text: &str) -> Option<String> {
+        optional(Log::EmbeddingFailed, self.embedding(text).await)
+    }
+    async fn embedding(&self, text: &str) -> Result<String> {
         if self.test {
             return Ok(format!("[1{}]", ",0".repeat(511)));
         }
@@ -50,7 +53,7 @@ impl Bot {
     pub async fn remember(&self, ch: &str, name: &str, text: &str, source: &str) -> Result<()> {
         let name = name.trim().trim_start_matches('/');
         ensure!(valid(name, text), "invalid or oversized note");
-        let vector = self.vector(text).await.ok();
+        let vector = self.vector(text).await;
         sqlx::query_file!(
             "rust/save_note.sql",
             ch,
@@ -75,7 +78,7 @@ impl Bot {
         }
         let mut matches:Vec<String>=sqlx::query_scalar!(r#"select author||': '||left(body,500) as "value!" from samebot.chat
            where channel=$1 and to_tsvector('simple',body) @@ websearch_to_tsquery('simple',$2) order by created desc,seq desc limit 6"#,ch,q).fetch_all(&self.db).await?;
-        let vector = self.vector(q).await.ok();
+        let vector = self.vector(q).await;
         let notes:Vec<String>=sqlx::query_scalar!(r#"select name||': '||left(body,2500) as "value!" from samebot.notes
             where channel=$1 and (strpos(lower(name||' '||body),lower($2))>0 or embedding is not null and $3::text is not null)
             order by (strpos(lower(name||' '||body),lower($2))>0) desc,embedding <=> $3::text::vector,updated desc limit 4"#,ch,q,vector).fetch_all(&self.db).await?;
@@ -142,7 +145,7 @@ impl Bot {
         let mut facts = self.facts(ch, &aliases, None).await?;
         // With zero or one fact per speaker no vector can change the order.
         if facts.iter().any(|list| list.len() > 1)
-            && let Ok(vector) = self.vector(&query).await
+            && let Some(vector) = self.vector(&query).await
         {
             facts = self.facts(ch, &aliases, Some(&vector)).await?;
         }
@@ -249,8 +252,7 @@ impl Bot {
                     }
                     Err(e) => {
                         log(
-                            40,
-                            "memory consolidation failed",
+                            Log::MemoryConsolidationFailed,
                             json!({"error":e.to_string()}),
                         );
                         break;
@@ -313,7 +315,7 @@ impl Bot {
             "instructions":system,
             "input":[{"role":"user","content":format!("{info}\n\n{label}:\n{transcript}")}],
             "max_output_tokens":8000,
-            "text":{"format":{"type":"json_schema","name":"memory","strict":true,"schema":contract::output_schema::<Consolidation>()}}
+            "text":{"format":{"type":"json_schema","name":"memory","strict":true,"schema":contract::output_schema::<Consolidation>()?}}
         });
         let lane = format!("summary-{through}");
         let response = self.response(ch, &lane, request, None).await?;
@@ -330,7 +332,7 @@ impl Bot {
             {
                 continue;
             }
-            writes.push((name, text, self.vector(text).await.ok()));
+            writes.push((name, text, self.vector(text).await));
         }
         let mut tx = self.db.begin().await?;
         for (name, text, embedding) in writes {
@@ -478,11 +480,12 @@ fn round_robin(notes: &[(&str, Vec<String>)]) -> String {
 }
 
 async fn timely(f: impl Future<Output = Result<String>>) -> String {
-    tokio::time::timeout(Duration::from_secs(2), f)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default()
+    let result = tokio::time::timeout(Duration::from_secs(2), f).await;
+    optional(
+        Log::MemoryLookupFailed,
+        result.map_err(anyhow::Error::from).and_then(|r| r),
+    )
+    .unwrap_or_default()
 }
 fn cache(body: &str, ttl: &str) -> Value {
     json!({"role":"user","content":[{"type":"input_text","text":body,"prompt_cache_breakpoint":{"mode":"explicit","ttl":ttl}}]})

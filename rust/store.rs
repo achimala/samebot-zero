@@ -1,4 +1,13 @@
 use super::*;
+use futures_util::FutureExt;
+
+#[derive(Debug)]
+pub struct Unconfirmed;
+impl std::fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("action outcome unknown, check before retrying")
+    }
+}
 
 impl Bot {
     pub async fn ingest(&self, kind: EventKind, data: Value) -> Result<()> {
@@ -68,22 +77,26 @@ impl Bot {
     }
     // One process holds the deployment lock. Claim just the oldest event per channel.
     pub async fn dispatch(self) {
-        if let Err(e) = self.run_queue().await {
-            log(50, "queue stopped", json!({"error":e.to_string()}));
-            std::process::exit(1)
-        }
-    }
-    async fn run_queue(&self) -> Result<()> {
-        sqlx::query!("update samebot.events set state='queued' where state='running'")
-            .execute(&self.db)
-            .await?;
+        let delay = Duration::from_millis(if self.test { 200 } else { 5000 });
         let mut tasks = tokio::task::JoinSet::new();
+        let mut recover = true;
         loop {
-            while let Some(done) = tasks.try_join_next() {
-                done??;
+            // A lost claim response can leave rows running without a handler.
+            // Drain known handlers before reclaiming any outstanding rows.
+            if recover && tasks.is_empty() {
+                if let Err(e) =
+                    sqlx::query!("update samebot.events set state='queued' where state='running'")
+                        .execute(&self.db)
+                        .await
+                {
+                    log(Log::QueueRecoveryFailed, json!({"error":e.to_string()}));
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                recover = false;
             }
-            if tasks.len() < 16 {
-                let rows = sqlx::query!(r#"with active as (
+            if !recover && tasks.len() < 16 {
+                let rows = match sqlx::query!(r#"with active as (
                         select distinct on (channel) seq,state from samebot.events
                         where state in ('running','queued')
                           and not ($2 and state='queued' and kind='WAKE' and data @> '{"proactive":true}')
@@ -92,37 +105,45 @@ impl Bot {
                      update samebot.events set state='running', updated=now()
                      where seq in (select seq from active where state='queued' order by seq limit $1)
                      returning id,channel,kind,data"#,(16 - tasks.len()) as i64,automation::quiet(self.clock()))
-                .fetch_all(&self.db)
-                .await?;
+                .fetch_all(&self.db).await {
+                    Ok(rows) => rows,
+                    Err(e) => {
+                        recover=true;
+                        log(Log::QueueClaimFailed,json!({"error":e.to_string()}));
+                        tokio::time::sleep(delay).await;
+                        continue;
+                    }
+                };
                 for row in rows {
                     let bot = self.clone();
+                    let db = self.db.clone();
                     tasks.spawn(async move {
-                        let id: &str = &row.id;
-                        let channel: &str = &row.channel;
-                        let result = bot
-                            .process(id, channel, &row.kind,row.data)
-                            .await;
+                        let id = &row.id;
+                        let process = bot.process(id, &row.channel, &row.kind, row.data);
+                        let result = std::panic::AssertUnwindSafe(process).catch_unwind().await
+                            .unwrap_or_else(|_| Err(anyhow::anyhow!("event handler panicked")));
                         let state = if let Err(e) = result {
-                            log(
-                                50,
-                                "event failed",
-                                json!({"id":id,"error":format!("{e:#}")}),
-                            );
+                            log(Log::EventFailed,json!({"id":id,"error":e.to_string()}));
                             "failed"
                         } else {
                             "done"
                         };
-                        sqlx::query!("with cleared as (delete from samebot.turns where id=$1) update samebot.events set state=$2,updated=now(),data='{}' where id=$1",id,state)
-                            .execute(&bot.db)
-                            .await?;
-                        Ok::<_, anyhow::Error>(())
+                        // Retry only the receipt. The handler may already have posted or spent money.
+                        while let Err(e) = sqlx::query!("with cleared as (delete from samebot.turns where id=$1) update samebot.events set state=$2,updated=now(),data='{}' where id=$1",id,state)
+                            .execute(&db).await {
+                            log(Log::EventCompletionFailed,json!({"id":id,"error":e.to_string()}));
+                            tokio::time::sleep(delay).await;
+                        }
                     });
                 }
             }
             tokio::select! {
                 _=self.queued.notified()=>{},
-                Some(done)=tasks.join_next(), if !tasks.is_empty()=>done??,
-                _=tokio::time::sleep(Duration::from_millis(if self.test {200} else {5000}))=>{}
+                Some(done)=tasks.join_next()=>if let Err(e) = done {
+                    log(Log::EventFailed,json!({"error":e.to_string()}));
+                    recover=true;
+                },
+                _=tokio::time::sleep(delay)=>{}
             }
         }
     }
@@ -145,17 +166,36 @@ impl Bot {
         if inserted == 0 {
             return sqlx::query_scalar!("select result from samebot.actions where id=$1", key)
                 .fetch_one(&self.db)
-                .await?
-                .context("previous action interrupted, check before retry");
+                .await
+                .context(Unconfirmed)?
+                .context(Unconfirmed);
         }
-        let result = action.await?;
-        sqlx::query!(
+        let result = match action.await {
+            // A lost response does not prove the remote write failed.
+            Err(e)
+                if e.downcast_ref::<reqwest::Error>().is_some_and(|e| {
+                    !e.is_connect()
+                        && (e.is_timeout()
+                            || e.is_body()
+                            || e.is_decode()
+                            || e.is_request()
+                            || e.status().is_some_and(|s| s.is_server_error()))
+                }) =>
+            {
+                return Err(e.context(Unconfirmed));
+            }
+            result => result?,
+        };
+        let saved = sqlx::query!(
             "update samebot.actions set result=$2 where id=$1",
             key,
             &result
         )
         .execute(&self.db)
-        .await?;
-        Ok(result)
+        .await
+        .context(Unconfirmed)?;
+        (saved.rows_affected() == 1)
+            .then_some(result)
+            .context(Unconfirmed)
     }
 }

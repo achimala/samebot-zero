@@ -257,7 +257,7 @@ impl Bot {
                         .await?;
                     self.record_media(&self.home, &message).await;
                 }
-                Err(_) => log(40, "scrapbook illustration unavailable", json!({})),
+                Err(_) => log(Log::ScrapbookIllustrationUnavailable, json!({})),
             }
         }
         Ok(())

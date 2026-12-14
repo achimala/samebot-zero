@@ -106,7 +106,7 @@ impl Bot {
         let mut data = self.image_request(kind, &args.prompt, source.as_ref());
         data.aspect_ratio = args.aspect_ratio;
         if !url.is_empty() {
-            data.edit = Some(true);
+            data.edit = true;
         } else {
             let images = sqlx::query_scalar!(r#"select images as "images!: sqlx::types::Json<Vec<String>>" from (
                  select seq,created,images from samebot.chat where channel=$1 order by created desc,seq desc limit 50
@@ -117,12 +117,12 @@ impl Bot {
         }
         if !emoji {
             let indicator = fastrand::choice(["⏳", "🎨", "✨"]).unwrap();
-            if let Ok(msg)=self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),
-                json!({"content":format!("{indicator} generating..."),"nonce":chat::nonce(&format!("media-{id}")),"enforce_nonce":true})).await {
+            if let Some(msg)=optional(Log::MediaPlaceholderFailed,self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),
+                json!({"content":format!("{indicator} generating..."),"nonce":chat::nonce(&format!("media-{id}")),"enforce_nonce":true})).await) {
                 data.placeholder=Some(wire::Id::deserialize(msg)?.id);
             }
         }
-        match self.draw(ch, caller.user.0, &data, url).await {
+        match self.draw(ch, &data, url).await {
             Ok(posted) => Ok(posted),
             Err(error) => {
                 let label = match kind {
@@ -131,22 +131,21 @@ impl Bot {
                     MediaKind::Emoji => "emoji",
                     MediaKind::Img => "image",
                 };
-                let reason = format!("failed to generate {label}");
+                let failure = format!("failed to generate {label}");
                 log(
-                    40,
-                    "media generation failed",
-                    json!({"kind":kind,"error":error.to_string()}),
+                    Log::MediaGenerationFailed,
+                    json!({"kind":kind,"error":reason(&error)}),
                 );
                 if let Some(post) = data.placeholder.as_deref() {
                     self.discord
                         .api(
                             Method::PATCH,
                             &format!("/channels/{ch}/messages/{post}"),
-                            json!({"content":reason}),
+                            json!({"content":failure}),
                         )
                         .await?;
                 }
-                Ok(json!(reason))
+                Ok(json!(failure))
             }
         }
     }
@@ -180,7 +179,7 @@ impl Bot {
             Tool::CodingAccount {} => self.coding_button(ch).await,
             Tool::JobStatus {} => self.status(ch).await,
             Tool::Research { task } => {
-                self.enqueue(id, ch, ch, task, false).await?;
+                self.enqueue(id, ch, None, task).await?;
                 Ok(json!("queued"))
             }
             Tool::FileIssue { title, description } => self.issue(title, description).await,
@@ -188,6 +187,11 @@ impl Bot {
                 self.react(
                     ch,
                     if message_id.0.is_empty() {
+                        if self.origin == Origin::Scheduled {
+                            return Ok(json!(
+                                "A wake has no trigger message. Supply a message ID."
+                            ));
+                        }
                         id
                     } else {
                         &message_id.0

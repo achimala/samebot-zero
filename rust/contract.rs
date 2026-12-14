@@ -5,7 +5,12 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(tag = "tool", content = "input", rename_all = "snake_case")]
+#[serde(
+    tag = "tool",
+    content = "input",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum Tool {
     /// Generate and post media. Name people to use group reference photos. Use the computer for charts.
     GenerateMedia(Media),
@@ -37,6 +42,7 @@ pub enum Tool {
     /// Post a random quote, search quotes, show context or remove an exact quote.
     Scrapbook {
         action: ScrapAction,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
         query: Option<String>,
     },
     /// Finish this wake without sending a Discord reply.
@@ -60,19 +66,24 @@ pub struct Caller<'a> {
 
 #[derive(Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+// Ignore untrusted actor metadata on older calls. Funding always uses the Discord caller.
 pub struct Fix {
     pub task: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub issue: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub struct Media {
     pub kind: MediaKind,
     /// One focused scene. Name people by their chat names.
     pub prompt: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub aspect_ratio: Option<Aspect>,
     /// Source message for an edit or animation.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub edit_message_id: Option<MessageId>,
 }
 
@@ -148,15 +159,19 @@ pub enum Level {
 
 #[derive(Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub struct Logs {
-    #[serde(default)]
     pub kind: LogKind,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub minutes: Option<i32>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub start: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub end: Option<String>,
-    #[serde(default)]
     pub level: Level,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub query: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub limit: Option<i32>,
 }
 
@@ -177,15 +192,19 @@ pub enum Cadence {
 
 #[derive(Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
     /// Preserve the goal and any conditions for staying silent.
     pub task: String,
     /// First local occurrence YYYY-MM-DDTHH:MM.
     pub at: String,
     /// IANA time zone, default America/Los_Angeles.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub timezone: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub repeat: Option<Cadence>,
     /// Occurrences including first. Null for ongoing.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub count: Option<i32>,
     /// True for your own initiative, false for a user request.
     pub proactive: bool,
@@ -193,7 +212,7 @@ pub struct Plan {
 
 #[derive(Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(tag = "action", rename_all = "lowercase")]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Schedule {
     Create {
         plan: Plan,
@@ -212,14 +231,14 @@ pub enum Schedule {
 }
 
 // OpenAI strict tools require every property, including nullable ones.
-fn strict(schema: &mut Value) {
+fn strict(schema: &mut Value) -> Result<()> {
     let Some(obj) = schema.as_object_mut() else {
-        return;
+        return Ok(());
     };
     obj.remove("$schema");
     obj.remove("format");
     if let Some(items) = obj.get_mut("items") {
-        strict(items)
+        strict(items)?;
     }
     obj.remove("default");
     if let Some(tag) = obj.remove("const") {
@@ -230,7 +249,7 @@ fn strict(schema: &mut Value) {
     }
     if let Some(choices) = obj.get_mut("anyOf").and_then(Value::as_array_mut) {
         for choice in choices {
-            strict(choice)
+            strict(choice)?;
         }
     }
     if obj.get("type") == Some(&json!("object")) {
@@ -238,14 +257,15 @@ fn strict(schema: &mut Value) {
             .entry("properties")
             .or_insert_with(|| json!({}))
             .as_object_mut()
-            .unwrap();
+            .context("invalid schema properties")?;
         for property in props.values_mut() {
-            strict(property)
+            strict(property)?;
         }
         let keys = json!(props.keys().collect::<Vec<_>>());
         obj.insert("required".into(), keys);
         obj.insert("additionalProperties".into(), json!(false));
     }
+    Ok(())
 }
 
 fn schema<T: JsonSchema>() -> Value {
@@ -253,59 +273,64 @@ fn schema<T: JsonSchema>() -> Value {
     settings.inline_subschemas = true;
     json!(settings.into_generator().into_root_schema_for::<T>())
 }
-pub fn output_schema<T: JsonSchema>() -> Value {
+pub fn output_schema<T: JsonSchema>() -> Result<Value> {
     let mut schema = schema::<T>();
-    strict(&mut schema);
-    schema
+    strict(&mut schema)?;
+    Ok(schema)
 }
-pub fn definitions(home: bool, scheduled: bool) -> Vec<Value> {
-    // Schemars emits one branch per tagged variant. Validate its structure once
-    // so a generator change can't silently advertise null names or arguments.
-    #[derive(Deserialize)]
-    struct Root {
-        #[serde(rename = "oneOf")]
-        variants: Vec<Variant>,
-    }
-    #[derive(Deserialize)]
-    struct Variant {
-        description: String,
-        properties: Properties,
-    }
-    #[derive(Deserialize)]
-    struct Properties {
-        tool: Tag,
-        input: serde_json::Map<String, Value>,
-    }
-    #[derive(Deserialize)]
-    struct Tag {
-        r#const: String,
-    }
-    static TOOLS: std::sync::LazyLock<Vec<(String, Value)>> = std::sync::LazyLock::new(|| {
-        let root = Root::deserialize(schema::<Tool>()).expect("tagged Tool schema");
-        root.variants
-            .into_iter()
-            .map(|variant| {
-                let name = variant.properties.tool.r#const;
-                let mut parameters = Value::Object(variant.properties.input);
-                strict(&mut parameters);
-                let tool = json!({
-                    "type":"function","strict":true,"name":name,
-                    "description":variant.description,"parameters":parameters
-                });
-                (name, tool)
-            })
-            .collect()
-    });
-    std::iter::once(json!({"type":"web_search"}))
-        .chain(
-            TOOLS
-                .iter()
-                .filter(|(name, _)| {
-                    (home || name != "scrapbook") && (scheduled || name != "stay_silent")
+pub struct Tools(Vec<(String, Value)>);
+impl Tools {
+    pub fn new() -> Result<Self> {
+        // Schemars emits one branch per tagged variant. Validate its structure once
+        // so a generator change can't silently advertise null names or arguments.
+        #[derive(Deserialize)]
+        struct Root {
+            #[serde(rename = "oneOf")]
+            variants: Vec<Variant>,
+        }
+        #[derive(Deserialize)]
+        struct Variant {
+            description: String,
+            properties: Properties,
+        }
+        #[derive(Deserialize)]
+        struct Properties {
+            tool: Tag,
+            input: serde_json::Map<String, Value>,
+        }
+        #[derive(Deserialize)]
+        struct Tag {
+            r#const: String,
+        }
+        let root = Root::deserialize(schema::<Tool>())?;
+        Ok(Self(
+            root.variants
+                .into_iter()
+                .map(|variant| {
+                    let name = variant.properties.tool.r#const;
+                    let mut parameters = Value::Object(variant.properties.input);
+                    strict(&mut parameters)?;
+                    let tool = json!({
+                        "type":"function","strict":true,"name":name,
+                        "description":variant.description,"parameters":parameters
+                    });
+                    Ok((name, tool))
                 })
-                .map(|(_, tool)| tool.clone()),
-        )
-        .collect()
+                .collect::<Result<_>>()?,
+        ))
+    }
+    pub fn definitions(&self, home: bool, scheduled: bool) -> Vec<Value> {
+        std::iter::once(json!({"type":"web_search"}))
+            .chain(
+                self.0
+                    .iter()
+                    .filter(|(name, _)| {
+                        (home || name != "scrapbook") && (scheduled || name != "stay_silent")
+                    })
+                    .map(|(_, tool)| tool.clone()),
+            )
+            .collect()
+    }
 }
 
 #[test]
@@ -352,7 +377,8 @@ impl Tool {
 }
 #[test]
 fn strict_tool_schemas() {
-    let tools = definitions(true, true);
+    let catalog = Tools::new().unwrap();
+    let tools = catalog.definitions(true, true);
     for t in &tools[1..] {
         assert!(t["name"].is_string() && t["description"].is_string(), "{t}");
         let p = &t["parameters"];
@@ -363,8 +389,20 @@ fn strict_tool_schemas() {
         );
         assert!(!p.to_string().contains("$ref"));
     }
-    assert_eq!(tools.len(), definitions(false, false).len() + 2);
+    assert_eq!(tools.len(), catalog.definitions(false, false).len() + 2);
     assert!(Tool::decode("schedule", r#"{"request":{"action":"cancel"}}"#).is_err());
     assert!(Tool::decode("schedule", r#"{"request":{"action":"cancel","id":1}}"#).is_ok());
+    let mut plan = json!({"task":"award","at":"2030-01-01T10:00","proactive":false,"timezone":null,"repeat":"weekly"});
+    let decode = |plan: &Value| {
+        Tool::decode(
+            "schedule",
+            &json!({"request":{"action":"create","plan":plan}}).to_string(),
+        )
+    };
+    assert!(decode(&plan).is_err());
+    plan["count"] = json!(4);
+    assert!(decode(&plan).is_ok());
+    plan["coutn"] = json!(4);
+    assert!(decode(&plan).is_err());
     assert!(Tool::decode("remember", r#"{"name":"missing"}"#).is_err());
 }

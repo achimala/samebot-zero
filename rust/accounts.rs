@@ -234,7 +234,7 @@ impl Failure {
         }
     }
     fn report(self) -> StatusCode {
-        log(40, "account setup failed", json!({"reason":self}));
+        log(Log::AccountSetupFailed, json!({"reason":self}));
         match self {
             Storage | Encryption => StatusCode::INTERNAL_SERVER_ERROR,
             ClaudeOffline | ClaudeResponse => StatusCode::BAD_GATEWAY,

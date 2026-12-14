@@ -3,9 +3,24 @@ use super::*;
 use reqwest::{Method, multipart};
 
 use jobs::Artifact;
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Running,
+    Starting,
+    Rescheduling,
+    Idle,
+    #[serde(other)]
+    Stopped,
+}
+impl State {
+    pub fn active(&self) -> bool {
+        matches!(self, Self::Running | Self::Starting | Self::Rescheduling)
+    }
+}
 #[derive(Deserialize)]
 pub struct Session {
-    pub status: String,
+    pub status: State,
     usage: Option<Usage>,
 }
 #[derive(Deserialize)]
@@ -102,6 +117,18 @@ impl Client {
             .json()
             .await?;
         let file_id = file.id;
+        let session = self.create_session(&file_id, task, cap).await;
+        optional(
+            Log::ClaudeCleanupFailed,
+            self.request(Method::DELETE, &format!("files/{file_id}"))
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status),
+        );
+        session
+    }
+
+    async fn create_session(&self, file_id: &str, task: &str, cap: i32) -> Result<String> {
         let system=include_str!("job.md")
             .replace("Inspect /workspace/logs.json first.", "No production logs or credentials are available. Use only the supplied public checkout and synthetic fixtures. Use the following paths instead of the repository defaults. Chromium can be installed with npx playwright install chromium.")
             .replace("/workspace/source.tgz","/mnt/session/uploads/source.tgz")
@@ -125,20 +152,14 @@ impl Client {
                 "allowed_hosts":["static.rust-lang.org","sh.rustup.rs","cdn.playwright.dev","playwright.download.prss.microsoft.com"]
             }}
         })).await?;
-        let session = self
-            .create(
+        self.create(
                 "sessions",
                 json!({"agent":agent,"environment_id":environment,
                     "resources":[{"type":"file","file_id":file_id,"mount_path":"/source.tgz"}],
                     "budget":{"type":"limit","max_list_cost":{"amount":cap.to_string(),"currency":"USD"}},
                     "initial_events":[{"type":"user.message","content":[{"type":"text","text":task}]}]}),
             )
-            .await?;
-        let _ = self
-            .request(Method::DELETE, &format!("files/{file_id}"))
-            .send()
-            .await;
-        Ok(session)
+            .await
     }
     pub async fn poll(&self, session: &str) -> Result<Session> {
         Ok(self.get(&format!("sessions/{session}")).await?)
@@ -167,11 +188,14 @@ impl Client {
         self.request(Method::GET, &format!("files/{id}/content"))
     }
     pub async fn archive(&self, session: &str) {
-        let _ = self
-            .request(Method::POST, &format!("sessions/{session}/archive"))
-            .json(&json!({}))
-            .send()
-            .await;
+        optional(
+            Log::ClaudeCleanupFailed,
+            self.request(Method::POST, &format!("sessions/{session}/archive"))
+                .json(&json!({}))
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status),
+        );
     }
 }
 impl Bot {
@@ -209,8 +233,8 @@ async fn live_claude_artifacts() -> Result<()> {
     for _ in 0..100 {
         tokio::time::sleep(Duration::from_secs(10)).await;
         let info = c.poll(&session).await?;
-        println!("{} {:?} cents", info.status, info.cents());
-        if info.status != "idle" {
+        println!("{:?} {:?} cents", info.status, info.cents());
+        if info.status != State::Idle {
             continue;
         }
         let files = c.artifacts(&session).await?;

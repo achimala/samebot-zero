@@ -8,10 +8,23 @@ use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 
+#[derive(Deserialize, Debug, PartialEq)]
+enum FrameKind {
+    #[serde(rename = "response.completed")]
+    Completed,
+    #[serde(rename = "response.failed")]
+    Failed,
+    #[serde(rename = "response.incomplete")]
+    Incomplete,
+    #[serde(rename = "error")]
+    Error,
+    #[serde(other)]
+    Other,
+}
 #[derive(Deserialize)]
 struct Event {
     #[serde(rename = "type")]
-    kind: String,
+    kind: FrameKind,
     stream_id: Option<String>,
     #[serde(default)]
     response: Value,
@@ -24,8 +37,15 @@ struct ProviderError {
     message: Option<String>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Completed,
+    #[serde(other)]
+    Other,
+}
+#[derive(Deserialize)]
 struct ResponseStatus {
-    status: Option<String>,
+    status: Option<Status>,
     error: Option<ProviderError>,
 }
 type Answer = oneshot::Sender<Result<Event>>;
@@ -70,8 +90,7 @@ fn rejection(err: &ProviderError, status: Option<u16>) -> (&str, Option<&str>) {
         "websocket"
     };
     log(
-        40,
-        "model request rejected",
+        Log::ModelRequestRejected,
         json!({"transport":transport,"status":status,"code":code,"param":param}),
     );
     (code, param)
@@ -162,7 +181,7 @@ impl Model {
         tokio::spawn(async move {
             while let Some(first) = rx.recv().await {
                 if let Err(e) = Self::socket(&endpoint, &token, first, &mut rx).await {
-                    log(40, "socket reset", json!({"error":e.to_string()}));
+                    log(Log::SocketReset, json!({"error":e.to_string()}));
                 }
             }
         });
@@ -207,12 +226,9 @@ impl Model {
                     if frame.is_close(){return Ok(())}
                     if !frame.is_text(){continue}
                     let v:Event=serde_json::from_str(frame.to_text()?)?;
-                    match v.kind.as_str(){
-                        "response.completed"|"response.failed"|"response.incomplete"|"error"=>{
+                    if v.kind != FrameKind::Other {
                             let reply=v.stream_id.as_ref().and_then(|id|pending.remove(id)).context("unroutable terminal event")?;
                             let _=reply.send(Ok(v));
-                        }
-                        _=>{}
                     }
                 }
                 _=tokio::time::sleep(Duration::from_secs(100))=>return Ok(())
@@ -251,7 +267,7 @@ impl Model {
         match tokio::time::timeout(Duration::from_secs(90), rx).await {
             Ok(Ok(event)) => {
                 let v = event?;
-                if v.kind == "response.completed" {
+                if v.kind == FrameKind::Completed {
                     return Ok(v.response);
                 }
                 let error = v
@@ -263,32 +279,30 @@ impl Model {
                     "previous_response_not_found"
                     | "websocket_connection_limit_reached"
                     | "previous_response_id_not_found" => {}
-                    "unsupported_parameter" if v.kind == "error" => {
+                    "unsupported_parameter" if v.kind == FrameKind::Error => {
                         if param.is_none_or(|p| p.contains("prompt_cache_")) {
                             omit_cache_hints(&mut request);
                         }
                     }
                     _ => anyhow::bail!(
-                        "model {} {code} param={}",
+                        "model {:?} {code} param={}",
                         v.kind,
                         param.unwrap_or("unknown")
                     ),
                 }
             }
-            _ => log(
-                40,
-                "lost socket, replaying full request over HTTP",
-                json!({"lane":lane}),
-            ),
+            _ => log(Log::SocketReplay, json!({"lane":lane})),
         }
         request["stream"] = json!(false);
         let response = self.post("responses").json(&request).send().await?;
         let status = response.status();
-        let r = response.json::<Value>().await.unwrap_or(Value::Null);
-        let meta = ResponseStatus::deserialize(&r);
-        if !status.is_success() || !matches!(&meta,Ok(m) if m.status.as_deref()==Some("completed"))
-        {
-            let error = meta.ok().and_then(|m| m.error).unwrap_or_default();
+        let r = response
+            .json::<Value>()
+            .await
+            .with_context(|| format!("model HTTP {status} invalid JSON"))?;
+        let meta = ResponseStatus::deserialize(&r).context("invalid model response")?;
+        if !status.is_success() || !matches!(meta.status, Some(Status::Completed)) {
+            let error = meta.error.unwrap_or_default();
             let (code, param) = rejection(&error, Some(status.as_u16()));
             anyhow::bail!(
                 "model HTTP {status} {code} param={}",
@@ -307,7 +321,7 @@ impl Bot {
         user: &str,
         images: &[String],
     ) -> Result<T> {
-        let schema = contract::output_schema::<T>();
+        let schema = contract::output_schema::<T>()?;
         let mut content = vec![json!({"type":"input_text","text":user})];
         content.extend(
             images
@@ -358,8 +372,7 @@ impl Bot {
         let cost = dollars(&r.usage)?;
         sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,$3,$4,$5,$6) on conflict do nothing",r.id,channel,model,&r.usage,cost,self.origin==Origin::Scheduled).execute(&self.db).await?;
         log(
-            30,
-            "model usage",
+            Log::ModelUsage,
             json!({"channel":channel,"cost":cost,"usage":r.usage,"id":lane,
                 "budget_ms":(request-start).as_millis(),"model_ms":(received-request).as_millis(),
                 "usage_write_ms":received.elapsed().as_millis()}),
@@ -407,6 +420,9 @@ pub enum Annotation {
     Other,
 }
 impl Item {
+    pub fn final_message(&self) -> bool {
+        matches!(self, Self::Message{role,phase,..} if role == "assistant" && phase.as_deref()!=Some("commentary"))
+    }
     pub fn parts(&self) -> &[Part] {
         match self {
             Self::Message { content, .. } => content,
@@ -425,6 +441,29 @@ impl Item {
             .filter_map(|p| p.text.as_deref())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+pub enum Turn<'a> {
+    Calls(&'a [Item]),
+    Answer(String),
+    Resume,
+}
+pub fn next_turn(items: &[Item]) -> Result<Turn<'_>> {
+    let latest = items
+        .rsplit(|i| matches!(i, Item::FunctionCallOutput))
+        .next()
+        .unwrap_or_default();
+    if latest
+        .iter()
+        .any(|i| matches!(i, Item::FunctionCall { .. }))
+    {
+        Ok(Turn::Calls(latest))
+    } else if let Some(answer) = latest.iter().rev().find(|i| i.final_message()) {
+        Ok(Turn::Answer(answer.text()))
+    } else if matches!(items.last(), Some(Item::FunctionCallOutput)) {
+        Ok(Turn::Resume)
+    } else {
+        anyhow::bail!("missing final answer")
     }
 }
 pub fn text(output: &[Value]) -> Result<String> {
@@ -540,7 +579,13 @@ fn replay_keeps_unknown_provider_items_and_requires_complete_tool_calls() {
             Item::Message { .. }
         ]
     ));
-    assert_eq!(items.last().unwrap().text(), "done");
+    assert!(matches!(next_turn(&items[..2]), Ok(Turn::Calls(_))));
+    assert!(matches!(next_turn(&items[..3]), Ok(Turn::Resume)));
+    raw.push(json!({"type":"message","role":"assistant","phase":"commentary","content":[{"text":"thinking"}]}));
+    raw.push(json!({"type":"reasoning","summary":[]}));
+    assert!(matches!(next_turn(&turn_items(&raw).unwrap()),Ok(Turn::Answer(text)) if text=="done"));
+    raw.remove(5);
+    assert!(next_turn(&turn_items(&raw).unwrap()).is_err());
     raw.push(json!({"type":"function_call","name":"schedule","arguments":"{}"}));
     assert!(turn_items(&raw).is_err());
 }

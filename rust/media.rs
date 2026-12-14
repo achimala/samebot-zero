@@ -15,7 +15,7 @@ pub struct Request {
     pub kind: MediaKind,
     prompt: String,
     pub aspect_ratio: Option<Aspect>,
-    pub edit: Option<bool>,
+    pub edit: bool,
     pub references: Vec<String>,
     pub placeholder: Option<String>,
     previous_prompt: String,
@@ -58,9 +58,17 @@ fn image_input(bytes: &[u8]) -> Result<Image> {
         data: STANDARD.encode(bytes),
     })
 }
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum GenerationState {
+    InProgress,
+    Completed,
+    #[serde(other)]
+    Failed,
+}
 #[derive(Deserialize)]
 struct Generation {
-    status: Option<String>,
+    status: Option<GenerationState>,
     id: Option<String>,
     #[serde(default)]
     steps: Vec<Step>,
@@ -83,11 +91,7 @@ struct Part {
 }
 impl Generation {
     fn output(&self, kind: &str) -> Option<&Part> {
-        if self
-            .status
-            .as_deref()
-            .is_some_and(|status| status != "completed")
-        {
+        if !matches!(self.status, None | Some(GenerationState::Completed)) {
             return None;
         }
         self.steps
@@ -228,20 +232,18 @@ impl Bot {
         let mut inputs = prompt::Inputs::default();
         let mut urls = vec![];
         if !url.is_empty() {
-            if data.edit.unwrap_or(spec.kind == MediaKind::Img) {
+            if data.edit {
                 inputs.edit = Some(image_input(&self.attachment(url).await?)?.part());
             } else {
                 urls.push(url)
             }
         }
         if ch == self.home {
-            inputs.subjects = self
-                .references(spec.prompt, None)
-                .await
-                .unwrap_or_else(|_| {
-                    log(40, "reference lookup failed", json!({}));
-                    vec![]
-                });
+            inputs.subjects = optional(
+                Log::ReferenceLookupFailed,
+                self.references(spec.prompt, None).await,
+            )
+            .unwrap_or_default();
         }
         urls.extend(data.references.iter().map(String::as_str));
         let slots = inputs.reference_slots();
@@ -250,9 +252,7 @@ impl Bot {
             if inputs.references.len() == slots {
                 break;
             }
-            if let Ok(bytes) = self.attachment(url).await
-                && let Ok(image) = image_input(&bytes)
-            {
+            if let Some(image) = self.reference_image(url).await {
                 inputs.references.push(image.part());
             }
         }
@@ -269,10 +269,7 @@ impl Bot {
             let url = file.url.as_str();
             // Fakecord's loopback files aren't accessible to hosted models.
             let image = if self.test && !url.starts_with("https://") {
-                let Ok(bytes) = self.attachment(url).await else {
-                    continue;
-                };
-                let Ok(part) = image_input(&bytes) else {
+                let Some(part) = self.reference_image(url).await else {
                     continue;
                 };
                 format!("data:{};base64,{}", part.mime_type, part.data)
@@ -286,6 +283,13 @@ impl Bot {
             inputs.push(json!({"type":"input_image","image_url":image,"detail":"auto"}));
         }
         inputs
+    }
+
+    async fn reference_image(&self, url: &str) -> Option<Image> {
+        optional(
+            Log::ReferenceLookupFailed,
+            self.attachment(url).await.and_then(|b| image_input(&b)),
+        )
     }
 
     async fn attachment(&self, url: &str) -> Result<Vec<u8>> {
@@ -328,7 +332,7 @@ impl Bot {
             .json::<Generation>()
             .await?;
         for _ in 0..120 {
-            if result.status.as_deref() != Some("in_progress") {
+            if result.status != Some(GenerationState::InProgress) {
                 break;
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
@@ -348,6 +352,14 @@ impl Bot {
                 .json()
                 .await?;
         }
+        ensure!(
+            result.status != Some(GenerationState::Failed),
+            "Gemini generation failed"
+        );
+        ensure!(
+            result.status != Some(GenerationState::InProgress),
+            "Gemini generation timed out"
+        );
         let media = result.output(kind).context("no Gemini output")?;
         if let Some(data) = media.data.as_deref() {
             return Ok(STANDARD.decode(data)?);
@@ -376,7 +388,7 @@ pub fn request(kind: MediaKind, prompt: &str) -> Request {
         kind,
         prompt: prompt.into(),
         aspect_ratio: None,
-        edit: None,
+        edit: kind == MediaKind::Img,
         references: vec![],
         placeholder: None,
         previous_prompt: String::new(),

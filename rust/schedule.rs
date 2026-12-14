@@ -51,12 +51,12 @@ impl Bot {
     pub async fn schedule(self) {
         loop {
             if let Err(e) = self.due_schedules().await {
-                log(40, "schedule failed", json!({"error":e.to_string()}));
+                log(Log::ScheduleFailed, json!({"error":e.to_string()}));
             }
             if !self.test
                 && let Err(e) = self.schedule_tick().await
             {
-                log(40, "schedule failed", json!({"error":e.to_string()}))
+                log(Log::ScheduleFailed, json!({"error":e.to_string()}))
             }
             tokio::time::sleep(Duration::from_millis(if self.test { 250 } else { 60000 })).await;
         }

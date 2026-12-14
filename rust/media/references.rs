@@ -182,17 +182,17 @@ impl Bot {
     }
 
     async fn aliases(&self, subject: &str) -> Result<Vec<String>> {
-        let aliases = self
+        let response = self
             .bucket(
                 Method::GET,
                 &format!("reference-images/{subject}/aliases.json"),
             )?
             .send()
-            .await?
-            .error_for_status()?
-            .json::<Vec<String>>()
             .await?;
-        Ok(aliases)
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(vec![]);
+        }
+        Ok(response.error_for_status()?.json().await?)
     }
     async fn subject_index(&self) -> Result<Arc<Index>> {
         let mut cached = self.subjects.0.lock().await;
@@ -202,11 +202,9 @@ impl Bot {
             return Ok(index.clone());
         }
         let names = self.list_bucket("").await?;
-        let aliases = join_all(
-            names
-                .iter()
-                .map(async |name| self.aliases(name).await.unwrap_or_default()),
-        )
+        let aliases = join_all(names.iter().map(async |name| {
+            optional(Log::ReferenceLookupFailed, self.aliases(name).await).unwrap_or_default()
+        }))
         .await;
         let index = Arc::new(Index::new(names, aliases));
         *cached = Some((Instant::now(), index.clone()));
@@ -232,12 +230,17 @@ impl Bot {
         let mut all = vec![];
         let mut count = 0;
         for name in names {
-            let Ok(mut files) = self.list_bucket(&name).await else {
+            let Some(mut files) =
+                optional(Log::ReferenceLookupFailed, self.list_bucket(&name).await)
+            else {
                 continue;
             };
             fastrand::shuffle(&mut files);
             let photos = join_all(files.iter().take(3).map(|file| self.photo(&name, file))).await;
-            let images: Vec<_> = photos.into_iter().flatten().collect();
+            let images: Vec<_> = photos
+                .into_iter()
+                .filter_map(|r| optional(Log::ReferenceLookupFailed, r))
+                .collect();
             if !images.is_empty() {
                 count += images.len();
                 all.push((name, images));
@@ -253,7 +256,7 @@ impl Bot {
         if folder(name).len() < 2 {
             return Ok("Couldn't save that. Names need at least 2 letters or digits.".into());
         }
-        let Ok(bytes) = self.attachment(url).await else {
+        let Some(bytes) = optional(Log::ReferenceLookupFailed, self.attachment(url).await) else {
             return Ok("Failed to download the image".into());
         };
         let Ok(format) = image::guess_format(&bytes) else {

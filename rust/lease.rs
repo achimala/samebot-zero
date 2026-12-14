@@ -49,16 +49,12 @@ pub async fn acquire(db: &PgPool) -> Result<Lease> {
             }
             Ok(Ok(None)) => {
                 if !waiting {
-                    log(30, "waiting for Discord lease", json!({}));
+                    log(Log::WaitingForDiscordLease, json!({}));
                     waiting = true;
                 }
             }
-            Ok(Err(e)) => log(
-                40,
-                "lease claim failed, retrying",
-                json!({"error":e.to_string()}),
-            ),
-            Err(_) => log(40, "lease claim timed out, retrying", json!({})),
+            Ok(Err(e)) => log(Log::LeaseClaimFailed, json!({"error":e.to_string()})),
+            Err(_) => log(Log::LeaseClaimTimedOut, json!({})),
         }
         sleep(Duration::from_secs(2)).await;
     }
@@ -78,7 +74,7 @@ impl Lease {
                     ensure!(result.rows_affected() == 1, "lost Discord lease");
                     renewed = start;
                 }
-                _ => log(40, "lease renewal failed, retrying", json!({})),
+                _ => log(Log::LeaseRenewalFailed, json!({})),
             }
         }
     }

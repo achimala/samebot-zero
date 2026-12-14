@@ -161,17 +161,19 @@ impl Bot {
                 .message_id
                 .as_deref()
                 .filter(|id| crate::tools::snowflake(id))
-            && let Ok(m) = self
-                .discord
-                .api(
-                    Method::GET,
-                    &format!("/channels/{ch}/messages/{id}"),
-                    Value::Null,
-                )
-                .await
+            && let Some(m) = optional(
+                Log::ReplyLookupFailed,
+                self.discord
+                    .api(
+                        Method::GET,
+                        &format!("/channels/{ch}/messages/{id}"),
+                        Value::Null,
+                    )
+                    .await,
+            )
             && !m.to_string().contains("sk-ant-")
         {
-            v.referenced_message = serde_json::from_value(m).ok();
+            v.referenced_message = optional(Log::ReplyLookupFailed, serde_json::from_value(m));
         }
     }
     async fn message_row<'a>(&self, v: &'a Message) -> MessageRow<'a> {
@@ -185,10 +187,12 @@ impl Bot {
         let guild = v.guild_id.as_str();
         if guild == self.guild
             && text.contains("<#")
-            && let Ok(list) = self
-                .discord
-                .get::<Vec<Named>>(&format!("/guilds/{guild}/channels"))
-                .await
+            && let Some(list) = optional(
+                Log::ChannelLookupFailed,
+                self.discord
+                    .get::<Vec<Named>>(&format!("/guilds/{guild}/channels"))
+                    .await,
+            )
         {
             for c in list {
                 text = text.replace(&format!("<#{}>", c.id), &format!("#{}", c.name));
@@ -196,7 +200,10 @@ impl Bot {
         }
         if guild == self.guild
             && text.contains("<@&")
-            && let Ok(g) = self.discord.get::<Guild>(&format!("/guilds/{guild}")).await
+            && let Some(g) = optional(
+                Log::ChannelLookupFailed,
+                self.discord.get::<Guild>(&format!("/guilds/{guild}")).await,
+            )
         {
             for role in g.roles {
                 text = text.replace(
@@ -226,7 +233,7 @@ impl Bot {
             select m->>'id',$1,m->>'author',m->>'body',coalesce((m->>'created')::timestamptz,now()),m->'images',m->>'reply'
             from jsonb_array_elements($2) with ordinality as page(m,position) order by position
             on conflict (id) do update set images=excluded.images,reply=excluded.reply
-            where samebot.chat.channel=excluded.channel and (samebot.chat.images,samebot.chat.reply) is distinct from (excluded.images,excluded.reply)",ch,serde_json::to_value(rows).expect("serializable messages")).execute(&self.db).await?;
+            where samebot.chat.channel=excluded.channel and (samebot.chat.images,samebot.chat.reply) is distinct from (excluded.images,excluded.reply)",ch,serde_json::to_value(rows).map_err(|e|sqlx::Error::Encode(e.into()))?).execute(&self.db).await?;
         Ok(())
     }
     pub async fn record_message(&self, ch: &str, v: &Message) -> Result<String> {
@@ -239,11 +246,18 @@ impl Bot {
         if let Some(name) = self.channels.lock().unwrap().get(ch) {
             return name.clone();
         }
-        let channel = self
-            .discord
-            .get::<ChannelInfo>(&format!("/channels/{ch}"))
-            .await
-            .unwrap_or_default();
+        let mut cache = true;
+        let mut metadata = |result| {
+            optional(Log::ChannelLookupFailed, result).unwrap_or_else(|| {
+                cache = false;
+                ChannelInfo::default()
+            })
+        };
+        let channel = metadata(
+            self.discord
+                .get::<ChannelInfo>(&format!("/channels/{ch}"))
+                .await,
+        );
         let name = channel.name.as_deref().unwrap_or(ch);
         let mut seed = String::new();
         let mut parent_id = None;
@@ -252,18 +266,19 @@ impl Bot {
             .as_deref()
             .filter(|_| matches!(channel.kind, 10..=12))
         {
-            let p = self
-                .discord
-                .get::<ChannelInfo>(&format!("/channels/{parent}"))
-                .await
-                .unwrap_or_default();
+            let p = metadata(
+                self.discord
+                    .get::<ChannelInfo>(&format!("/channels/{parent}"))
+                    .await,
+            );
             let parent_name = p.name.as_deref().unwrap_or(parent);
             // A thread inherits visibility from its parent. Keep this seed out
             // of stored chat and never use a message-supplied parent id.
             if channel.guild_id == self.guild
                 && p.guild_id == self.guild
                 && let Ok(thread) = ch.parse::<u64>()
-                && let Ok(history) = self
+            {
+                let history = self
                     .discord
                     .api(
                         Method::GET,
@@ -274,9 +289,17 @@ impl Bot {
                         Value::Null,
                     )
                     .await
-            {
-                parent_id = Some(parent.to_owned());
-                let messages = history_messages(history).unwrap_or_default();
+                    .and_then(history_messages);
+                let messages = match optional(Log::ThreadHistoryFailed, history) {
+                    Some(messages) => {
+                        parent_id = Some(parent.to_owned());
+                        messages
+                    }
+                    None => {
+                        cache = false;
+                        vec![]
+                    }
+                };
                 let lines = messages
                     .iter()
                     .rev()
@@ -320,7 +343,7 @@ impl Bot {
             format!("#{name}")
         };
         if channel.guild_id == self.guild
-            && let Ok(names) = self.emoji_names().await
+            && let Some(names) = optional(Log::EmojiLookupFailed, self.emoji_names().await)
             && !names.is_empty()
         {
             seed = format!("(custom emoji here: {})\n\n{seed}", names.join(", "));
@@ -331,10 +354,12 @@ impl Bot {
             seed,
             parent: parent_id,
         };
-        self.channels
-            .lock()
-            .unwrap()
-            .insert(ch.into(), info.clone());
+        if cache {
+            self.channels
+                .lock()
+                .unwrap()
+                .insert(ch.into(), info.clone());
+        }
         info
     }
     pub async fn backfill(&self, ch: &str, before: &str) -> Result<Vec<String>> {

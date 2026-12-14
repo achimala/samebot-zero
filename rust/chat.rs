@@ -12,7 +12,7 @@ impl Bot {
         if !self.channels.lock().unwrap().contains_key(ch)
             && let Err(e) = self.backfill(ch, id).await
         {
-            log(40, "backfill failed", json!({"error":e.to_string()}));
+            log(Log::BackfillFailed, json!({"error":e.to_string()}));
         }
         let label = self.channel_info(ch).await.label;
         let text = v.content.as_str();
@@ -27,19 +27,14 @@ impl Bot {
         );
         if let Err(e) = self.scrapbook_activity(ch, id, v).await {
             log(
-                40,
-                "scrapbook detection failed",
+                Log::ScrapbookDetectionFailed,
                 json!({"error":e.to_string()}),
             );
         }
         if !v.guild_id.is_empty()
             && let Err(e) = self.special(ch, id, text).await
         {
-            log(
-                40,
-                "special response failed",
-                json!({"error":e.to_string()}),
-            );
+            log(Log::SpecialResponseFailed, json!({"error":e.to_string()}));
         }
         if !direct(v, &self.discord.id) {
             // A dedicated code review is already a conversation with the requester.
@@ -60,8 +55,10 @@ impl Bot {
     pub async fn wake_turn(&self, id: &str, caller: Caller<'_>, trigger: &str) -> Result<()> {
         let ch = caller.channel.0;
         let (items, prev) = self.begin(id, ch, trigger, None).await?;
-        let msg = self.turn(id, caller, items, prev).await?;
-        self.say(id, ch, &msg).await
+        if let Some(msg) = self.turn(id, caller, items, prev).await? {
+            self.say(id, ch, &msg).await?;
+        }
+        Ok(())
     }
     async fn run_chat(&self, id: &str, ch: &str, trigger: &str, v: &wire::Message) -> Result<()> {
         let caller = Caller {
@@ -73,7 +70,10 @@ impl Bot {
         let path = tokio::sync::Mutex::new(format!("/channels/{ch}/typing"));
         let typing = || async {
             if let Ok(path) = path.try_lock() {
-                let _ = self.discord.api(Method::POST, &path, Value::Null).await;
+                optional(
+                    Log::TypingFailed,
+                    self.discord.api(Method::POST, &path, Value::Null).await,
+                );
             }
         };
         let period = Duration::from_secs(8);
@@ -94,9 +94,10 @@ impl Bot {
             }
         };
         match result {
-            Ok(msg) => self.say(id, ch, &msg).await,
+            Ok(Some(msg)) => self.say(id, ch, &msg).await,
+            Ok(None) => Ok(()),
             Err(e) => {
-                let _ = self.react(ch, id, "⚠️").await;
+                optional(Log::ReactionFailed, self.react(ch, id, "⚠️").await);
                 Err(e)
             }
         }
@@ -154,8 +155,7 @@ impl Bot {
             })
             .map(|sent| (chrono::Utc::now() - sent).num_milliseconds());
         log(
-            30,
-            "chat prepared",
+            Log::ChatPrepared,
             json!({"id":id,"age_ms":age,"queue_ms":queue_ms,"prepare_ms":preparing.elapsed().as_millis()}),
         );
         let response = self.submit(id, ch, &mut items, None, computer).await?;
@@ -167,25 +167,20 @@ impl Bot {
         caller: Caller<'_>,
         mut items: Vec<Value>,
         mut prev: Option<String>,
-    ) -> Result<String> {
+    ) -> Result<Option<String>> {
         let ch = caller.channel.0;
         let used = usize::from(prev.is_some());
         for step in used..=8 {
             let start = items.len();
             use model::Item;
             let output = model::turn_items(&items)?;
-            let latest = output
-                .rsplit(|i| matches!(i, Item::FunctionCallOutput))
-                .next()
-                .unwrap_or_default();
-            if !latest
-                .iter()
-                .any(|item| matches!(item, Item::FunctionCall { .. }))
-                && (prev.is_some()
-                    || matches!(output.last(),Some(Item::Message{role,..}) if role=="assistant"))
-            {
-                return self.answer(ch, id, &output).await;
-            }
+            let latest = match model::next_turn(&output)? {
+                model::Turn::Calls(items) => items,
+                model::Turn::Answer(text) => {
+                    return self.answer(ch, id, &output, text).await.map(Some);
+                }
+                model::Turn::Resume => &[],
+            };
             let mut silent = false;
             for item in latest {
                 let Item::FunctionCall {
@@ -199,6 +194,7 @@ impl Bot {
                 let tool = match Tool::decode(name, arguments) {
                     Ok(tool) => tool,
                     Err(_) => {
+                        log(Log::ToolFailed, json!({"error":"invalid tool arguments"}));
                         items.push(json!({"type":"function_call_output","call_id":call_id,"output":"Invalid tool or arguments. Check the tool schema."}));
                         continue;
                     }
@@ -232,22 +228,10 @@ impl Bot {
                         value
                     }
                     Ok(value) => Value::String(value.to_string()),
+                    Err(e) if e.is::<store::Unconfirmed>() => return Err(e),
                     Err(e) => {
-                        let reason = if let Some(http) = e.downcast_ref::<reqwest::Error>() {
-                            match http.status() {
-                                Some(status) => format!("HTTP {status}"),
-                                None if http.is_timeout() => "request timed out".into(),
-                                None if http.is_decode() => "invalid response".into(),
-                                None => "connection failed".into(),
-                            }
-                        } else if e.is::<sqlx::Error>() {
-                            "database error".into()
-                        } else if e.is::<serde_json::Error>() {
-                            "invalid JSON".into()
-                        } else {
-                            "could not confirm the result".into()
-                        };
-                        log(40, "tool failed", json!({"tool":name,"error":reason}));
+                        let reason = reason(&e);
+                        log(Log::ToolFailed, json!({"tool":name,"error":reason}));
                         format!("{name}: {reason}").into()
                     }
                 };
@@ -255,7 +239,7 @@ impl Bot {
                     .push(json!({"type":"function_call_output","call_id":call_id,"output":output}));
             }
             if silent {
-                return Ok(String::new());
+                return Ok(None);
             }
             ensure!(step < 8, "turn limit");
             let continuation = prev.as_deref().map(|p| (p, start));
@@ -275,7 +259,9 @@ impl Bot {
         prev: Option<(&str, usize)>,
         computer: Value,
     ) -> Result<String> {
-        let mut tools = contract::definitions(ch == self.home, self.origin == Origin::Scheduled);
+        let mut tools = self
+            .tools
+            .definitions(ch == self.home, self.origin == Origin::Scheduled);
         tools.push(computer);
         let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":tools});
         let r = self

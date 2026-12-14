@@ -8,6 +8,118 @@ const ACCOUNTS: &str = "srv-dceaht59el5s73a2crb0";
 const OWNER: &str = "tea-d4gjus95pdvs738l6vv0";
 
 use contract::{Level, LogKind, Logs};
+
+// Same vocabulary for the worker and the public log filter. Unknown messages
+// may contain private data and fail deserialization.
+macro_rules! messages {
+    ($($event:ident = $level:literal, $msg:literal;)+) => {
+        #[derive(Deserialize,PartialEq,Copy,Clone)]
+        pub enum Log { $(#[serde(rename = $msg)] $event,)+ }
+        impl Log {
+            fn fields(self) -> (u8, &'static str) {
+                match self { $(Self::$event => ($level, $msg),)+ }
+            }
+        }
+    };
+}
+messages! {
+    AccountSetupFailed = 40, "account setup failed";
+    AnnounceDeployFailed = 40, "could not announce deployment";
+    BackfillFailed = 40, "backfill failed";
+    BuildSuccessful = 30, "==> Build successful";
+    ChannelLookupFailed = 40, "channel lookup failed";
+    ChatPrepared = 30, "chat prepared";
+    ClaudeCleanupFailed = 40, "Claude cleanup failed";
+    Connected = 30, "Connected to Discord";
+    DecisionFailed = 40, "decision failed";
+    EmbeddingFailed = 40, "embedding failed";
+    EmojiGuildRegistrationFailed = 40, "emoji guild registration failed";
+    EmojiLookupFailed = 40, "emoji lookup failed";
+    EmojiNotificationFailed = 40, "emoji notification failed";
+    EmojiSaveFailed = 40, "emoji save failed";
+    EventCompletionFailed = 50, "event completion failed";
+    EventFailed = 50, "event failed";
+    EventIngestFailed = 50, "event ingest failed";
+    FailedToSendMessage = 40, "Failed to send message";
+    FollowUpDecision = 30, "follow-up decision";
+    GatewayError = 40, "gateway error";
+    ImageHistoryFailed = 40, "image history failed";
+    InteractionReplyFailed = 40, "interaction reply failed";
+    JobFailed = 50, "job failed";
+    JobNotificationFailed = 40, "job notification failed";
+    JobQueueUnavailable = 50, "job queue unavailable";
+    JobStateWriteFailed = 40, "job state write failed";
+    LeaseClaimFailed = 40, "lease claim failed, retrying";
+    LeaseClaimTimedOut = 40, "lease claim timed out, retrying";
+    LeaseRenewalFailed = 40, "lease renewal failed, retrying";
+    MediaGenerationFailed = 40, "media generation failed";
+    MediaPlaceholderFailed = 40, "media placeholder failed";
+    MemoryConsolidationFailed = 40, "memory consolidation failed";
+    MemoryLookupFailed = 40, "memory lookup failed";
+    ModelRequestRejected = 40, "model request rejected";
+    ModelUsage = 30, "model usage";
+    OpaqueEmoji = 40, "Emoji came back without transparency";
+    PollFailed = 40, "poll failed";
+    PrDescriptionUpdateFailed = 40, "PR description update failed";
+    QueueClaimFailed = 50, "queue claim failed";
+    QueueRecoveryFailed = 50, "queue recovery failed";
+    QueueStopped = 50, "queue stopped";
+    ReactionCleanupFailed = 40, "reaction cleanup failed";
+    ReactionFailed = 40, "could not react";
+    ReadDeploymentsFailed = 40, "could not read pending deployments";
+    ReferenceLookupFailed = 40, "reference lookup failed";
+    ReplyLookupFailed = 40, "reply lookup failed";
+    RetiringReviewControlsFailed = 40, "retiring review controls failed";
+    ScheduleFailed = 40, "schedule failed";
+    ScrapbookDetectionFailed = 40, "scrapbook detection failed";
+    ScrapbookIllustrationUnavailable = 40, "scrapbook illustration unavailable";
+    SocketReplay = 40, "lost socket, replaying full request over HTTP";
+    SocketReset = 40, "socket reset";
+    SpecialResponseFailed = 40, "special response failed";
+    StartupFailed = 40, "startup backfill or greeting failed";
+    ThreadCreationFailed = 40, "thread creation failed";
+    ThreadHistoryFailed = 40, "thread history failed";
+    ToolFailed = 40, "tool failed";
+    TypingFailed = 40, "typing failed";
+    WaitingForDiscordLease = 30, "waiting for Discord lease";
+}
+
+// Best-effort work must leave a diagnostic without copying URLs, credentials or provider text.
+pub fn optional<T, E: Into<anyhow::Error>>(msg: Log, result: Result<T, E>) -> Option<T> {
+    result
+        .map_err(|e| {
+            let e = e.into();
+            log(msg, json!({"error":reason(&e)}));
+        })
+        .ok()
+}
+pub fn reason(e: &anyhow::Error) -> String {
+    if e.is::<tokio::time::error::Elapsed>() {
+        return "timed out".into();
+    }
+    if let Some(http) = e.downcast_ref::<reqwest::Error>() {
+        match http.status() {
+            Some(status) => format!("HTTP {status}"),
+            None if http.is_timeout() => "request timed out".into(),
+            None if http.is_decode() => "invalid response".into(),
+            None => "connection failed".into(),
+        }
+    } else if e.is::<sqlx::Error>() {
+        "database error".into()
+    } else if e.is::<serde_json::Error>() {
+        "invalid JSON".into()
+    } else {
+        "could not confirm the result".into()
+    }
+}
+pub fn log(event: Log, fields: Value) {
+    let (level, msg) = event.fields();
+    let mut data = fields;
+    data["level"] = json!(level);
+    data["msg"] = json!(msg);
+    println!("{data}");
+}
+
 #[derive(Deserialize)]
 struct LogPage {
     logs: Vec<Row>,
@@ -21,7 +133,7 @@ struct Row {
 }
 #[derive(Deserialize)]
 struct Record {
-    msg: String,
+    msg: Log,
     level: Option<u64>,
     error: Option<String>,
     err: Option<Detail>,
@@ -51,50 +163,14 @@ fn diagnostic(row: &Row) -> Option<Diagnostic<'_>> {
         });
     }
     let record: Record = serde_json::from_str(&row.message).ok()?;
-    let msg = record.msg.as_str();
-    if msg == "account setup failed" {
+    let (level, msg) = record.msg.fields();
+    if record.msg == Log::AccountSetupFailed {
         return Some(Diagnostic {
             time,
-            msg: record.msg,
+            msg: msg.into(),
             level: 40,
             error: Some(record.reason?.message().into()),
         });
-    }
-    // Unknown messages can contain private chat or credentials.
-    if !matches!(
-        msg,
-        "Connected to Discord"
-            | "==> Build successful"
-            | "Failed to send message"
-            | "emoji guild registration failed"
-            | "event ingest failed"
-            | "event failed"
-            | "gateway error"
-            | "queue stopped"
-            | "backfill failed"
-            | "scrapbook detection failed"
-            | "special response failed"
-            | "tool failed"
-            | "scrapbook illustration unavailable"
-            | "reference lookup failed"
-            | "image history failed"
-            | "schedule failed"
-            | "decision failed"
-            | "follow-up decision"
-            | "could not react"
-            | "socket reset"
-            | "lost socket, replaying full request over HTTP"
-            | "model usage"
-            | "model request rejected"
-            | "poll failed"
-            | "job failed"
-            | "job queue unavailable"
-            | "PR description update failed"
-            | "could not read pending deployments"
-            | "could not announce deployment"
-            | "Emoji came back without transparency"
-    ) {
-        return None;
     }
     let error = record
         .error
@@ -102,7 +178,7 @@ fn diagnostic(row: &Row) -> Option<Diagnostic<'_>> {
         .or_else(|| record.err.as_ref()?.message.as_deref())
         .unwrap_or_default();
     let reason = match error {
-        _ if msg == "model request rejected"
+        _ if record.msg == Log::ModelRequestRejected
             && record.code.as_deref() == Some("unsupported_parameter") =>
         {
             let param = record
@@ -116,6 +192,16 @@ fn diagnostic(row: &Row) -> Option<Diagnostic<'_>> {
         "Missing Access"
         | "Discord rate limited"
         | "monthly model limit reached"
+        | "monthly automation limit reached"
+        | "invalid tool arguments"
+        | "action outcome unknown, check before retrying"
+        | "database error"
+        | "invalid response"
+        | "invalid JSON"
+        | "connection failed"
+        | "Gemini generation failed"
+        | "missing final answer"
+        | "empty final answer"
         | "unroutable terminal event"
         | "lost Discord lease" => Some(error.to_owned()),
         _ if error.contains("EMAXCONNSESSION") => Some("EMAXCONNSESSION".into()),
@@ -128,8 +214,8 @@ fn diagnostic(row: &Row) -> Option<Diagnostic<'_>> {
     };
     Some(Diagnostic {
         time,
-        msg: record.msg,
-        level: record.level.unwrap_or(30),
+        msg: msg.into(),
+        level: record.level.unwrap_or(level.into()),
         error: reason,
     })
 }
@@ -329,6 +415,19 @@ fn excludes_private_data_and_arbitrary_errors() {
         Row::deserialize(json!({"timestamp":"t","message":json!({"msg":msg,"level":50,"error":err,"channel":"hidden","content":"private"}).to_string()})).unwrap()
     };
     assert!(diagnostic(&row("private message", "")).is_none());
+    assert!(
+        diagnostic(&row("media generation failed", "private"))
+            .unwrap()
+            .error
+            .is_none()
+    );
+    assert_eq!(
+        diagnostic(&row("event failed", "monthly automation limit reached"))
+            .unwrap()
+            .error
+            .as_deref(),
+        Some("monthly automation limit reached")
+    );
     let source = row(
         "event failed",
         "bad request https://example.org/?token=secret",

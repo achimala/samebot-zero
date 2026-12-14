@@ -40,12 +40,7 @@ fn next(local: NaiveDateTime, cadence: Cadence, day: u32) -> Option<NaiveDateTim
 }
 impl Bot {
     pub fn clock(&self) -> DateTime<Utc> {
-        if self.test
-            && let Ok(t) = env::var("FAKECORD_NOW")
-        {
-            return t.parse().expect("invalid Fakecord time");
-        }
-        Utc::now()
+        self.fake_now.unwrap_or_else(Utc::now)
     }
     pub async fn manage_schedule(
         &self,
@@ -136,62 +131,70 @@ impl Bot {
 
     pub async fn due_schedules(&self) -> Result<()> {
         let now = self.clock();
-        let mut tx = self.db.begin().await?;
-        let rows=sqlx::query!(r#"select creator,channel,id,zone,remaining,due as "due!",cadence as "cadence!: Cadence",anchor_day
-            from samebot.schedules where due <= $1 order by due for update skip locked"#,now.timestamp()).fetch_all(&mut *tx).await?;
-        for row in rows {
-            let proactive = row.creator == self.discord.id;
-            if proactive && quiet(now) {
-                continue;
+        let ids = sqlx::query_scalar!("select id from samebot.schedules where due <= $1 and not ($2 and creator=$3) order by due,id",
+            now.timestamp(), quiet(now), &self.discord.id).fetch_all(&self.db).await?;
+        for id in ids {
+            if let Err(e) = self.advance_schedule(id, now).await {
+                log(
+                    Log::ScheduleFailed,
+                    json!({"schedule":id,"error":e.to_string()}),
+                );
             }
-            let id: i64 = row.id;
-            let zone: Tz = row.zone.parse()?;
-            let mut left: Option<i32> = row.remaining;
-            let mut due: i64 = row.due;
-            let mut wall = DateTime::from_timestamp(due, 0)
-                .context("bad due date")?
-                .with_timezone(&zone)
-                .naive_local();
-            // Coalesce downtime to the latest elapsed slot. Never replay a burst of old reports.
-            let following = loop {
-                if left == Some(1) {
-                    break None;
-                }
-                let Some(n) = next(wall, row.cadence, row.anchor_day as u32) else {
-                    break None;
-                };
-                wall = n;
-                let Some(t) = zone.from_local_datetime(&wall).earliest() else {
-                    continue;
-                };
-                left = left.map(|n| n - 1);
-                if t > now {
-                    break Some(t.timestamp());
-                }
-                due = t.timestamp();
-            };
-            // Use the normal per-channel queue. Advancing and enqueueing commit together.
-            sqlx::query!(
-                "insert into samebot.events(id,channel,kind,data) values($1,$2,'WAKE',$3)",
-                format!("wake-{id}-{due}"),
-                row.channel,
-                json!(Wake {
-                    schedule: id,
-                    due,
-                    proactive
-                })
-            )
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query!(
-                "update samebot.schedules set due=$2,remaining=$3 where id=$1",
-                id,
-                following,
-                if following.is_some() { left } else { None }
-            )
-            .execute(&mut *tx)
-            .await?;
         }
+        Ok(())
+    }
+
+    async fn advance_schedule(&self, id: i64, now: DateTime<Utc>) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        let Some(row)=sqlx::query!(r#"select creator,channel,zone,remaining,due as "due!",cadence as "cadence!: Cadence",anchor_day
+            from samebot.schedules where id=$1 and due <= $2 for update skip locked"#,id,now.timestamp()).fetch_optional(&mut *tx).await? else {return Ok(())};
+        let proactive = row.creator == self.discord.id;
+        let zone: Tz = row.zone.parse()?;
+        let mut left: Option<i32> = row.remaining;
+        let mut due: i64 = row.due;
+        let mut wall = DateTime::from_timestamp(due, 0)
+            .context("bad due date")?
+            .with_timezone(&zone)
+            .naive_local();
+        // Coalesce downtime to the latest elapsed slot. Never replay a burst of old reports.
+        let following = loop {
+            if left == Some(1) {
+                break None;
+            }
+            let Some(n) = next(wall, row.cadence, row.anchor_day as u32) else {
+                break None;
+            };
+            wall = n;
+            let Some(t) = zone.from_local_datetime(&wall).earliest() else {
+                continue;
+            };
+            left = left.map(|n| n - 1);
+            if t > now {
+                break Some(t.timestamp());
+            }
+            due = t.timestamp();
+        };
+        // Use the normal per-channel queue. Advancing and enqueueing commit together.
+        sqlx::query!(
+            "insert into samebot.events(id,channel,kind,data) values($1,$2,'WAKE',$3)",
+            format!("wake-{id}-{due}"),
+            row.channel,
+            json!(Wake {
+                schedule: id,
+                due,
+                proactive
+            })
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "update samebot.schedules set due=$2,remaining=$3 where id=$1",
+            id,
+            following,
+            if following.is_some() { left } else { None }
+        )
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         self.queued.notify_one();
         Ok(())

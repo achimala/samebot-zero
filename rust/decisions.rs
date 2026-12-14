@@ -143,7 +143,7 @@ impl Bot {
         match result {
             Ok(v) => v.answers,
             Err(e) => {
-                log(40, "decision failed", json!({"error":e.to_string()}));
+                log(Log::DecisionFailed, json!({"error":e.to_string()}));
                 Answers::default()
             }
         }
@@ -170,8 +170,7 @@ impl Bot {
             let score = answers.should_respond.map(|s| s.noul);
             let respond = score.is_some_and(|score| score >= FOLLOW_UP_THRESHOLD);
             log(
-                30,
-                "follow-up decision",
+                Log::FollowUpDecision,
                 json!({"id":id, "score":score, "respond":respond}),
             );
             if respond {
@@ -196,8 +195,10 @@ impl Bot {
                 let prompt = format!(
                     "Original message:\n{text}\n\nConvert this message to a Confucian-style aphorism:"
                 );
-                if let Ok(mut saying) = self.simple(ch, id, APHORISM, &prompt).await
-                    && !saying.is_empty()
+                if let Some(mut saying) = optional(
+                    Log::SpecialResponseFailed,
+                    self.simple(ch, id, APHORISM, &prompt).await,
+                ) && !saying.is_empty()
                 {
                     if caps {
                         saying = saying.to_uppercase()
@@ -226,7 +227,7 @@ impl Bot {
     }
     async fn auto_react(&self, ch: &str, id: &str, latest: &str) -> Result<()> {
         let (_, context) = self.recent_context(ch, false).await?;
-        let names = self.emoji_names().await.unwrap_or_default();
+        let names = optional(Log::EmojiLookupFailed, self.emoji_names().await).unwrap_or_default();
         let list = if names.is_empty() {
             "none".into()
         } else {
@@ -252,7 +253,7 @@ For custom emoji, use just the name (e.g. "happy_cat"). For Unicode emoji, use t
         let result: Reactions = self.structured(ch, id, &system, &user, &[]).await?;
         for emoji in result.emojis.iter().take(3) {
             if self.react(ch, id, emoji).await.is_err() {
-                log(40, "could not react", json!({"id":id}))
+                log(Log::ReactionFailed, json!({"id":id}))
             }
         }
         Ok(())

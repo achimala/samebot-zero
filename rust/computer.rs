@@ -10,8 +10,13 @@ impl Bot {
         )
     }
 
-    pub async fn answer(&self, ch: &str, id: &str, items: &[model::Item]) -> Result<String> {
-        let mut text = items.last().context("missing response")?.text();
+    pub async fn answer(
+        &self,
+        ch: &str,
+        id: &str,
+        items: &[model::Item],
+        mut text: String,
+    ) -> Result<String> {
         let mut count = 0;
         for part in items.iter().rev().flat_map(model::Item::parts) {
             for citation in &part.annotations {
@@ -65,6 +70,14 @@ impl Bot {
                     .replace(&format!("[{name}]"), name);
             }
         }
+        ensure!(
+            count > 0
+                || !text.trim().is_empty()
+                || items
+                    .iter()
+                    .any(|i| matches!(i, model::Item::FunctionCallOutput)),
+            "empty final answer"
+        );
         Ok(text)
     }
 }

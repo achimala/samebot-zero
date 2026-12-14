@@ -205,8 +205,7 @@ impl Bot {
                 .and_then(|r| r.error_for_status())
             {
                 log(
-                    40,
-                    "PR description update failed",
+                    Log::PrDescriptionUpdateFailed,
                     json!({"error":err.to_string()}),
                 );
             }
@@ -269,14 +268,16 @@ impl Bot {
     }
     async fn retire(&self, ch: &str, message: Option<&str>, pr: i32, merged: bool) {
         if let Some(id) = message {
-            let _ = self
-                .discord
-                .api(
-                    Method::PATCH,
-                    &format!("/channels/{ch}/messages/{id}"),
-                    json!({"components":buttons(pr,merged,None,true)}),
-                )
-                .await;
+            optional(
+                Log::RetiringReviewControlsFailed,
+                self.discord
+                    .api(
+                        Method::PATCH,
+                        &format!("/channels/{ch}/messages/{id}"),
+                        json!({"components":buttons(pr,merged,None,true)}),
+                    )
+                    .await,
+            );
         }
     }
 
@@ -291,7 +292,7 @@ impl Bot {
         let pending = sqlx::query!(r#"select pr as "pr!",thread,sha as "sha!" from samebot.jobs where status='merged' and pr is not null and sha is not null
              and review_message is not null and deployed_message is null order by updated"#).fetch_all(&self.db).await;
         let Ok(pending) = pending else {
-            log(40, "could not read pending deployments", json!({}));
+            log(Log::ReadDeploymentsFailed, json!({}));
             return;
         };
         for row in pending {
@@ -300,8 +301,7 @@ impl Bot {
             let sha: &str = &row.sha;
             if let Err(err) = self.announce_fix(ch, pr, sha, &head).await {
                 log(
-                    40,
-                    "could not announce deployment",
+                    Log::AnnounceDeployFailed,
                     json!({"pr":pr,"error":err.to_string()}),
                 );
             }
@@ -338,19 +338,25 @@ impl Bot {
     }
 
     pub async fn ship(&self, ch: &str, interaction: &wire::Interaction) -> Result<String> {
-        let button = interaction.data.custom_id.as_str();
+        let mut parts = interaction
+            .data
+            .custom_id
+            .strip_prefix("selffix:")
+            .context("invalid review control")?
+            .split(':');
+        let action = parts.next().context("action")?;
+        let pr: i32 = parts.next().context("pr")?.parse()?;
+        let revision = parts.next();
+        ensure!(parts.next().is_none(), "invalid review control");
         let author = interaction.actor()?;
         let actor = author.id.as_str();
         if !self.is_owner(actor) {
-            if button.starts_with("selffix:changes:") && self.can_review(ch, actor).await? {
+            if action == CHANGES && self.can_review(ch, actor).await? {
                 return Ok("Describe your revision in this thread. Confirm the new Claude budget when prompted.".into());
             }
             return Ok("only the owner can ship changes".into());
         }
-        let mut parts = button.split(':').skip(1);
-        let action = parts.next().context("action")?;
-        let pr: i32 = parts.next().context("pr")?.parse()?;
-        let job = sqlx::query!("select id,sha,status,branch,review_message,deployed_message from samebot.jobs where pr=$1 and thread=$2",pr,ch)
+        let job = sqlx::query!(r#"select id,sha,status as "status!: jobs::JobState",branch,review_message,deployed_message from samebot.jobs where pr=$1 and thread=$2"#,pr,ch)
             .fetch_one(&self.db)
             .await?;
         let sha: &str = job.sha.as_deref().context("missing sha")?;
@@ -358,7 +364,7 @@ impl Bot {
             .review_message
             .as_deref()
             .or_else(|| interaction.message.as_ref().map(|m| m.id.as_str()));
-        if action == "revert" && job.status == "merged" {
+        if action == REVERT && job.status == jobs::JobState::Merged {
             let Some(pull) = self.revert(pr, sha).await? else {
                 return Ok(format!(
                     "main has moved on since {}. For a new review, ask in the main channel: `samebot open a PR to revert #{pr} ({sha}) while keeping later changes`.",
@@ -371,7 +377,7 @@ impl Bot {
                 .await;
             return Ok("opened a revert for review".into());
         }
-        if job.status != "review" {
+        if job.status != jobs::JobState::Review {
             return Ok(format!("#{pr} is no longer awaiting review."));
         }
         let expected = job
@@ -379,14 +385,14 @@ impl Bot {
             .as_deref()
             .filter(|branch| branch.starts_with("samebot/"))
             .map(|_| sha);
-        if parts.next() != expected {
+        if revision != expected {
             return Ok("this review is stale. use the latest controls.".into());
         }
         let pull: Pull = self.gh(&format!("pulls/{pr}"), Value::Null).await?;
         if !matches_review(&pull, &job.id, sha) {
             return Ok("this review is stale. check the current branch on GitHub.".into());
         }
-        if action == "changes" {
+        if action == CHANGES {
             if job.branch.is_none() {
                 return Ok("review revert changes on GitHub".into());
             }
@@ -397,7 +403,7 @@ impl Bot {
                 "reply here with the changes you want. your next message here goes to the job working on #{pr}."
             ));
         }
-        ensure!(action == "merge", "unexpected button");
+        ensure!(action == MERGE, "unexpected button");
         let checks: Checks = self
             .gh(
                 &format!("commits/{sha}/check-runs?per_page=100"),
@@ -492,6 +498,10 @@ impl Bot {
     }
 }
 
+const REVERT: &str = "revert";
+const MERGE: &str = "merge";
+const CHANGES: &str = "changes";
+
 fn buttons(pr: i32, merged: bool, revision: Option<&str>, disabled: bool) -> Value {
     let suffix = revision.map(|sha| format!(":{sha}")).unwrap_or_default();
     let button = |action: &str, label: &str, style: i32| {
@@ -501,11 +511,11 @@ fn buttons(pr: i32, merged: bool, revision: Option<&str>, disabled: bool) -> Val
         })
     };
     let controls = if merged {
-        vec![button("revert", "Revert", 4)]
+        vec![button(REVERT, "Revert", 4)]
     } else {
         vec![
-            button("merge", "Merge", 3),
-            button("changes", "Request changes", 2),
+            button(MERGE, "Merge", 3),
+            button(CHANGES, "Request changes", 2),
         ]
     };
     json!([{"type":1,"components":controls}])

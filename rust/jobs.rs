@@ -1,9 +1,9 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Method;
-#[derive(Clone, Copy, sqlx::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
-enum JobState {
+pub enum JobState {
     Queued,
     Starting,
     Running,
@@ -14,8 +14,10 @@ enum JobState {
     Review,
     Feedback,
     Merged,
+    Superseded,
 }
-struct Job {
+// SQL rows include columns for every phase. Validate a snapshot before any paid work.
+struct JobRow {
     id: String,
     channel: String,
     thread: String,
@@ -28,6 +30,45 @@ struct Job {
     session: Option<String>,
     scheduled: bool,
 }
+enum Work<'a> {
+    Research,
+    Fix {
+        run: Option<&'a str>,
+        revision: Option<(i32, &'a str)>,
+    },
+    Poll {
+        session: &'a str,
+        run: Option<&'a str>,
+    },
+}
+impl JobRow {
+    fn work(&self) -> Result<Work<'_>> {
+        let run = self.run_id.as_deref();
+        let sha = self.sha.as_deref();
+        match (self.status, self.session.as_deref()) {
+            (JobState::Queued, None) if self.branch.is_some() => {
+                let revision = match self.pr {
+                    Some(pr) => Some((pr, sha.context("missing revision")?)),
+                    None => None,
+                };
+                Ok(Work::Fix { run, revision })
+            }
+            (JobState::Queued, None) if run.is_none() && self.pr.is_none() => Ok(Work::Research),
+            (JobState::Running, Some(session)) if !session.is_empty() => {
+                ensure!(
+                    self.branch.is_some() == sha.is_some() && (run.is_none() || sha.is_some()),
+                    "invalid job checkout"
+                );
+                Ok(Work::Poll { session, run })
+            }
+            (JobState::Starting | JobState::Publishing, _) => {
+                anyhow::bail!("interrupted while starting or publishing, check before retrying")
+            }
+            _ => anyhow::bail!("invalid active job"),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Artifact {
     pub id: String,
@@ -35,13 +76,40 @@ pub struct Artifact {
 }
 #[derive(Deserialize)]
 struct Session {
-    status: String,
+    status: AgentState,
     usage: Value,
     spend_control: Option<Spend>,
+}
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum AgentState {
+    InProgress,
+    Idle,
+    #[serde(other)]
+    Stopped,
 }
 #[derive(Deserialize)]
 struct Spend {
     consumed: f64,
+}
+
+// Only retry transient reads. Bad credentials and malformed responses require intervention.
+fn poll_result<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Err(e)
+            if e.downcast_ref::<reqwest::Error>().is_some_and(|e| {
+                e.is_timeout()
+                    || e.is_connect()
+                    || e.is_body()
+                    || e.status()
+                        .is_some_and(|s| s.is_server_error() || s.as_u16() == 429)
+            }) =>
+        {
+            log(Log::PollFailed, json!({"error":reason(&e)}));
+            Ok(None)
+        }
+        other => other.map(Some),
+    }
 }
 
 impl Bot {
@@ -84,7 +152,7 @@ impl Bot {
         let pr:Option<i32> = sqlx::query_scalar!(r#"select pr as "pr!" from samebot.jobs where thread=$1
             and status='feedback' and pr is not null and updated>now()-interval '30 minutes' order by updated desc limit 1"#,ch).fetch_optional(&self.db).await?;
         let Some(pr) = pr else { return Ok(false) };
-        let _ = self.react(ch, id, "👀").await;
+        optional(Log::ReactionFailed, self.react(ch, id, "👀").await);
         let actor = v.author.id.as_str();
         if self.personal_run(ch, actor).await? {
             let outcome = self
@@ -143,40 +211,54 @@ impl Bot {
                 )
             }
         };
-        let thread = self
-            .once(
-                &format!("thread-{id}"),
-                self.discord.api(
-                    Method::POST,
-                    &format!("/channels/{ch}/messages/{id}/threads"),
-                    json!({"name":format!("fix: {}",clip(&request.replace('\n'," "),70))}),
-                ),
-            )
+        let thread = match self
+            .once(&format!("thread-{id}"), self.fix_thread(id, ch, &request))
             .await
-            .ok()
-            .map(wire::Id::deserialize)
-            .transpose()?;
-        let target = thread.as_ref().map_or(ch, |t| t.id.as_str());
-        self.enqueue(id, ch, target, &request, true).await?;
+        {
+            Ok(thread) => Some(wire::Id::deserialize(thread)?.id),
+            Err(e) if e.is::<store::Unconfirmed>() => return Err(e),
+            Err(e) => {
+                log(Log::ThreadCreationFailed, json!({"error":reason(&e)}));
+                None
+            }
+        };
+        let target = thread.as_deref().unwrap_or(ch);
+        self.enqueue(id, ch, Some(target), &request).await?;
         Ok(json!({"status":"queued","thread":target}))
+    }
+
+    // Approval can happen after a restart. Only Discord snowflakes can anchor a thread.
+    pub async fn fix_thread(&self, id: &str, ch: &str, task: &str) -> Result<Value> {
+        let name = format!("fix: {}", clip(&task.replace('\n', " "), 70));
+        let (path, body) = if tools::snowflake(id) {
+            (
+                format!("/channels/{ch}/messages/{id}/threads"),
+                json!({"name":name}),
+            )
+        } else {
+            (
+                format!("/channels/{ch}/threads"),
+                json!({"name":name,"type":11}),
+            )
+        };
+        self.discord.api(Method::POST, &path, body).await
     }
 
     pub async fn enqueue(
         &self,
         id: &str,
         ch: &str,
-        thread: &str,
+        fix_thread: Option<&str>,
         task: &str,
-        code: bool,
     ) -> Result<()> {
         let inserted = sqlx::query!(
             "insert into samebot.jobs(id,channel,thread,task,status,branch,scheduled)
             values($1,$2,$3,$4,'queued',$5,$6) on conflict do nothing",
             id,
             ch,
-            thread,
+            fix_thread.unwrap_or(ch),
             clip(task, 8000),
-            code.then_some("main"),
+            fix_thread.map(|_| "main"),
             self.origin == Origin::Scheduled
         )
         .execute(&self.db)
@@ -209,59 +291,68 @@ impl Bot {
             .json()
             .await?)
     }
-    async fn start_job(&self, row: &Job) -> Result<()> {
-        let id: &str = &row.id;
-        let task: &str = &row.task;
-        let code = row.branch.is_some();
-        let run = row.run_id.as_deref();
-        let mut cap: i32 = if code {
-            env_or("SELF_FIX_BUDGET_CENTS", "1500").parse()?
+    async fn start_fix_session(
+        &self,
+        row: &JobRow,
+        run: Option<&str>,
+        revision: Option<(i32, &str)>,
+    ) -> Result<()> {
+        let id = &row.id;
+        let task = &row.task;
+        let sha = if let Some((pr, sha)) = revision {
+            self.checked_pull(pr, id, sha).await?;
+            sha.to_owned()
         } else {
-            200
-        };
-        if run.is_none() {
-            let remaining = self.check_budget(row.scheduled).await?;
-            if row.scheduled {
-                cap = cap.min((remaining * 100.) as i32);
-                ensure!(cap > 0, "insufficient automation budget");
-            }
-        }
-        let mut env = json!({"type":"openai_hosted","network":{"access":"disabled"},"container_size":"small"});
-        let mut parent = None;
-        let mut agent = json!({"model":"gpt-6.3-astra","tools":[{"type":"web_search"}],"instructions":"Research the question. Return a concise answer with citations. Write requested files to /workspace/outputs."});
-        if code {
-            let sha = if let Some(pr) = row.pr {
-                let sha: &str = row.sha.as_deref().context("missing revision")?;
-                self.checked_pull(pr, id, sha).await?;
-                sha.to_owned()
-            } else {
-                self.gh::<github::Reference>("git/ref/heads/main", Value::Null)
-                    .await?
-                    .object
-                    .sha
-            };
-            let archive = self
-                .gh_request(Method::GET, &format!("tarball/{sha}"))?
-                .send()
+            self.gh::<github::Reference>("git/ref/heads/main", Value::Null)
                 .await?
-                .error_for_status()?
-                .bytes()
-                .await?;
-            ensure!(
-                archive.len() < 6_000_000,
-                "repo too large for inline transfer"
-            );
-            parent = Some(sha);
-            if let Some(run) = run {
-                let (client, cap) = self.claude_client(run).await?;
-                let session = client.start(archive.to_vec(), task, cap).await?;
-                return self.running(id, &session, parent).await;
-            }
-            let logs = self.logs().await?;
-            env = json!({"type":"openai_hosted","network":{"access":"enabled"},"container_size":"large","files":[
+                .object
+                .sha
+        };
+        let archive = self
+            .gh_request(Method::GET, &format!("tarball/{sha}"))?
+            .send()
+            .await?
+            .error_for_status()?
+            .bytes()
+            .await?;
+        ensure!(
+            archive.len() < 6_000_000,
+            "repo too large for inline transfer"
+        );
+
+        if let Some(run) = run {
+            let (client, cap) = self.claude_client(run).await?;
+            let session = client.start(archive.to_vec(), task, cap).await?;
+            return self.running(id, &session, Some(sha)).await;
+        }
+        let logs = self.logs().await?;
+        let env = json!({"type":"openai_hosted","network":{"access":"enabled"},"container_size":"large","files":[
  {"type":"inline","path":"/workspace/source.tgz","data":STANDARD.encode(archive)},
  {"type":"inline","path":"/workspace/logs.json","data":STANDARD.encode(logs.to_string())}]});
-            agent = json!({"model":"gpt-6.3-astra","instructions":include_str!("job.md")});
+        let agent = json!({"model":"gpt-6.3-astra","instructions":include_str!("job.md")});
+        self.start_agent(
+            row,
+            Some(sha),
+            env,
+            agent,
+            env_or("SELF_FIX_BUDGET_CENTS", "1500").parse()?,
+        )
+        .await
+    }
+    async fn start_agent(
+        &self,
+        row: &JobRow,
+        parent: Option<String>,
+        env: Value,
+        agent: Value,
+        mut cap: i32,
+    ) -> Result<()> {
+        let id = &row.id;
+        let task = &row.task;
+        let remaining = self.check_budget(row.scheduled).await?;
+        if row.scheduled {
+            cap = cap.min((remaining * 100.) as i32);
+            ensure!(cap > 0, "insufficient automation budget");
         }
         let body = json!({
             "environment":env, "agent":agent, "input":task,
@@ -291,13 +382,13 @@ impl Bot {
     }
     async fn finish_job(
         &self,
-        row: &Job,
+        row: &JobRow,
         session: &str,
         claude: Option<&claude::Client>,
     ) -> Result<()> {
         let id: &str = &row.id;
         let ch: &str = &row.thread;
-        let code = row.branch.is_some();
+        let code = row.sha.is_some();
         const OUTPUTS: [&str; 3] = ["before.mp4", "after.mp4", "change.json"];
         // Hosted artifacts can become visible a few seconds after the session goes idle.
         let path = format!("/{session}/artifacts");
@@ -383,7 +474,7 @@ impl Bot {
             claude.is_none() || change.is_some(),
             "Claude stopped without a verified patch"
         );
-        if let Some(mut change) = change {
+        if let (Some(mut change), Some(sha)) = (change, row.sha.as_deref()) {
             // Artifact listing order is arbitrary. Validate the pair before posting either.
             let mut links = Vec::new();
             let before = evidence
@@ -413,18 +504,15 @@ impl Bot {
                 change.summary,
                 links.join(" · ")
             );
-            let pull = self
-                .publish(
-                    id,
-                    row.sha.as_deref().context("missing revision")?,
-                    row.pr,
-                    &change,
-                )
-                .await?;
+            let pull = self.publish(id, sha, row.pr, &change).await?;
             self.track_pull(id, ch, &pull).await?;
         } else {
             let items: Page<model::Item> = self.agent_get(&format!("/{session}/items")).await?;
-            let last=items.data.iter().find(|v|matches!(v,model::Item::Message{role,phase,..} if role=="assistant" && phase.as_deref()!=Some("commentary"))).context("no final result")?;
+            let last = items
+                .data
+                .iter()
+                .find(|v| v.final_message())
+                .context("no final result")?;
             self.say(&format!("j{id}"), ch, &last.text()).await?;
             self.set_job(
                 id,
@@ -448,51 +536,49 @@ impl Bot {
         .await?;
         Ok(())
     }
-    async fn advance(&self, row: &Job) -> Result<()> {
+    async fn advance(&self, row: &JobRow) -> Result<()> {
         let id: &str = &row.id;
-        match row.status {
-            JobState::Queued => {
+        match row.work()? {
+            Work::Research => {
                 self.set_job(id, JobState::Starting).await?;
-                self.start_job(row).await?;
+                let env = json!({"type":"openai_hosted","network":{"access":"disabled"},"container_size":"small"});
+                let agent = json!({"model":"gpt-6.3-astra","tools":[{"type":"web_search"}],"instructions":"Research the question. Return a concise answer with citations. Write requested files to /workspace/outputs."});
+                self.start_agent(row, None, env, agent, 200).await
+            }
+            Work::Fix { run, revision } => {
+                self.set_job(id, JobState::Starting).await?;
+                self.start_fix_session(row, run, revision).await?;
                 let thread: &str = &row.thread;
                 if thread != row.channel {
                     let revision = row.sha.as_deref().unwrap_or("new");
-                    let _ = self
-                        .say(
+                    optional(
+                        Log::JobNotificationFailed,
+                        self.say(
                             &format!("started-{id}-{revision}"),
                             thread,
                             "started the coding session. i'll post the recordings and PR here.",
                         )
-                        .await;
+                        .await,
+                    );
                 }
                 Ok(())
             }
-            JobState::Running => {
-                let session: &str = row
-                    .session
-                    .as_deref()
-                    .context("running job without session")?;
-                if let Some(run) = row.run_id.as_deref() {
+            Work::Poll { session, run } => {
+                if let Some(run) = run {
                     let (client, _) = self.claude_client(run).await?;
-                    let info = match client.poll(session).await {
-                        Ok(info) => info,
-                        Err(e)
-                            if e.downcast_ref::<reqwest::Error>().is_some_and(|e| {
-                                e.status()
-                                    .is_none_or(|s| s.is_server_error() || s.as_u16() == 429)
-                            }) =>
-                        {
-                            return Ok(());
-                        }
-                        Err(e) => return Err(e),
+                    let Some(info) = poll_result(client.poll(session).await)? else {
+                        return Ok(());
                     };
-                    if matches!(
-                        info.status.as_str(),
-                        "running" | "starting" | "rescheduling"
-                    ) {
+                    if info.status.active() {
                         return Ok(());
                     }
                     let cost = info.cents();
+                    if cost.is_none() {
+                        log(
+                            Log::PollFailed,
+                            json!({"id":id,"error":"Claude spend unavailable, retaining reservation"}),
+                        );
+                    }
                     sqlx::query!(
                         "update samebot.coding_runs set state='finished',cost=$2 where id=$1",
                         run,
@@ -500,60 +586,48 @@ impl Bot {
                     )
                     .execute(&self.db)
                     .await?;
-                    ensure!(info.status == "idle", "Claude job stopped");
+                    ensure!(info.status == claude::State::Idle, "Claude job stopped");
                     self.set_job(id, JobState::Publishing).await?;
                     let result = self.finish_job(row, session, Some(&client)).await;
                     client.archive(session).await;
                     return result;
                 }
-                let info: Session = match self.agent_get(&format!("/{session}")).await {
-                    Ok(v) => v,
-                    Err(e) => {
-                        log(40, "poll failed", json!({"error":e.to_string()}));
-                        return Ok(());
-                    }
+                let Some(info) =
+                    poll_result(self.agent_get::<Session>(&format!("/{session}")).await)?
+                else {
+                    return Ok(());
                 };
-                if info.status == "in_progress" {
+                if info.status == AgentState::InProgress {
                     return Ok(());
                 }
                 let cost = info.spend_control.context("missing agent spend")?.consumed / 100.;
                 sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,'agents',$3,$4,$5) on conflict do nothing",session,&row.channel,&info.usage,cost,row.scheduled).execute(&self.db).await?;
-                ensure!(info.status == "idle", "job ended: {}", info.status);
+                ensure!(info.status == AgentState::Idle, "job stopped");
                 self.set_job(id, JobState::Publishing).await?;
                 self.finish_job(row, session, None).await
             }
-            JobState::Starting | JobState::Publishing => {
-                anyhow::bail!("interrupted while starting or publishing, check before retrying")
-            }
-            JobState::Done
-            | JobState::Failed
-            | JobState::Blocked
-            | JobState::Review
-            | JobState::Feedback
-            | JobState::Merged => Ok(()),
         }
     }
     pub async fn jobs(self) {
         loop {
-            match sqlx::query_as!(Job,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled from samebot.jobs
+            match sqlx::query_as!(JobRow,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled from samebot.jobs
                 where status in ('queued','starting','running','publishing') order by created"#).fetch_all(&self.db).await {
                 Ok(rows) => {
                     for row in rows {
                         if let Err(e) = self.advance(&row).await {
                             let id: &str = &row.id;
-                            log(50, "job failed", json!({"id":id,"error":e.to_string()}));
-                            let _ = sqlx::query!("update samebot.jobs set status='failed',updated=now() where id=$1 and status<>'review'",id).execute(&self.db).await;
-                            let _ = self
-                                .say(
-                                    &format!("e{id}"),
-                                    &row.thread,
-                                    "job stopped. check the run and any open PR before retrying.",
-                                )
-                                .await;
+                            log(Log::JobFailed, json!({"id":id,"error":e.to_string()}));
+                            let changed = optional(Log::JobStateWriteFailed,sqlx::query!("update samebot.jobs set status='failed',updated=now() where id=$1 and status<>'review'",id).execute(&self.db).await);
+                            let text = if changed.is_some_and(|r| r.rows_affected()==0) {
+                                "PR is open, but posting review controls failed. Check GitHub."
+                            } else {
+                                "job stopped. check the run and any open PR before retrying."
+                            };
+                            optional(Log::JobNotificationFailed,self.say(&format!("e{id}"), &row.thread, text).await);
                         }
                     }
                 }
-                Err(e) => log(50, "job queue unavailable", json!({"error":e.to_string()})),
+                Err(e) => log(Log::JobQueueUnavailable, json!({"error":e.to_string()})),
             }
             tokio::time::sleep(Duration::from_millis(if self.test { 200 } else { 5000 })).await;
         }

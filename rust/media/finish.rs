@@ -161,7 +161,7 @@ pub(super) fn emoji(bytes: &[u8]) -> Result<Vec<u8>> {
     let background = rgba.get_pixel(0, 0);
     let transparent = rgba.pixels().any(|p| p[3] < 16);
     if !transparent {
-        log(40, "Emoji came back without transparency", json!({}))
+        log(Log::OpaqueEmoji, json!({}))
     }
     let visible = |p: &image::Rgba<u8>| {
         if transparent {
