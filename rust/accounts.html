@@ -119,6 +119,7 @@
     <header><strong>samebot</strong><span>Discord · @{{name}}</span></header>
     <h1>{{title}}</h1>
     <p>Use your Claude API credits for code changes. You’ll approve each run in Discord.</p>
+    {{alert}}
     <form method="post" action="/account" autocomplete="off">
       <input type="hidden" name="csrf" value="{{csrf}}" />
       <label
@@ -132,7 +133,7 @@
       /></label>
       <small
         ><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer"
-          >Create a dedicated key in Claude Console ↗</a
+          >Create a workspace-scoped developer key in Claude Console ↗</a
         ></small
       >
       <details>

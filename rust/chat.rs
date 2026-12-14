@@ -133,7 +133,7 @@ impl Bot {
             "chat prepared",
             json!({"id":id,"age_ms":age,"queue_ms":queue_ms,"prepare_ms":preparing.elapsed().as_millis()}),
         );
-        let response = self.submit(id, ch, v, &mut items, None, computer).await?;
+        let response = self.submit(id, ch, &mut items, None, computer).await?;
         Ok((items, Some(response)))
     }
     async fn turn(
@@ -163,27 +163,37 @@ impl Bot {
                 return self.answer(ch, id, &items).await;
             }
             for call in calls.iter().rev() {
-                let key = if call["name"] == "start_fix" {
-                    format!("start-fix-{id}")
-                } else {
-                    format!("{id}-{}", s(call, "call_id"))
-                };
-                let result = if call["name"] == "read_images" {
-                    // Refresh signed URLs on retry without retaining copies in actions.
-                    self.tool(ch, id, v, call).await
-                } else {
-                    self.once(&key, self.tool(ch, id, v, call)).await
+                let name = s(call, "name");
+                let action = self.tool(ch, id, v, call);
+                // Reads can run again after a restart. Only external effects need a receipt.
+                let result = match name {
+                    "read_images" | "read_logs" | "search_memory" | "job_status" => action.await,
+                    "start_fix" => self.once(&format!("start-fix-{id}"), action).await,
+                    _ => {
+                        self.once(&format!("{id}-{}", s(call, "call_id")), action)
+                            .await
+                    }
                 };
                 let output = match result {
-                    Ok(value) if call["name"] == "read_images" => value,
+                    Ok(value) if name == "read_images" || value.is_string() => value,
                     Ok(value) => Value::String(value.to_string()),
                     Err(e) => {
-                        log(
-                            40,
-                            "tool failed",
-                            json!({"tool":call["name"],"error":e.to_string()}),
-                        );
-                        "Tool failed or was interrupted. Do not retry automatically.".into()
+                        let reason = if let Some(http) = e.downcast_ref::<reqwest::Error>() {
+                            match http.status() {
+                                Some(status) => format!("HTTP {status}"),
+                                None if http.is_timeout() => "request timed out".into(),
+                                None if http.is_decode() => "invalid response".into(),
+                                None => "connection failed".into(),
+                            }
+                        } else if e.is::<sqlx::Error>() {
+                            "database error".into()
+                        } else if e.is::<serde_json::Error>() {
+                            "invalid JSON".into()
+                        } else {
+                            "could not confirm the result".into()
+                        };
+                        log(40, "tool failed", json!({"tool":name,"error":reason}));
+                        format!("{name}: {reason}").into()
                     }
                 };
                 items.push(json!({"type":"function_call_output","call_id":call["call_id"],"output":output}));
@@ -191,15 +201,8 @@ impl Bot {
             ensure!(step < 8, "turn limit");
             let continuation = prev.as_deref().map(|p| (p, start));
             prev = Some(
-                self.submit(
-                    id,
-                    ch,
-                    v,
-                    &mut items,
-                    continuation,
-                    self.computer(ch).await?,
-                )
-                .await?,
+                self.submit(id, ch, &mut items, continuation, self.computer(ch).await?)
+                    .await?,
             );
         }
         anyhow::bail!("turn limit")
@@ -209,13 +212,11 @@ impl Bot {
         &self,
         id: &str,
         ch: &str,
-        v: &Value,
         items: &mut Vec<Value>,
         prev: Option<(&str, usize)>,
         computer: Value,
     ) -> Result<String> {
-        let mut tools =
-            crate::tools::definitions(ch == self.home, self.is_owner(s(&v["author"], "id")));
+        let mut tools = crate::tools::definitions(ch == self.home);
         tools.as_array_mut().unwrap().push(computer);
         let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":tools});
         let r = self

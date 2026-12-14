@@ -48,11 +48,11 @@ it("links only the Discord sender and reserves Claude credits for one confirmed 
     expect((await fetch(callback, { headers: { cookie } })).status).toBe(400);
     const html = await page.text();
     const csrf = html.match(/name="csrf" value="([^"]+)"/)?.[1] ?? "";
-    const save = async (key: string, action = "save", month = "1.20") =>
+    const save = async (key: string, action = "save", month = "1.20", job = "0.90") =>
       fetch(origin + "/account", {
         method: "POST",
         headers: { cookie, origin },
-        body: new URLSearchParams({ csrf, key, action, job: "0.90", month }),
+        body: new URLSearchParams({ csrf, key, action, job, month }),
       });
     return { save, html };
   };
@@ -145,7 +145,27 @@ it("links only the Discord sender and reserves Claude credits for one confirmed 
     const otherTab = await form("bob", "bob", own.connect);
     expect(setup.html).toContain("<details>");
     expect(setup.html).toContain('value="5.00"');
-    expect((await setup.save("sk-ant-api03-fixture-bob")).status).toBe(200);
+    for (const [key, status, reason] of [
+      ["", 400, "No saved key"],
+      ["fixture-denied", 400, "denied access"],
+      ["fixture-throttled", 429, "rate limiting"],
+      ["fixture-malformed", 502, "unexpected Managed Agents"],
+    ] as const) {
+      const response = await setup.save(key);
+      expect(response.status).toBe(status);
+      const page = await response.text();
+      expect(page).toContain(reason);
+      expect(page).not.toContain("private upstream details");
+      if (key) expect(page).not.toContain(key);
+    }
+    const rejected = await setup.save("sk-ant-api03-invalid");
+    expect(rejected.status).toBe(400);
+    const retry = await rejected.text();
+    expect(retry).toContain("Claude rejected");
+    expect(retry).not.toContain("sk-ant-api03-invalid");
+    expect(retry).toContain(setup.html.match(/name="csrf" value="[^"]+"/)![0]);
+    expect(retry).toContain('value="0.90"');
+    expect((await setup.save("fixture-bob", "save", "90.00", "5.00")).status).toBe(200);
     expect((await otherTab.save("sk-ant-api03-fixture-alice")).status).toBe(400);
     await own.ready();
     expect(server.claudeRuns).toHaveLength(2);
@@ -156,7 +176,7 @@ it("links only the Discord sender and reserves Claude credits for one confirmed 
     await until(() => says("fix: another caption", "/pull/102"));
     expect(server.claudeRuns.map((r) => r.user)).toEqual(["alice", "alice", "bob"]);
     expect(server.trace.events.filter((e) => ["agent", "render"].includes(e.kind))).toHaveLength(0);
-    expect(JSON.stringify(server.trace.events)).not.toContain("sk-ant-api03-fixture");
+    expect(JSON.stringify(server.trace.events)).not.toContain("sk-ant-");
     const review = server.github.pulls.get(101)!;
     server.github.setChecks(101, "success");
     const control = "selffix:merge:101:" + review.headSha;

@@ -7,7 +7,7 @@ fn tool(name: &str, description: &str, fields: &[&str]) -> Value {
         .collect();
     json!({"type":"function","name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":fields,"additionalProperties":false},"strict":true})
 }
-pub fn definitions(home: bool, owner: bool) -> Value {
+pub fn definitions(home: bool) -> Value {
     let mut tools = vec![
         json!({"type":"web_search"}),
         json!({
@@ -42,7 +42,7 @@ pub fn definitions(home: bool, owner: bool) -> Value {
         ),
         tool(
             "file_issue",
-            "Record a bug or suggestion on GitHub on explicit request. Omit private details.",
+            "Publish a public GitHub issue on explicit request. Include only the requested bug or suggestion. Omit private chat and identifying details.",
             &["title", "description"],
         ),
         json!({
@@ -65,13 +65,10 @@ pub fn definitions(home: bool, owner: bool) -> Value {
             &[],
         ),
         tool("job_status", "Inspect jobs in this conversation", &[]),
-        crate::scrapbook::tool(),
+        crate::logs::tool(),
     ];
-    if !home {
-        tools.retain(|t| t["name"] != "file_issue" && t["name"] != "scrapbook");
-    }
-    if owner {
-        tools.push(crate::logs::tool());
+    if home {
+        tools.push(crate::scrapbook::tool());
     }
     Value::Array(tools)
 }
@@ -129,17 +126,27 @@ impl Bot {
             .await?;
         Ok(json!("reacted"))
     }
-    pub async fn source_message(&self, ch: &str, id: &str) -> Result<Value> {
+    pub async fn source_message(&self, ch: &str, id: &str) -> Result<Option<Value>> {
         ensure!(snowflake(id), "invalid message id");
-        self.discord
+        match self
+            .discord
             .api(
                 Method::GET,
                 &format!("/channels/{ch}/messages/{id}"),
                 Value::Null,
             )
             .await
+        {
+            Ok(message) => Ok(Some(message)),
+            Err(e)
+                if e.downcast_ref::<reqwest::Error>().and_then(|e| e.status())
+                    == Some(reqwest::StatusCode::NOT_FOUND) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
     }
-
     async fn chat_media(&self, ch: &str, id: &str, v: &Value, args: &Value) -> Result<Value> {
         let kind = s(args, "kind");
         ensure!(
@@ -152,10 +159,15 @@ impl Bot {
             "server emoji unavailable in DMs"
         );
         let target = s(args, "edit_message_id");
-        let source = if !target.is_empty() {
-            self.source_message(ch, target).await.unwrap_or_default()
-        } else {
+        let source = if target.is_empty() {
             Value::Null
+        } else {
+            let Some(source) = self.source_message(ch, target).await? else {
+                return Ok(json!(format!(
+                    "couldn't find an image on message {target} (Discord 404)"
+                )));
+            };
+            source
         };
         let url = image_url(&source).unwrap_or_default();
         if !target.is_empty() && url.is_empty() {
@@ -166,7 +178,7 @@ impl Bot {
         if !url.is_empty() {
             data["edit"] = true.into();
         } else {
-            let images: Vec<Value> = sqlx::query_scalar(
+            let images: Vec<sqlx::types::Json<Vec<Value>>> = sqlx::query_scalar(
                 "select images from (
                  select seq,created,images from samebot.chat where channel=$1 order by created desc,seq desc limit 50
                ) recent where images<>'[]'::jsonb order by created desc,seq desc limit 4",
@@ -174,13 +186,7 @@ impl Bot {
             .bind(ch)
             .fetch_all(&self.db)
             .await?;
-            data["references"] = Value::Array(
-                images
-                    .into_iter()
-                    .rev()
-                    .flat_map(|v| v.as_array().cloned().unwrap_or_default())
-                    .collect(),
-            );
+            data["references"] = Value::Array(images.into_iter().rev().flat_map(|v| v.0).collect());
         }
         if !emoji {
             let indicator = fastrand::choice(["⏳", "🎨", "✨"]).unwrap();
@@ -221,7 +227,9 @@ impl Bot {
         let args: Value = serde_json::from_str(s(call, "arguments"))?;
         match s(call, "name") {
             "read_images" => {
-                let message = self.source_message(ch, s(&args, "message_id")).await?;
+                let Some(message) = self.source_message(ch, s(&args, "message_id")).await? else {
+                    return Ok(json!("Discord message not found"));
+                };
                 let images = self.vision_inputs(&message).await;
                 Ok(if images.is_empty() {
                     json!("no attached images")
@@ -230,7 +238,7 @@ impl Bot {
                 })
             }
             "generate_media" => self.chat_media(ch, s(call, "call_id"), v, &args).await,
-            "read_logs" if self.is_owner(s(&v["author"], "id")) => self.read_logs(&args).await,
+            "read_logs" => self.read_logs(&args).await,
             "start_fix" => self.start_fix(id, ch, s(&v["author"], "id"), &args).await,
             "coding_account" => self.coding_button(ch).await,
             "job_status" => self.status(ch).await,
@@ -238,9 +246,7 @@ impl Bot {
                 self.enqueue(id, ch, ch, s(&args, "task"), false).await?;
                 Ok(json!("queued"))
             }
-            "file_issue" if ch == self.home => {
-                self.issue(s(&args, "title"), s(&args, "description")).await
-            }
+            "file_issue" => self.issue(s(&args, "title"), s(&args, "description")).await,
             "react" => {
                 self.react(
                     ch,

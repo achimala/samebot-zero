@@ -64,8 +64,8 @@ describe.sequential("Rust worker", () => {
         },
       ],
     });
-    server.say("general", "eve", "@samebot file a report");
-    await until(() => says("general", "/issues/42"));
+    server.say("design", "eve", "@samebot file a report");
+    await until(() => says("design", "/issues/42"));
     expect(
       server.trace.events.filter(
         (e) => e.kind === "github" && e.method === "POST" && String(e.path).endsWith("/issues"),

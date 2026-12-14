@@ -50,7 +50,7 @@ Render runs `pnpm install --frozen-lockfile && pnpm build`, then `node dist/inde
 | SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY | Existing reference-images bucket for the main channel. |
 | IMAGE_OF_DAY_CHANNEL_ID, EMOJI_GUILD_ID | Optional destinations, default to the main channel and guild. The emoji server needs a general channel and emoji management permission. |
 | GITHUB_TOKEN | Issues, contents and pull requests with write access to this repo, plus read access to checks and commit statuses. |
-| RENDER_API_KEY | Read filtered logs for an owner self-fix or diagnostic request. |
+| RENDER_API_KEY | Read filtered worker diagnostics for anyone in chat and supply owner self-fix snapshots. |
 | MONTHLY_USD, SELF_FIX_BUDGET_CENTS | Estimated monthly OpenAI threshold (default 180 USD) and individual coding session limit (default 1500 cents). |
 
 The public source stores a SHA-256 digest of the owner's numeric Discord ID in rust/main.rs. Only local fakecord uses a synthetic owner ID. Review the [runtime](docs/rust-runtime.md) and [self-fix](docs/self-fix.md) notes before deployment.

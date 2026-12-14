@@ -21,7 +21,8 @@ impl Discord {
         })
     }
     pub async fn api(&self, method: Method, path: &str, data: Value) -> Result<Value> {
-        for _ in 0..4 {
+        let mut retries = 3;
+        loop {
             let mut req = self
                 .http
                 .request(method.clone(), format!("{}{path}", self.base))
@@ -31,22 +32,24 @@ impl Discord {
             }
             let response = req.send().await.map_err(|e| e.without_url())?;
             let status = response.status();
-            let body: Value = response.json().await.unwrap_or_default();
-            if status.as_u16() == 429 {
-                tokio::time::sleep(Duration::from_secs_f64(
-                    body["retry_after"].as_f64().unwrap_or(1.).clamp(0.1, 60.),
-                ))
-                .await;
+            if status.as_u16() == 429 && retries > 0 {
+                retries -= 1;
+                let body: Value = response.json().await.map_err(reqwest::Error::without_url)?;
+                let delay = body["retry_after"]
+                    .as_f64()
+                    .context("missing Discord retry_after")?;
+                tokio::time::sleep(Duration::try_from_secs_f64(delay)?).await;
                 continue;
             }
-            ensure!(
-                status.is_success(),
-                "Discord {method} {status}: {}",
-                s(&body, "message")
-            );
-            return Ok(body);
+            let response = response
+                .error_for_status()
+                .map_err(reqwest::Error::without_url)?;
+            if status == reqwest::StatusCode::NO_CONTENT {
+                return Ok(Value::Null);
+            }
+            ensure!(status.is_success(), "unexpected Discord status {status}");
+            return Ok(response.json().await.map_err(reqwest::Error::without_url)?);
         }
-        anyhow::bail!("Discord rate limited")
     }
     pub async fn register(&self, guild: &str, emoji_guild: &str) -> Result<()> {
         let commands: Vec<Value> = serde_json::from_str(include_str!("commands.json"))?;

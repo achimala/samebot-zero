@@ -4,15 +4,16 @@ use super::*;
 use chrono::{DateTime, TimeDelta, Utc};
 
 const WORKER: &str = "srv-d4gk1v95pdvs738l9160";
+const ACCOUNTS: &str = "srv-dceaht59el5s73a2crb0";
 const OWNER: &str = "tea-d4gjus95pdvs738l6vv0";
 
 pub fn tool() -> Value {
     json!({"type":"function","name":"read_logs","strict":true,
-        "description":"Read samebot's prod logs from Render (newest window first, returned oldest first), or with kind 'events' its recent deploys, crashes and restarts. Lines are 'time LEVEL msg {fields} — error (src frame)'.",
+        "description":"Read samebot's prod logs from Render (newest window first, returned oldest first), or with kind 'events' its recent deploys, crashes and restarts. Use kind accounts for Claude setup failures. Only filtered diagnostics are visible.",
         "parameters":{"type":"object","additionalProperties":false,
             "required":["kind","minutes","start","end","level","query","limit"],
             "properties":{
-                "kind":{"type":"string","enum":["logs","events"]},
+                "kind":{"type":"string","enum":["logs","events","accounts"]},
                 "minutes":{"type":["integer","null"],"description":"How far back from end (or now) to look. Default 60."},
                 "start":{"type":["string","null"],"description":"ISO 8601 start of the window, instead of minutes."},
                 "end":{"type":["string","null"],"description":"ISO 8601 end of the window. Default now."},
@@ -33,6 +34,12 @@ fn diagnostic(row: &Value) -> Option<Value> {
         raw => serde_json::from_str(raw).ok()?,
     };
     let msg = s(&record, "msg");
+    if msg == "account setup failed" {
+        let failure: accounts::Failure = serde_json::from_value(record["reason"].clone()).ok()?;
+        return Some(
+            json!({"time":row["timestamp"],"msg":msg,"level":40,"error":failure.message()}),
+        );
+    }
     if !matches!(
         msg,
         "Connected to Discord"
@@ -119,7 +126,7 @@ fn format_line(row: &Value) -> String {
 }
 
 impl Bot {
-    async fn render_data(&self, events: bool, params: &[(&str, &str)]) -> Result<Value> {
+    async fn render_data(&self, kind: &str, params: &[(&str, &str)]) -> Result<Value> {
         let (base, key) = if self.test {
             (
                 format!("{}/render/v1", required("FAKECORD_URL")?),
@@ -131,6 +138,7 @@ impl Bot {
                 required("RENDER_API_KEY")?,
             )
         };
+        let events = kind == "events";
         let path = if events {
             format!("services/{WORKER}/events")
         } else {
@@ -143,7 +151,13 @@ impl Bot {
             .timeout(Duration::from_secs(20))
             .query(params);
         if !events {
-            req = req.query(&[("ownerId", OWNER), ("resource", WORKER)])
+            req = req.query(&[
+                ("ownerId", OWNER),
+                (
+                    "resource",
+                    if kind == "accounts" { ACCOUNTS } else { WORKER },
+                ),
+            ])
         }
         Ok(req
             .send()
@@ -155,12 +169,12 @@ impl Bot {
     }
 
     pub async fn logs(&self) -> Result<Value> {
-        let body = self.render_data(false, &[("limit", "100")]).await?;
+        let body = self.render_data("logs", &[("limit", "100")]).await?;
         Ok(Value::Array(
             body["logs"]
                 .as_array()
-                .into_iter()
-                .flatten()
+                .context("invalid Render response")?
+                .iter()
                 .filter_map(diagnostic)
                 .collect(),
         ))
@@ -179,11 +193,11 @@ impl Bot {
             .clamp(1, 100)
             .to_string();
         if events {
-            let data = self.render_data(true, &[("limit", &limit)]).await?;
+            let data = self.render_data("events", &[("limit", &limit)]).await?;
             let lines = data
                 .as_array()
-                .into_iter()
-                .flatten()
+                .context("invalid Render response")?
+                .iter()
                 .rev()
                 .map(|entry| {
                     let event = &entry["event"];
@@ -227,15 +241,13 @@ impl Bot {
             params.push(("level", "error"))
         }
         let query = s(args, "query");
-        if !query.is_empty() {
-            params.push(("text", query))
-        }
-        let data = self.render_data(false, &params).await?;
+        // Match only public fields. Render text search would expose matches in private fields.
+        let data = self.render_data(s(args, "kind"), &params).await?;
         let query = query.to_lowercase();
         let mut lines = data["logs"]
             .as_array()
-            .into_iter()
-            .flatten()
+            .context("invalid Render log response")?
+            .iter()
             .filter_map(diagnostic)
             .map(|r| format_line(&r))
             .filter(|l| l.to_lowercase().contains(&query))
