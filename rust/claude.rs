@@ -33,17 +33,20 @@ impl Client {
     fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
         self.http.request(method, format!("{}/{path}", self.base))
     }
-    async fn get(&self, path: &str) -> Result<Value> {
-        Ok(self
-            .request(Method::GET, path)
+    async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> reqwest::Result<T> {
+        self.request(Method::GET, path)
             .send()
             .await?
             .error_for_status()?
             .json()
-            .await?)
+            .await
     }
     async fn create(&self, path: &str, body: Value) -> Result<String> {
-        let item: Value = self
+        #[derive(serde::Deserialize)]
+        struct Created {
+            id: String,
+        }
+        let item: Created = self
             .request(Method::POST, path)
             .json(&body)
             .send()
@@ -51,16 +54,16 @@ impl Client {
             .error_for_status()?
             .json()
             .await?;
-        Ok(item["id"].as_str().context("missing Claude id")?.to_owned())
+        Ok(item.id)
     }
-    pub async fn verify(&self) -> Result<()> {
-        ensure!(
-            self.get("agents?limit=1").await?["data"].is_array(),
-            "no managed agents access"
-        );
-        Ok(())
+    pub async fn verify(&self) -> reqwest::Result<()> {
+        #[derive(serde::Deserialize)]
+        struct Agents {
+            #[serde(rename = "data")]
+            _agents: Vec<serde::de::IgnoredAny>,
+        }
+        self.get::<Agents>("agents?limit=1").await.map(|_| ())
     }
-
     pub async fn start(&self, archive: Vec<u8>, task: &str, cap: i32) -> Result<String> {
         let part = multipart::Part::bytes(archive)
             .file_name("source.tgz")
@@ -113,10 +116,10 @@ impl Client {
         Ok(session)
     }
     pub async fn poll(&self, session: &str) -> Result<Value> {
-        self.get(&format!("sessions/{session}")).await
+        Ok(self.get(&format!("sessions/{session}")).await?)
     }
     pub async fn artifacts(&self, session: &str) -> Result<Value> {
-        let files = self
+        let files: Value = self
             .get(&format!("files?scope_id={session}&limit=100"))
             .await?;
         let items = files["data"]

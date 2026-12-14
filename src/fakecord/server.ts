@@ -37,6 +37,7 @@ export interface FakeRenderLog {
   level?: number;
   msg: string;
   err?: string;
+  reason?: string;
 }
 
 export const DEFAULT_IDS = {
@@ -430,7 +431,11 @@ export class Fakecord {
         const user = this.discord.user(String(request.headers.authorization).slice(7));
         json(response, 200, { id: user.id, username: user.username });
       } else if (path.startsWith("/claude/v1/")) {
-        const user = /^sk-ant-(?:api03-)?fixture-(alice|bob)$/.exec(String(request.headers["x-api-key"]))?.[1];
+        const key = String(request.headers["x-api-key"]);
+        if (key === "fixture-denied") return json(response, 403, { error: "private upstream details" });
+        if (key === "fixture-throttled") return json(response, 429, {});
+        if (key === "fixture-malformed") return json(response, 200, {});
+        const user = /^(?:sk-ant-api03-)?fixture-(alice|bob)$/.exec(key)?.[1];
         if (!user) return json(response, 401, {});
         const endpoint = path.slice("/claude/v1/".length);
         const session = url.searchParams.get("scope_id") ?? endpoint.split("/")[1];
@@ -642,7 +647,7 @@ export class Fakecord {
             id: `log-${index}`,
             timestamp: new Date(now - (line.minutesAgo ?? 1) * 60_000).toISOString(),
             labels: [{ name: "level", value: name }],
-            message: JSON.stringify({ level, msg: line.msg, ...(line.err && { err: { message: line.err } }) }),
+            message: JSON.stringify({ level, msg: line.msg, reason: line.reason, ...(line.err && { err: { message: line.err } }) }),
             name,
           };
         })

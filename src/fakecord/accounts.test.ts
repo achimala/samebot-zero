@@ -145,6 +145,19 @@ it("links only the Discord sender and reserves Claude credits for one confirmed 
     const otherTab = await form("bob", "bob", own.connect);
     expect(setup.html).toContain("<details>");
     expect(setup.html).toContain('value="5.00"');
+    for (const [key, status, reason] of [
+      ["", 400, "No saved key"],
+      ["fixture-denied", 400, "denied access"],
+      ["fixture-throttled", 429, "rate limiting"],
+      ["fixture-malformed", 502, "unexpected Managed Agents"],
+    ] as const) {
+      const response = await setup.save(key);
+      expect(response.status).toBe(status);
+      const page = await response.text();
+      expect(page).toContain(reason);
+      expect(page).not.toContain("private upstream details");
+      if (key) expect(page).not.toContain(key);
+    }
     const rejected = await setup.save("sk-ant-api03-invalid");
     expect(rejected.status).toBe(400);
     const retry = await rejected.text();
@@ -152,7 +165,7 @@ it("links only the Discord sender and reserves Claude credits for one confirmed 
     expect(retry).not.toContain("sk-ant-api03-invalid");
     expect(retry).toContain(setup.html.match(/name="csrf" value="[^"]+"/)![0]);
     expect(retry).toContain('value="0.90"');
-    expect((await setup.save("sk-ant-fixture-bob", "save", "90.00", "5.00")).status).toBe(200);
+    expect((await setup.save("fixture-bob", "save", "90.00", "5.00")).status).toBe(200);
     expect((await otherTab.save("sk-ant-api03-fixture-alice")).status).toBe(400);
     await own.ready();
     expect(server.claudeRuns).toHaveLength(2);
