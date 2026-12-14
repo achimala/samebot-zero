@@ -80,6 +80,7 @@ it("converts a plain GIF, keeps MP4, and reports provider failures without posti
     server.geminiFailure = true;
     server.slash("general", "alice", "img", { prompt: "owl resting" });
     await until(() => messages().some((m) => m.content.includes("couldn't draw that, sorry")));
+    expect(server.trace.events.some((e) => e.msg === "media generation failed" && e.level === 40)).toBe(true);
     expect(files()).toHaveLength(2);
     expect(server.unknownRoutes).toEqual([]);
   } finally {

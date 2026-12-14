@@ -119,8 +119,12 @@ it("runs normal tools on a wake, can reschedule silently, and keeps the original
     await stopBot(child);
     const calls = () => server.trace.events.filter((e) => e.kind === "brain.request").length;
     const before = calls();
+    await db.query("insert into samebot.events(id,channel,kind,data) values('daily',$1,'SCHEDULE',$2)", [
+      DEFAULT_IDS.mainChannelId, { task: "daily" },
+    ]);
     child = launch("2030-01-28T18:00:00Z", "0");
     await wait(async () => (await wakes("failed")) === 1);
+    await wait(async () => (await db.query("select state from samebot.events where id='daily'")).rows[0].state === "failed");
     expect(calls()).toBe(before);
     expect(server.unknownRoutes).toEqual([]);
   } finally {
@@ -129,3 +133,35 @@ it("runs normal tools on a wake, can reschedule silently, and keeps the original
     await server.stop();
   }
 }, 45000);
+
+it("isolates a corrupt schedule and opens a standalone thread on a wake", async () => {
+  const server = new Fakecord({ brainScript: { replies: [{ steps: [
+    { tool: "start_fix", input: { task: "fix the spinner", issue: null } },
+    { tool: "stay_silent", input: {} },
+  ] }] } });
+  await server.start();
+  await server.startDb();
+  const db = new Client({ connectionString: server.db!.url });
+  await db.connect();
+  const child = startBot(server, { brain: "scripted", env: { FAKECORD_NOW: "2030-01-06T18:00:00Z" } });
+  try {
+    await server.gateway.ready;
+    for (const state of ["queud", "running", "review"]) {
+      await expect(db.query("insert into samebot.jobs(id,channel,thread,task,status) values('bad','c','c','task',$1)", [state]))
+        .rejects.toMatchObject({ code: "23514" });
+    }
+    await db.query(
+      "insert into samebot.schedules(channel,creator,task,zone,cadence,due,remaining,anchor_day) values " +
+      "($1,$2,'old','Not/AZone','once',1,1,1),($1,$2,'fix','UTC','once',2,1,1)",
+      [DEFAULT_IDS.mainChannelId, server.discord.user("anshu").id],
+    );
+    await expect.poll(async () => (await db.query("select thread<>channel as standalone,scheduled from samebot.jobs")).rows,
+      { timeout: 10000 }).toEqual([{ standalone: true, scheduled: true }]);
+    expect(server.trace.events.some((e) => e.msg === "schedule failed")).toBe(true);
+    expect(server.unknownRoutes).toEqual([]);
+  } finally {
+    await stopBot(child);
+    await db.end();
+    await server.stop();
+  }
+}, 20000);

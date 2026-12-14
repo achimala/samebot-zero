@@ -1,3 +1,4 @@
+import Ajv from "ajv";
 import type { Tool } from "./tools.generated";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -9,6 +10,7 @@ type Step =
   | { delay: number }
   | { say: string }
   | Tool
+  | { invalidCall: { tool: string; input: unknown } }
   | { error: { code: string; param?: string; message?: string } }
   | { disconnect: true };
 export interface BrainScript {
@@ -16,7 +18,7 @@ export interface BrainScript {
 }
 interface Request {
   stream_id: string;
-  tools?: Array<{ type: string; container?: unknown }>;
+  tools?: Array<{ type: string; container?: unknown; name?: string; parameters?: object }>;
   instructions?: string;
   previous_response_id?: string;
   input: Array<{
@@ -27,6 +29,8 @@ interface Request {
     call_id?: string;
   }>;
 }
+const schema = new Ajv();
+
 export class ScriptedBrain {
   private ws = new WebSocketServer({ noServer: true });
   private next = new Map<string, Step[]>();
@@ -107,6 +111,7 @@ export class ScriptedBrain {
         if ("error" in step) return step;
         if ("disconnect" in step && !http) return null;
         if ("file" in step) {
+          if (!req.tools?.some((t) => t.type === "code_interpreter")) throw new Error("Computer unavailable");
           const container_id = "cntr_" + id;
           const annotation = {
             type: "container_file_citation",
@@ -140,13 +145,19 @@ export class ScriptedBrain {
               },
             ],
           });
-        if ("tool" in step) {
+        if ("tool" in step || "invalidCall" in step) {
+          const { tool, input } = "tool" in step ? step : step.invalidCall;
+          if ("tool" in step) {
+            const def = req.tools?.find((t) => t.type === "function" && t.name === tool);
+            if (!def?.parameters) throw new Error("Tool unavailable: " + tool);
+            if (!schema.validate(def.parameters, input)) throw new Error(tool + " " + schema.errorsText());
+          }
           this.next.set(id, steps);
           this.next.set("call_" + id, steps);
           output.push({
             type: "function_call",
-            name: step.tool,
-            arguments: JSON.stringify(step.input).replaceAll("$trigger", trigger.id),
+            name: tool,
+            arguments: JSON.stringify(input).replaceAll("$trigger", trigger.id),
             call_id: "call_" + id,
           });
           break;

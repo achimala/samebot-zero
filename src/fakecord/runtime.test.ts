@@ -1,3 +1,4 @@
+import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startBot, stopBot } from "./bot";
 import { Fakecord } from "./server";
@@ -195,8 +196,7 @@ describe.sequential("Rust worker", () => {
   it("rejects a forged tool caller before fetching an issue or creating a thread", async () => {
     server.brain.setScript({
       replies: [{ steps: [
-        // @ts-expect-error Deliberately forge an actor outside the model contract.
-        { tool: "start_fix", input: { task: "example", issue: 42, actor: server.discord.user("anshu").id } },
+        { invalidCall: { tool: "start_fix", input: { task: "example", issue: 42, actor: server.discord.user("anshu").id } } },
         { say: "$result" },
       ] }],
     });
@@ -323,4 +323,32 @@ describe.sequential("Rust worker", () => {
       expect(server.discord.isTyping(msg.channel_id, server.discord.bot.id)).toBe(false);
     }
   }, 35000);
+
+  it("retries only event completion and stops a turn on a lost action receipt", async () => {
+    const db = new Client({ connectionString: server.db!.url });
+    await db.connect();
+    const start = server.trace.events.length;
+    const events = () => server.trace.events.slice(start);
+    const issue = { tool: "file_issue", input: { title: "sample", description: "fixture" } } as const;
+    server.brain.setScript({ replies: [
+      { match: "report", steps: [issue, issue, { say: "filed" }] },
+      { steps: [{ say: "one answer" }] },
+    ] });
+    try {
+      await db.query("alter table samebot.events add constraint hold check(state <> 'done') not valid");
+      server.say("receipts", "eve", "@samebot hello");
+      await until(() => events().some((e) => e.msg === "event completion failed"));
+      await db.query("alter table samebot.events drop constraint hold");
+      await db.query("alter table samebot.actions add constraint lost check(id not like '%-call_resp_%' or result is null) not valid");
+      server.say("receipts", "eve", "@samebot file a report");
+      await until(() => events().some((e) => e.msg === "event failed"));
+      expect(events().filter((e) => e.kind === "github" && e.method === "POST")).toHaveLength(1);
+      expect(server.read("receipts").filter((m) => m.author.bot).map((m) => m.content)).toEqual(["one answer"]);
+      expect(child.exitCode).toBeNull();
+    } finally {
+      await db.query("alter table samebot.actions drop constraint if exists lost");
+      await db.query("alter table samebot.events drop constraint if exists hold");
+      await db.end();
+    }
+  }, 20000);
 });

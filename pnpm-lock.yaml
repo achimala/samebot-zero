@@ -36,6 +36,9 @@ importers:
       '@typescript-eslint/parser':
         specifier: ^8.47.0
         version: 8.49.0(eslint@9.39.1)(typescript@5.9.3)
+      ajv:
+        specifier: 6.12.6
+        version: 6.12.6
       dotenv:
         specifier: ^17.2.3
         version: 17.2.3
