@@ -242,6 +242,9 @@ impl Bot {
             }))
             .await;
         for (key, m, picture) in pictures {
+            if idle && automation::quiet(self.clock()) {
+                return Ok(());
+            }
             let quote = m.quote();
             if idle || picture.is_err() {
                 self.say(&key, &self.home, &quote).await?;

@@ -197,6 +197,7 @@ it("consolidates a busy day, protects concurrent edits and puts core notes befor
             {
               say: JSON.stringify({
                 summary: "orchard plans",
+                idea: { topic: "did the apple trees bloom?", at: "2040-04-15T10:00" },
                 notes: [
                   { name: "people/alice.md", text: "alice plants apple trees" },
                   { name: "people/bob.md", text: "stale edit" },
@@ -243,6 +244,9 @@ it("consolidates a busy day, protects concurrent edits and puts core notes befor
     await until(
       async () => (await db.query("select state from samebot.events where id='night'")).rows[0]?.state === "done",
     );
+    expect((await db.query("select kind,task,channel from samebot.schedules")).rows).toEqual([
+      { kind: "idea", task: "did the apple trees bloom?", channel },
+    ]);
     expect(requests()[0]!.text).toMatch(/orchard 1\n[\s\S]*orchard 175/);
     expect((await db.query("select through from samebot.summaries")).rows[0]?.through).toBe("176");
     expect((await db.query("select body from samebot.notes where name='people/bob.md'")).rows[0]?.body).toBe("latest");

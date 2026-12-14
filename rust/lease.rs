@@ -97,7 +97,7 @@ impl Bot {
     pub async fn startup(&self, crashed: bool) -> Result<()> {
         let ch = &self.home;
         let ids = self.backfill(ch, "").await?;
-        if !crashed || ids.is_empty() {
+        if !crashed || ids.is_empty() || automation::quiet(self.clock()) {
             return Ok(());
         }
         let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
@@ -123,6 +123,9 @@ impl Bot {
             ],
             "max_output_tokens":1200
         }),None).await?;
+        if automation::quiet(self.clock()) {
+            return Ok(());
+        }
         self.say(&id, ch, &model::text(&response)).await
     }
 }

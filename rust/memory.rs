@@ -281,7 +281,16 @@ impl Bot {
             .fetch_one(&self.db)
             .await?;
         let notes = self.notes(ch).await?;
-        let system = include_str!("consolidate.md").replace("{day}", day);
+        let system = include_str!("consolidate.md")
+            .replace("{day}", day)
+            .replace(
+                "{now}",
+                &self
+                    .clock()
+                    .with_timezone(&chrono_tz::America::Los_Angeles)
+                    .format("%Y-%m-%dT%H:%M")
+                    .to_string(),
+            );
         let mut info = format!("Previous summary: {previous}\n");
         let mut supplied = std::collections::HashSet::new();
         for (name, text) in &notes {
@@ -295,7 +304,8 @@ impl Bot {
             "input":[{"role":"user","content":format!("{info}\n\n{label}:\n{transcript}")}],
             "max_output_tokens":8000,
             "text":{"format":{"type":"json_schema","name":"memory","strict":true,"schema":{
-                "type":"object","additionalProperties":false,"required":["summary","notes"],"properties":{
+                "type":"object","additionalProperties":false,"required":["summary","notes","idea"],"properties":{
+                    "idea":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["topic","at"],"properties":{"topic":{"type":"string"},"at":{"type":"string"}}}]},
                     "summary":{"type":"string"},"notes":{"type":"array","items":{"type":"object","additionalProperties":false,
                         "required":["name","text"],"properties":{"name":{"type":"string"},"text":{"type":"string"}}}}
                 }}}}
@@ -328,6 +338,18 @@ impl Bot {
                 .bind(&cutoff)
                 .execute(&mut *tx)
                 .await?;
+        }
+        // A suggestion can only enter the same channel's backlog. It cannot run tools.
+        let idea = &result["idea"];
+        let topic = s(idea, "topic").trim();
+        if !topic.is_empty()
+            && !topic.contains("sk-ant-")
+            && let Some(at) = automation::idea_time(s(idea, "at"), self.clock())
+        {
+            sqlx::query("insert into samebot.schedules(channel,creator,kind,task,zone,cadence,due,remaining,anchor_day)
+                select $1,$2,'idea',$3,'America/Los_Angeles','once',$4,1,1 where not exists
+                (select from samebot.schedules where channel=$1 and task=$3 and kind='idea')")
+                .bind(ch).bind(&self.discord.id).bind(topic).bind(at).execute(&mut *tx).await?;
         }
         sqlx::query("insert into samebot.summaries values ($1,$2,$3) on conflict(channel) do update set through=excluded.through,body=excluded.body")
             .bind(ch).bind(through).bind(body).execute(&mut *tx).await?;
