@@ -1,0 +1,48 @@
+{
+  "scenario": "Four Sunday awards in this channel",
+  "passed": true,
+  "expectations": [],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "trace.jsonl",
+  "summary": {
+    "scenario": "Four Sunday awards in this channel",
+    "durationMs": 4799,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1581946551947755540",
+        "channelId": "1100000000000000003",
+        "t": 3195,
+        "text": "schedule: could not confirm the result",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 1,
+    "typingRequests": [
+      {
+        "channelId": "1100000000000000003",
+        "sent": 3179,
+        "landed": 3179
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 3179,
+        "end": 3195,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [],
+    "expectations": []
+  },
+  "summaryText": "scenario Four Sunday awards in this channel: 4.80s, 1 user messages, 1 samebot messages, 1 typing requests\nsamebot message 1 at 3.19s \"schedule: could not confirm the result\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 1 messages",
+  "replayPath": "replay.html"
+}

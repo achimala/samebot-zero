@@ -1,0 +1,37 @@
+{"t":4,"at":1797235845939,"kind":"channel.create","channel":{"id":"1100000000000000003","type":0,"name":"general","guild_id":"1100000000000000002","position":0,"parent_id":null,"permission_overwrites":[],"nsfw":false,"topic":null,"last_message_id":null,"rate_limit_per_user":0}}
+{"t":4,"at":1797235845939,"kind":"fakecord.start","url":"http://127.0.0.1:56512","latency":{},"botId":"1100000000000000001","guildId":"1100000000000000002","mainChannelId":"1100000000000000003"}
+{"t":576,"at":1797235846511,"kind":"scenario.start","name":"Four Sunday awards in this channel","latency":{}}
+{"t":1132,"at":1797235847067,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":1132,"ms":0}
+{"t":2140,"at":1797235848075,"kind":"gateway.connect"}
+{"t":2142,"at":1797235848077,"kind":"gateway","dir":"in","op":2,"event":"IDENTIFY"}
+{"t":2143,"at":1797235848078,"kind":"gateway","dir":"out","op":0,"event":"READY","s":1}
+{"t":2143,"at":1797235848078,"kind":"gateway","dir":"out","op":0,"event":"GUILD_CREATE","s":2}
+{"t":2144,"at":1797235848079,"kind":"bot.log","level":30,"msg":"Connected to Discord"}
+{"t":2145,"at":1797235848080,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":2145,"ms":0}
+{"t":3159,"at":1797235849094,"kind":"scenario.ready"}
+{"t":3160,"at":1797235849095,"kind":"scenario.step","index":0,"label":"user: @samebot publish a weekly AI award poster for four Sundays","step":{"say":"@samebot publish a weekly AI award poster for four Sundays"}}
+{"t":3160,"at":1797235849095,"kind":"user.say","channelId":"1100000000000000003","user":"eve","content":"@samebot publish a weekly AI award poster for four Sundays"}
+{"t":3161,"at":1797235849096,"kind":"message.create","message":{"id":"1581946551805149203","channelId":"1100000000000000003","author":{"id":"1581946551800954898","name":"eve","bot":false},"content":"<@1100000000000000001> publish a weekly AI award poster for four Sundays","display":"@samebot publish a weekly AI award poster for four Sundays","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":3161,"at":1797235849096,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":3}
+{"t":3162,"at":1797235849097,"kind":"scenario.step","index":1,"label":"wait until idle","step":{"waitIdle":true}}
+{"t":3172,"at":1797235849107,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":3172,"ms":0}
+{"t":3174,"at":1797235849109,"kind":"rest","method":"GET","path":"/channels/1100000000000000003","route":"channel","status":200,"latencyMs":0,"sentAt":3173,"ms":1}
+{"t":3174,"at":1797235849109,"kind":"rest","method":"GET","path":"/guilds/1100000000000000002/emojis","route":"emojis","status":200,"latencyMs":0,"sentAt":3174,"ms":0}
+{"t":3179,"at":1797235849114,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":3179,"at":1797235849114,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1797235859114}
+{"t":3179,"at":1797235849114,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":4}
+{"t":3179,"at":1797235849114,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":0,"sentAt":3179,"ms":0}
+{"t":3184,"at":1797235849119,"kind":"bot.log","level":30,"msg":"chat prepared","data":{"age_ms":23,"id":"1581946551805149203","prepare_ms":5,"queue_ms":3}}
+{"t":3188,"at":1797235849123,"kind":"brain.request","http":false,"lane":"1581946551805149203","items":2,"images":0,"text":"#general, messages since you last looked:\n[msg 1581946551805149203] [just now] eve: @samebot publish a weekly AI award poster for four Sundays\n→ reply to this","context":["#general, messages since you last looked:\n[msg 1581946551805149203] [just now] eve: @samebot publish a weekly AI award poster for four Sundays\n→ reply to this"],"computer":{"type":"auto"}}
+{"t":3189,"at":1797235849124,"kind":"bot.log","level":30,"msg":"model usage","data":{"budget_ms":0,"channel":"1100000000000000003","cost":0.00028,"id":"1581946551805149203","model_ms":3,"usage":{"input_tokens":10,"output_tokens":5},"usage_write_ms":0}}
+{"t":3191,"at":1797235849126,"kind":"bot.log","level":40,"msg":"tool failed","data":{"error":"could not confirm the result","tool":"schedule"}}
+{"t":3192,"at":1797235849127,"kind":"brain.request","http":false,"lane":"1581946551805149203","previous":"resp_1","items":1,"images":0,"text":"","context":[],"computer":{"type":"auto"}}
+{"t":3193,"at":1797235849128,"kind":"bot.log","level":30,"msg":"model usage","data":{"budget_ms":0,"channel":"1100000000000000003","cost":0.00028,"id":"1581946551805149203","model_ms":0,"usage":{"input_tokens":10,"output_tokens":5},"usage_write_ms":0}}
+{"t":3195,"at":1797235849130,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":3195,"at":1797235849130,"kind":"message.create","message":{"id":"1581946551947755540","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"schedule: could not confirm the result","display":"schedule: could not confirm the result","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":3195,"at":1797235849130,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":5}
+{"t":3195,"at":1797235849130,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":3195,"ms":0}
+{"t":4791,"at":1797235850726,"kind":"scenario.end"}
+{"t":4794,"at":1797235850729,"kind":"gateway.close","code":1006}
+{"t":4798,"at":1797235850733,"kind":"bot.exit","code":0,"signal":null}
+{"t":4799,"at":1797235850734,"kind":"fakecord.stop"}
