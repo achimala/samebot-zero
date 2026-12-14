@@ -1,0 +1,48 @@
+{
+  "scenario": "File a public fixture issue outside general",
+  "passed": true,
+  "expectations": [],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "trace.jsonl",
+  "summary": {
+    "scenario": "File a public fixture issue outside general",
+    "durationMs": 5327,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1581938811842068501",
+        "channelId": "1581938811686879250",
+        "t": 3725,
+        "text": "Tool failed or was interrupted. Do not retry automatically.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 1,
+    "typingRequests": [
+      {
+        "channelId": "1581938811686879250",
+        "sent": 3707,
+        "landed": 3707
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1581938811686879250",
+        "userId": "1100000000000000001",
+        "start": 3708,
+        "end": 3725,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [],
+    "expectations": []
+  },
+  "summaryText": "scenario File a public fixture issue outside general: 5.33s, 1 user messages, 1 samebot messages, 1 typing requests\nsamebot message 1 at 3.73s \"Tool failed or was interrupted. Do not retry autom\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 1 messages",
+  "replayPath": "replay.html"
+}

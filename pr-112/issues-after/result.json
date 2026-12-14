@@ -1,0 +1,48 @@
+{
+  "scenario": "File a public fixture issue outside general",
+  "passed": true,
+  "expectations": [],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "trace.jsonl",
+  "summary": {
+    "scenario": "File a public fixture issue outside general",
+    "durationMs": 7557,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1581940786084184085",
+        "channelId": "1581940785861885970",
+        "t": 5975,
+        "text": "https://github.com/achimala/samebot-zero/issues/42",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 1,
+    "typingRequests": [
+      {
+        "channelId": "1581940785861885970",
+        "sent": 5940,
+        "landed": 5940
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1581940785861885970",
+        "userId": "1100000000000000001",
+        "start": 5941,
+        "end": 5974,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [],
+    "expectations": []
+  },
+  "summaryText": "scenario File a public fixture issue outside general: 7.56s, 1 user messages, 1 samebot messages, 1 typing requests\nsamebot message 1 at 5.97s \"https://github.com/achimala/samebot-zero/issues/42\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 1 messages",
+  "replayPath": "replay.html"
+}

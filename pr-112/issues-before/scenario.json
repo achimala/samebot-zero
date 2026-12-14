@@ -1,0 +1,1 @@
+{"name":"File a public fixture issue outside general","channel":"design","as":"eve","brain":{"replies":[{"steps":[{"tool":"file_issue","input":{"title":"sample","description":"fixture"}},{"say":"$result"}]}]},"steps":[{"say":"@samebot file a public issue about the sample"},{"waitIdle":true}]}

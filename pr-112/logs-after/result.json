@@ -1,0 +1,48 @@
+{
+  "scenario": "Member checks filtered diagnostics",
+  "passed": true,
+  "expectations": [],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "trace.jsonl",
+  "summary": {
+    "scenario": "Member checks filtered diagnostics",
+    "durationMs": 5136,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1581940812789317652",
+        "channelId": "1100000000000000003",
+        "t": 3539,
+        "text": "1 log lines, oldest first, 2026-12-14T06:48:00.798554+00:00 to 2026-12-14T07:48:00.798554+00:00:\n2026-12-14T07:45:00.800Z ERROR job failed — Missing Access",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 1,
+    "typingRequests": [
+      {
+        "channelId": "1100000000000000003",
+        "sent": 3513,
+        "landed": 3513
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 3513,
+        "end": 3539,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [],
+    "expectations": []
+  },
+  "summaryText": "scenario Member checks filtered diagnostics: 5.14s, 1 user messages, 1 samebot messages, 1 typing requests\nsamebot message 1 at 3.54s \"1 log lines, oldest first, 2026-12-14T06:48:00.798\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 1 messages",
+  "replayPath": "replay.html"
+}

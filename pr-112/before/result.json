@@ -44,5 +44,5 @@
     "expectations": []
   },
   "summaryText": "scenario Member checks filtered diagnostics: 5.14s, 1 user messages, 1 samebot messages, 1 typing requests\nsamebot message 1 at 3.53s \"Tool failed or was interrupted. Do not retry autom\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 1 messages",
-  "replayPath": "/Users/anshu/Code/samebot-zero/fakecord-out/setup14/before/replay.html"
+  "replayPath": "replay.html"
 }
