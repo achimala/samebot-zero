@@ -430,7 +430,7 @@ export class Fakecord {
         const user = this.discord.user(String(request.headers.authorization).slice(7));
         json(response, 200, { id: user.id, username: user.username });
       } else if (path.startsWith("/claude/v1/")) {
-        const user = /^sk-ant-api03-fixture-(alice|bob)$/.exec(String(request.headers["x-api-key"]))?.[1];
+        const user = /^sk-ant-(?:api03-)?fixture-(alice|bob)$/.exec(String(request.headers["x-api-key"]))?.[1];
         if (!user) return json(response, 401, {});
         const endpoint = path.slice("/claude/v1/".length);
         const session = url.searchParams.get("scope_id") ?? endpoint.split("/")[1];

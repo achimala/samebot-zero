@@ -159,15 +159,29 @@ struct Web {
     discord: String,
 }
 type Page = std::result::Result<Response, Failure>;
-struct Failure;
+struct Failure(&'static str);
+const EXPIRED: Failure =
+    Failure("This link expired or was already used. Open a fresh setup link from Discord.");
 impl<E: Into<anyhow::Error>> From<E> for Failure {
-    fn from(_: E) -> Self {
-        Self
+    fn from(error: E) -> Self {
+        let error = error.into();
+        if matches!(
+            error.downcast_ref::<sqlx::Error>(),
+            Some(sqlx::Error::RowNotFound)
+        ) {
+            return EXPIRED;
+        }
+        if error.is::<reqwest::Error>() {
+            return Failure("Discord sign-in failed. Open a fresh setup link and sign in again.");
+        }
+        Failure("Samebot could not complete account setup. Please tell the bot owner.")
     }
 }
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
-        (StatusCode::BAD_REQUEST,"Could not verify this request. Check the Discord account, key and limits, then open a fresh /coding link.").into_response()
+        // Static messages only. Transport errors can include OAuth codes or credentials.
+        log(40, "account setup failed", json!({"reason":self.0}));
+        (StatusCode::BAD_REQUEST, self.0).into_response()
     }
 }
 fn cookie(test: bool) -> &'static str {
@@ -228,7 +242,7 @@ struct Callback {
     code: String,
 }
 async fn callback(State(w): State<Web>, headers: HeaderMap, Query(q): Query<Callback>) -> Page {
-    let session = browser(&headers, w.test)?;
+    let session = browser(&headers, w.test).map_err(|_| EXPIRED)?;
     let (actor, request) = consume(&w.db, "oauth", &format!("{session}.{}", q.state)).await?;
     let tokens: Value = w
         .http
@@ -255,7 +269,9 @@ async fn callback(State(w): State<Web>, headers: HeaderMap, Query(q): Query<Call
         .json()
         .await?;
     if s(&user, "id") != actor || !actor.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(anyhow::anyhow!("identity mismatch").into());
+        return Err(Failure(
+            "Sign in with the Discord account that requested the link. Open a fresh link to retry.",
+        ));
     }
     let csrf = token()?;
     ticket(
@@ -266,9 +282,19 @@ async fn callback(State(w): State<Web>, headers: HeaderMap, Query(q): Query<Call
         request.as_ref(),
     )
     .await?;
+    account_page(&w, &actor, s(&user, "username"), &csrf, None, None).await
+}
+async fn account_page(
+    w: &Web,
+    actor: &str,
+    name: &str,
+    csrf: &str,
+    failure: Option<Failure>,
+    limits: Option<(i32, i32)>,
+) -> Page {
     let account = sqlx::query(
         "select job_limit,monthly_limit from samebot.coding_accounts where actor=$1 and provider='claude'",
-    ).bind(&actor).fetch_optional(&w.db).await?;
+    ).bind(actor).fetch_optional(&w.db).await?;
     let linked = account.is_some();
     let disconnect = if linked {
         r#"<button name="action" value="disconnect" formnovalidate>Disconnect</button><p>Submitted jobs may still run. Revoke old keys in Claude Console.</p>"#
@@ -283,40 +309,55 @@ async fn callback(State(w): State<Web>, headers: HeaderMap, Query(q): Query<Call
                 "Leave blank to keep your current key",
             )
         })
-        .unwrap_or((500, 9000, "sk-ant-api…"));
-    let used = spent(&w.db, &actor).await?;
-    let name = s(&user, "username")
+        .unwrap_or((500, 9000, "Workspace developer key"));
+    let used = spent(&w.db, actor).await?;
+    let name = name
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    Ok(Html(
-        include_str!("accounts.html")
-            .replace("{{csrf}}", &csrf)
-            .replace("{{disconnect}}", disconnect)
-            .replace(
-                "{{title}}",
-                if linked {
-                    "Claude settings"
-                } else {
-                    "Connect Claude"
-                },
+    let (status, alert) = match failure {
+        Some(reason) => {
+            log(40, "account setup failed", json!({"reason":reason.0}));
+            (
+                StatusCode::BAD_REQUEST,
+                format!(r#"<p role="alert">{}</p>"#, reason.0),
             )
-            .replace(
-                "{{button}}",
-                if linked {
-                    "Save changes"
-                } else {
-                    "Connect Claude"
-                },
-            )
-            .replace("{{required}}", if linked { "" } else { "required" })
-            .replace("{{label}}", label)
-            .replace("{{job}}", &usd(job))
-            .replace("{{month}}", &usd(month))
-            .replace("{{used}}", &usd(used))
-            .replace("{{name}}", &name),
+        }
+        None => (StatusCode::OK, String::new()),
+    };
+    let (job, month) = limits.unwrap_or((job, month));
+    Ok((
+        status,
+        Html(
+            include_str!("accounts.html")
+                .replace("{{csrf}}", csrf)
+                .replace("{{alert}}", &alert)
+                .replace("{{disconnect}}", disconnect)
+                .replace(
+                    "{{title}}",
+                    if linked {
+                        "Claude settings"
+                    } else {
+                        "Connect Claude"
+                    },
+                )
+                .replace(
+                    "{{button}}",
+                    if linked {
+                        "Save changes"
+                    } else {
+                        "Connect Claude"
+                    },
+                )
+                .replace("{{required}}", if linked { "" } else { "required" })
+                .replace("{{label}}", label)
+                .replace("{{job}}", &usd(job))
+                .replace("{{month}}", &usd(month))
+                .replace("{{used}}", &usd(used))
+                .replace("{{name}}", &name),
+        ),
     )
-    .into_response())
+        .into_response())
 }
 pub const SPENT: &str = "select coalesce(sum(coalesce(cost,cap)),0)::bigint from samebot.coding_runs where actor=$1 and provider='claude' and approved>=date_trunc('month',now() at time zone 'UTC') at time zone 'UTC'";
 async fn spent(db: &PgPool, actor: &str) -> Result<i64> {
@@ -347,32 +388,71 @@ fn cents(value: &str) -> Result<i32> {
     );
     Ok(format!("{whole}{fraction:0<2}").parse()?)
 }
+async fn verify_key(test: bool, key: &str) -> Result<(), Failure> {
+    let invalid = Failure("Enter a workspace developer API key from Claude Console.");
+    if !key.starts_with("sk-ant-")
+        || key.starts_with("sk-ant-oat")
+        || key.starts_with("sk-ant-admin")
+    {
+        return Err(invalid);
+    }
+    let client = crate::claude::Client::new(test, key).map_err(|_| invalid)?;
+    client.verify().await.map_err(|error| {
+        let status = error.downcast_ref::<reqwest::Error>().and_then(|e|e.status()).map(|s|s.as_u16());
+        match status {
+            Some(401) => Failure("Claude rejected this key. Paste a valid workspace developer key."),
+            Some(400|403|404) => Failure("Claude could not list Managed Agents. Check workspace scope and developer permissions, then retry."),
+            Some(429) => Failure("Claude is rate limiting requests. Wait a minute, then retry."),
+            _ => Failure("Could not verify Managed Agents access with Claude. Retry shortly."),
+        }
+    })
+}
 async fn save(State(w): State<Web>, headers: HeaderMap, Form(f): Form<Save>) -> Page {
     if headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()) != Some(&w.origin) {
-        return Err(anyhow::anyhow!("origin").into());
+        return Err(Failure(
+            "Open the setup link directly in your browser and allow cookies.",
+        ));
     }
-    let session = browser(&headers, w.test)?;
-    let (actor, request) = consume(&w.db, "form", &format!("{session}.{}", f.csrf)).await?;
-    if f.action == "disconnect" {
+    let session = browser(&headers, w.test).map_err(|_| EXPIRED)?;
+    let form = digest(&format!("{session}.{}", f.csrf));
+    // Reject stale forms before contacting Claude. Claim exactly once with the database write.
+    let actor: String = sqlx::query_scalar(
+        "select actor from samebot.link_tickets where digest=$1 and phase='form' and expires>now()",
+    )
+    .bind(&form)
+    .fetch_one(&w.db)
+    .await?;
+    let key = f.key.trim();
+    let limits = if f.action == "disconnect" {
+        None
+    } else {
+        let limits = cents(&f.job)
+            .ok()
+            .zip(cents(&f.month).ok())
+            .filter(|&(job, month)| {
+                f.action == "save" && (1..=5000).contains(&job) && (job..=50000).contains(&month)
+            });
+        if limits.is_none() {
+            return account_page(&w,&actor,&actor,&f.csrf,Some(Failure("Enter $0.01–$50 per job and a monthly limit from that amount to $500. Re-enter your key if needed.")),None).await;
+        }
+        if !key.is_empty()
+            && let Err(reason) = verify_key(w.test, key).await
+        {
+            return account_page(&w, &actor, &actor, &f.csrf, Some(reason), limits).await;
+        }
+        limits
+    };
+    let mut tx = w.db.begin().await?;
+    let (actor,request): (String,Option<Value>) = sqlx::query_as("delete from samebot.link_tickets where digest=$1 and phase='form' and expires>now() returning actor,request")
+        .bind(form).fetch_one(&mut *tx).await?;
+    let Some((job, month)) = limits else {
         sqlx::query("delete from samebot.coding_accounts where actor=$1 and provider='claude'")
             .bind(&actor)
-            .execute(&w.db)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         return Ok("Disconnected. Revoke the key in Claude Console. An already submitted session may still run.".into_response());
-    }
-    let job = cents(&f.job)?;
-    let month = cents(&f.month)?;
-    if f.action != "save" || !(1..=5000).contains(&job) || !(job..=50000).contains(&month) {
-        return Err(anyhow::anyhow!("limits").into());
-    }
-    let key = f.key.trim();
-    if !key.is_empty() {
-        if !key.starts_with("sk-ant-api") {
-            return Err(anyhow::anyhow!("developer API key required").into());
-        }
-        crate::claude::Client::new(w.test, key)?.verify().await?;
-    }
-    let mut tx = w.db.begin().await?;
+    };
     if key.is_empty() {
         sqlx::query(
             "update samebot.coding_accounts set job_limit=$2,monthly_limit=$3
