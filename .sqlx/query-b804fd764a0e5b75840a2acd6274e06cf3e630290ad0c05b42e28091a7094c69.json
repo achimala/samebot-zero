@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select c.channel,coalesce(s.through,0) as \"cursor!\",coalesce(s.body,'') as \"body!\",max(c.seq) as \"last!\"\n            from samebot.chat c left join samebot.summaries s using(channel)\n            where c.seq>coalesce(s.through,0) and not exists (select from samebot.jobs where thread=c.channel and thread<>samebot.jobs.channel)\n            group by 1,2,3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "channel",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "cursor!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "body!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "last!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b804fd764a0e5b75840a2acd6274e06cf3e630290ad0c05b42e28091a7094c69"
+}

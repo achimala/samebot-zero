@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.coding_accounts set job_limit=$2,monthly_limit=$3\n             where actor=$1 and provider='claude' returning actor",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "actor",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4a5b7f98d66c0827d4a7e5a5540c659492b6be466efe90ce4c9844f0e4d837e1"
+}

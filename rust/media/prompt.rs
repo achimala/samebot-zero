@@ -41,9 +41,12 @@ impl Inputs {
         left
     }
 
-    pub fn parts(self, kind: &str, prompt: &str, transparent: bool) -> Vec<Value> {
-        let video = matches!(kind, "video" | "gif" | "gifemoji");
-        let animation = matches!(kind, "gif" | "gifemoji");
+    pub fn parts(self, kind: MediaKind, prompt: &str, transparent: bool) -> Vec<Value> {
+        let video = matches!(
+            kind,
+            MediaKind::Video | MediaKind::Gif | MediaKind::GifEmoji
+        );
+        let animation = kind.animated();
         let mut lines = Vec::new();
         let mut images = Vec::new();
         if let Some(edit) = self.edit {
@@ -73,13 +76,13 @@ impl Inputs {
         if likeness {
             lines.push(LIKENESS_INSTRUCTION.into())
         }
-        if kind.ends_with("emoji") {
+        if kind.emoji() {
             lines.push(EMOJI_INSTRUCTION.into())
         }
         if animation {
             lines.push(ANIMATION_INSTRUCTION.into())
         }
-        if kind == "video" {
+        if kind == MediaKind::Video {
             lines.push(VIDEO_INSTRUCTION.into())
         }
         if transparent {
@@ -111,18 +114,18 @@ mod tests {
 
     #[test]
     fn plain_and_edit_prompts() {
-        let plain = Inputs::default().parts("img", "draw a cat", false);
+        let plain = Inputs::default().parts(MediaKind::Img, "draw a cat", false);
         assert_eq!(plain, [json!({"type":"text","text":"draw a cat"})]);
         let edit = || Inputs {
             edit: Some(json!("base")),
             ..Inputs::default()
         };
-        let still = edit().parts("img", "make it sunset", false);
+        let still = edit().parts(MediaKind::Img, "make it sunset", false);
         assert_eq!(
             still[0]["text"],
             format!("Image 1 {EDIT_INSTRUCTION}\n\nmake it sunset")
         );
-        for kind in ["gif", "video"] {
+        for kind in [MediaKind::Gif, MediaKind::Video] {
             let video = edit().parts(kind, "wave", false);
             let prompt = s(&video[1], "text");
             assert!(prompt.starts_with("Image 1 is the starting image"));
@@ -138,7 +141,7 @@ mod tests {
             references: vec![json!("a"), json!("b")],
             ..Inputs::default()
         };
-        let parts = inputs.parts("img", "draw a cat", false);
+        let parts = inputs.parts(MediaKind::Img, "draw a cat", false);
         assert_eq!(
             parts[0]["text"],
             format!("Images 1-2: reference images\n{LIKENESS_INSTRUCTION}\n\ndraw a cat")
@@ -152,7 +155,7 @@ mod tests {
                 ("anshu".into(), vec![json!("a1")]),
             ],
         };
-        let parts = inputs.parts("img", "a picnic", false);
+        let parts = inputs.parts(MediaKind::Img, "a picnic", false);
         assert_eq!(
             parts[0]["text"],
             format!(
@@ -168,23 +171,26 @@ mod tests {
     fn emoji_and_animation_instructions() {
         for (kind, alpha, expected) in [
             (
-                "emoji",
+                MediaKind::Emoji,
                 true,
                 format!("{EMOJI_INSTRUCTION}\n{TRANSPARENT_STILL_INSTRUCTION}"),
             ),
             (
-                "gifemoji",
+                MediaKind::GifEmoji,
                 true,
                 format!(
                     "{EMOJI_INSTRUCTION}\n{ANIMATION_INSTRUCTION}\n{TRANSPARENT_ANIMATION_INSTRUCTION}"
                 ),
             ),
-            ("gif", false, ANIMATION_INSTRUCTION.into()),
-            ("video", false, VIDEO_INSTRUCTION.into()),
+            (MediaKind::Gif, false, ANIMATION_INSTRUCTION.into()),
+            (MediaKind::Video, false, VIDEO_INSTRUCTION.into()),
         ] {
             let input = Inputs::default().parts(kind, "wave", alpha);
             assert_eq!(input[0]["text"], format!("{expected}\n\nwave"));
-            assert_eq!(s(&input[0], "text").contains("magenta"), kind == "gifemoji");
+            assert_eq!(
+                s(&input[0], "text").contains("magenta"),
+                kind == MediaKind::GifEmoji
+            );
         }
     }
     #[test]
@@ -201,7 +207,7 @@ mod tests {
         assert_eq!(slots, 1);
         let refs = (0..5).map(|i| json!(i)).collect::<Vec<_>>();
         inputs.references = refs[refs.len() - slots..].to_vec();
-        let parts = inputs.parts("img", "caption", false);
+        let parts = inputs.parts(MediaKind::Img, "caption", false);
         assert_eq!(parts.len(), 1 + MAX_IMAGES);
         assert_eq!(parts[2], 4);
         assert!(s(&parts[0],"text").contains("Image 2: reference images\nImages 3-11: likeness reference for a\nImages 12-14: likeness reference for b"));

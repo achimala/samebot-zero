@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select pr as \"pr!\" from samebot.jobs where thread=$1\n            and status='feedback' and pr is not null and updated>now()-interval '30 minutes' order by updated desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pr!",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "c9160081d53ae50b6fb3a4ea02d12703ba668d60809832d2b70a5967e3bccd9f"
+}

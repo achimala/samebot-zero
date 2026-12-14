@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.actions(id) values($1) on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d0a7238b9cf87d5a0abdb1a8b84f704f66f4a29d7d274f4a03ab0a4784698a53"
+}

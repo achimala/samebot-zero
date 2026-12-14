@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from samebot.actions where created<now()-interval '30 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "3c5dc4bd30d82758581ca7c2f44b62d92377d315a6fc7f86ccfe2eb687b3a20e"
+}

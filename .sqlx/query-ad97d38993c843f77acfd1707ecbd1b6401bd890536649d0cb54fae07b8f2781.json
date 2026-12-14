@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select creator,task,zone from samebot.schedules where id=$1 and channel=$2 and not cancelled",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "creator",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "task",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "zone",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ad97d38993c843f77acfd1707ecbd1b6401bd890536649d0cb54fae07b8f2781"
+}

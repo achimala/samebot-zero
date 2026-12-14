@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.jobs(id,channel,thread,task,status,pr,sha)\n             values($1,$2,$2,$3,'review',$4,$5)\n             on conflict(id) do update set status='review',pr=$4,sha=$5,updated=now()\n             returning branch,review_message",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "branch",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "review_message",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "3a5f118571a03736e4d2ce5e1a9abe3e737bddf64c0b786f6079566cb6715490"
+}

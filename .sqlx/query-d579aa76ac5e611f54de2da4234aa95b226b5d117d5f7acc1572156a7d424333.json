@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from samebot.assets where created < now()-interval '1 day'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "d579aa76ac5e611f54de2da4234aa95b226b5d117d5f7acc1572156a7d424333"
+}

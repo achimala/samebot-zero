@@ -26,6 +26,7 @@ In another terminal, run `pnpm fakecord say general alice '@samebot hello'` and 
 
 ```sh
 cargo fmt --check
+pnpm exec tsx scripts/check-sql.ts
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
@@ -33,6 +34,10 @@ pnpm exec tsc --noEmit
 pnpm lint
 pnpm test --run
 ```
+
+Rust owns the tool arguments in [contract.rs](rust/contract.rs). After changing them, run `UPDATE_TOOLS=1 cargo test fakecord_contract` and commit the generated Fakecord types. Normal tests reject stale bindings.
+
+SQLx checks queries offline using the committed `.sqlx` directory. After changing queries or the schema, run `pnpm exec tsx scripts/check-sql.ts --write` and commit the updated metadata. CI repeats the check against an empty, temporary Fakecord database.
 
 The integration suite launches the actual debug binary. Rebuild it when Rust changes.
 

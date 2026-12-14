@@ -195,6 +195,7 @@ describe.sequential("Rust worker", () => {
   it("rejects a forged tool caller before fetching an issue or creating a thread", async () => {
     server.brain.setScript({
       replies: [{ steps: [
+        // @ts-expect-error Deliberately forge an actor outside the model contract.
         { tool: "start_fix", input: { task: "example", issue: 42, actor: server.discord.user("anshu").id } },
         { say: "$result" },
       ] }],
@@ -294,7 +295,7 @@ describe.sequential("Rust worker", () => {
     const handle = route.handler;
     server.brain.setScript({
       replies: [
-        { match: "picture", steps: [{ tool: "generate_media", input: { kind: "img", prompt: "duck" } }, { say: "" }] },
+        { match: "picture", steps: [{ tool: "generate_media", input: { kind: "img", prompt: "duck", aspect_ratio: null, edit_message_id: null } }, { say: "" }] },
         { steps: [{ say: "quack" }] },
       ],
     });

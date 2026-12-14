@@ -1,3 +1,4 @@
+import type { Plan, Schedule } from "./tools.generated";
 import { Client } from "pg";
 import { expect, it } from "vitest";
 import { startBot, stopBot } from "./bot";
@@ -14,34 +15,43 @@ it("runs normal tools on a wake, can reschedule silently, and keeps the original
   let child = launch("2030-01-06T06:30:00Z");
   const posts = (channel = "general") => server.read(channel, Infinity).filter((m) => m.author.bot);
   const wait = (f: () => boolean | Promise<boolean>) => expect.poll(f, { interval: 80, timeout: 10000 }).toBe(true);
-  const ask = async (input: Record<string, unknown>, user = "alice", channel = "general") => {
-    server.brain.setScript({ replies: [{ steps: [{ tool: "schedule", input }, { say: "$result" }] }] });
+  const ask = async (request: Schedule, user = "alice", channel = "general") => {
+    server.brain.setScript({ replies: [{ steps: [{ tool: "schedule", input: { request } }, { say: "checked" }] }] });
     const n = posts(channel).length;
     server.say(channel, user, "@samebot schedule this");
     await wait(() => posts(channel).length > n);
-    return posts(channel).at(-1)!.content;
+    return server.brain.toolResults.at(-1)!;
   };
   const wakes = async (state = "done") =>
     (await db.query("select id from samebot.events where kind='WAKE' and state=$1", [state])).rowCount;
-  const idea = { action: "create", proactive: true, task: "check on the demo", at: "2030-01-05T23:00" };
+  const idea: Plan = {
+    timezone: null,
+    repeat: null,
+    count: null,
+    proactive: true,
+    task: "check on the demo",
+    at: "2030-01-05T23:00",
+  };
   try {
     await server.gateway.ready;
-    const weekly = {
-      action: "create",
+    const weekly: Plan = {
+      timezone: null,
       proactive: false,
       task: "make the weekly award",
       at: "2030-01-06T10:00",
       repeat: "weekly",
       count: 4,
     };
-    expect(await ask(weekly)).toContain('"saved":1');
+    expect(await ask({ action: "create", plan: weekly })).toContain('"saved":1');
     expect(await ask({ action: "list" })).toContain("weekly award");
     expect(await ask({ action: "cancel", id: 1 }, "bob")).toContain("No matching");
     expect(await ask({ action: "list" }, "alice", "other")).not.toContain("weekly award");
-    expect(await ask({ ...weekly, action: "replace", id: 1, at: "2000-01-01T10:00" })).toContain("future");
-    expect(await ask(idea)).toContain('"saved":2');
-    expect(await ask({ ...idea, proactive: false, task: "take out the cake" })).toContain('"saved":3');
-    expect(await ask(idea)).toContain('"saved":4');
+    expect(await ask({ action: "replace", id: 1, plan: { ...weekly, at: "2000-01-01T10:00" } })).toContain("future");
+    expect(await ask({ action: "create", plan: idea })).toContain('"saved":2');
+    expect(await ask({ action: "create", plan: { ...idea, proactive: false, task: "take out the cake" } })).toContain(
+      '"saved":3',
+    );
+    expect(await ask({ action: "create", plan: idea })).toContain('"saved":4');
     expect(await ask({ action: "cancel", id: 4 }, "bob")).toContain("Cancelled");
     await stopBot(child);
     const n = posts().length;
@@ -52,8 +62,13 @@ it("runs normal tools on a wake, can reschedule silently, and keeps the original
           match: "Task: check on the demo",
           steps: [
             { tool: "remember", input: { name: "demo.md", text: "the demo moved" } },
-            { tool: "schedule", input: { ...idea, at: "2030-01-06T11:00", task: "follow up later" } },
-            { tool: "stay_silent" },
+            {
+              tool: "schedule",
+              input: {
+                request: { action: "create", plan: { ...idea, at: "2030-01-06T11:00", task: "follow up later" } },
+              },
+            },
+            { tool: "stay_silent", input: {} },
           ],
         },
         { match: "Task: make the weekly award", steps: [{ file: "award.txt" }] },
@@ -100,7 +115,7 @@ it("runs normal tools on a wake, can reschedule silently, and keeps the original
     expect((await db.query("select due from samebot.schedules where id=1")).rows[0].due).toBeNull();
     expect(posts().flatMap((m) => m.attachments)).toHaveLength(2);
     expect(JSON.parse(await ask({ action: "usage" })).automation_month_usd).toBeCloseTo(7 * 0.00028, 6);
-    expect(await ask({ ...weekly, at: "2030-01-28T09:00" })).toContain('"saved":6');
+    expect(await ask({ action: "create", plan: { ...weekly, at: "2030-01-28T09:00" } })).toContain('"saved":6');
     await stopBot(child);
     const calls = () => server.trace.events.filter((e) => e.kind === "brain.request").length;
     const before = calls();

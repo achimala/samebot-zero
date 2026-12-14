@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with cleared as (delete from samebot.turns where id=$1) update samebot.events set state=$2,updated=now(),data='{}' where id=$1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "050b309b2af453e1f3b384c6ae79ef2fd847a7e7dcfdc23944a3755965875a91"
+}

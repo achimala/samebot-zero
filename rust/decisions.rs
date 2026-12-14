@@ -89,13 +89,14 @@ pub fn format_context(rows: Vec<(String, String, String, i64)>) -> String {
 
 impl Bot {
     pub async fn recent_context(&self, ch: &str, daily: bool) -> Result<(usize, String)> {
-        let rows = sqlx::query_as(
-            "select id,author,body,round(extract(epoch from now()-created))::bigint
+        let rows = sqlx::query!(
+            r#"select id,author,body,round(extract(epoch from now()-created))::bigint as "age!"
              from samebot.chat where channel=$1 and (not $2 or created>=now()-interval '24 hours')
-             order by created desc,seq desc limit 50",
+             order by created desc,seq desc limit 50"#,
+            ch,
+            daily
         )
-        .bind(ch)
-        .bind(daily)
+        .map(|r| (r.id, r.author, r.body, r.age))
         .fetch_all(&self.db)
         .await?;
         Ok((rows.len(), format_context(rows)))
@@ -133,12 +134,8 @@ impl Bot {
         };
         let author = input::display(&v["author"]);
         let text = s(v, "content");
-        let recent: Vec<RecentMessage> = sqlx::query_as(
-            "select author, left(body,1800), extract(epoch from now()-created)::float8
-             from samebot.chat where channel=$1 and id<>$2 and not (author='samebot' and body='(silent)') order by created desc,seq desc limit 15",
-        )
-        .bind(ch)
-        .bind(id)
+        let recent: Vec<RecentMessage> = sqlx::query!(r#"select author, left(body,1800) as "body!", extract(epoch from now()-created)::float8 as "age!"
+             from samebot.chat where channel=$1 and id<>$2 and not (author='samebot' and body='(silent)') order by created desc,seq desc limit 15"#,ch,id).map(|r|(r.author,r.body,r.age))
         .fetch_all(&self.db)
         .await?;
         // Replies to samebot already bypass Jev. A reply directed at someone

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.computers(channel,container) values($1,$2) on conflict(channel) do update set container=$2,used=now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ce6179a9dbe9fc66d2c087bb8d4046719049e284f039ac47f80328d307f3d8d9"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.turns values($1,$2) on conflict(id) do update set items=excluded.items",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "788c1a95e8e8fd7ff05c1ac24dd8c74f6dead298a1be6e3973d6620008d26c86"
+}

@@ -1,78 +1,6 @@
 use super::*;
+use contract::{Caller, Media, MediaKind, Tool};
 use reqwest::Method;
-fn tool(name: &str, description: &str, fields: &[&str]) -> Value {
-    let properties: serde_json::Map<String, Value> = fields
-        .iter()
-        .map(|k| (k.to_string(), json!({"type":"string"})))
-        .collect();
-    json!({"type":"function","name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":fields,"additionalProperties":false},"strict":true})
-}
-pub fn definitions(home: bool) -> Value {
-    let mut tools = vec![
-        json!({"type":"web_search"}),
-        json!({
-            "type":"function","name":"generate_media","strict":true,
-            "description":"Generate an image or short GIF with the image model and post it to the channel. Recent chat images, and reference photos of people in the group named in the prompt, are used automatically. To change an image that's already in the chat, pass its message id as edit_message_id and say what to change in the prompt. For charts or diagrams, make them with code in your sandbox instead.",
-            "parameters":{"type":"object","additionalProperties":false,"required":["kind","prompt","aspect_ratio","edit_message_id"],"properties":{
-                "kind":{"type":"string","enum":["img","emoji","gif","gifemoji","video"]},
-                "prompt":{"type":"string","description":"One focused scene: subject, style, setting. Name people by their chat name."},
-                "aspect_ratio":{"type":["string","null"],"enum":["1:1","2:3","3:2","3:4","4:3","9:16","16:9","21:9",null]},
-                "edit_message_id":{"type":["string","null"],"description":"The [msg …] id of a message with an image to edit (or animate, with gif). The prompt then says what to change."}
-            }}
-        }),
-        tool(
-            "read_images",
-            "Look at the images attached to an earlier message in this channel. Use its [msg …] id.",
-            &["message_id"],
-        ),
-        tool(
-            "react",
-            "React to a chat message with an emoji (unicode, or a custom emoji name from the server).",
-            &["message_id", "emoji"],
-        ),
-        tool(
-            "remember",
-            "Save or replace a short durable channel note. Use a stable name.",
-            &["name", "text"],
-        ),
-        tool(
-            "search_memory",
-            "Search this channel's message history and what's been learned about people. Use it for 'remember when', 'what did x say about y', or facts about someone, and before saying you don't remember something. To read a complete note, search for its path.",
-            &["query"],
-        ),
-        tool(
-            "file_issue",
-            "Publish a public GitHub issue on explicit request. Include only the requested bug or suggestion. Omit private chat and identifying details.",
-            &["title", "description"],
-        ),
-        json!({
-            "type":"function","name":"start_fix","strict":true,
-            "description":"Start a coding job to implement an explicitly requested change to samebot. Inside a review thread this revises the existing PR. Put the feedback in task and set issue to null. The runtime checks the current Discord sender. Use an issue number from context when available.",
-            "parameters":{"type":"object","additionalProperties":false,"required":["issue","task"],
-                "properties":{
-                    "issue":{"type":["integer","null"],"description":"GitHub issue number, or null for a standalone change."},
-                    "task":{"type":"string","description":"Requested change or additional directions for the issue. Omit private details."}
-                }}
-        }),
-        tool(
-            "research",
-            "Start a longer research or analysis job. Returns immediately.",
-            &["task"],
-        ),
-        tool(
-            "coding_account",
-            "Post a button for the speaker to privately connect, manage or disconnect their coding account. Never request credentials in chat.",
-            &[],
-        ),
-        tool("job_status", "Inspect jobs in this conversation", &[]),
-        crate::logs::tool(),
-        crate::automation::tool(),
-    ];
-    if home {
-        tools.push(crate::scrapbook::tool());
-    }
-    Value::Array(tools)
-}
 impl Bot {
     async fn emojis(&self) -> Result<Vec<Value>> {
         let mut result = vec![];
@@ -148,18 +76,15 @@ impl Bot {
             Err(e) => Err(e),
         }
     }
-    async fn chat_media(&self, ch: &str, id: &str, v: &Value, args: &Value) -> Result<Value> {
-        let kind = s(args, "kind");
+    async fn chat_media(&self, caller: Caller<'_>, id: &str, args: &Media) -> Result<Value> {
+        let ch = caller.channel.0;
+        let kind = args.kind;
+        let emoji = kind.emoji();
         ensure!(
-            matches!(kind, "img" | "emoji" | "video" | "gif" | "gifemoji"),
-            "invalid media kind"
-        );
-        let emoji = kind.ends_with("emoji");
-        ensure!(
-            !emoji || v["guild_id"] == self.guild,
+            !emoji || caller.guild == self.guild,
             "server emoji unavailable in DMs"
         );
-        let target = s(args, "edit_message_id");
+        let target = args.edit_message_id.as_ref().map_or("", |id| id.0.as_str());
         let source = if target.is_empty() {
             Value::Null
         } else {
@@ -174,17 +99,14 @@ impl Bot {
         if !target.is_empty() && url.is_empty() {
             return Ok(json!(format!("couldn't find an image on message {target}")));
         }
-        let mut data = self.image_request(kind, s(args, "prompt"), &source);
-        data["aspect_ratio"] = args["aspect_ratio"].clone();
+        let mut data = self.image_request(kind, &args.prompt, &source);
+        data["aspect_ratio"] = json!(args.aspect_ratio);
         if !url.is_empty() {
             data["edit"] = true.into();
         } else {
-            let images: Vec<sqlx::types::Json<Vec<Value>>> = sqlx::query_scalar(
-                "select images from (
+            let images = sqlx::query_scalar!(r#"select images as "images!: sqlx::types::Json<Vec<Value>>" from (
                  select seq,created,images from samebot.chat where channel=$1 order by created desc,seq desc limit 50
-               ) recent where images<>'[]'::jsonb order by created desc,seq desc limit 4",
-            )
-            .bind(ch)
+               ) recent where images<>'[]'::jsonb order by created desc,seq desc limit 4"#,ch)
             .fetch_all(&self.db)
             .await?;
             data["references"] = Value::Array(images.into_iter().rev().flat_map(|v| v.0).collect());
@@ -196,14 +118,14 @@ impl Bot {
                 data["placeholder"]=msg["id"].clone();
             }
         }
-        match self.draw(ch, s(&v["author"], "id"), &data, url).await {
+        match self.draw(ch, caller.user.0, &data, url).await {
             Ok(posted) => Ok(posted),
             Err(error) => {
                 let label = match kind {
-                    "gif" | "gifemoji" => "GIF",
-                    "video" => "video",
-                    "emoji" => "emoji",
-                    _ => "image",
+                    MediaKind::Gif | MediaKind::GifEmoji => "GIF",
+                    MediaKind::Video => "video",
+                    MediaKind::Emoji => "emoji",
+                    MediaKind::Img => "image",
                 };
                 let reason = format!("failed to generate {label}");
                 log(
@@ -224,11 +146,17 @@ impl Bot {
             }
         }
     }
-    pub async fn tool(&self, ch: &str, id: &str, v: &Value, call: &Value) -> Result<Value> {
-        let args: Value = serde_json::from_str(s(call, "arguments"))?;
-        match s(call, "name") {
-            "read_images" => {
-                let Some(message) = self.source_message(ch, s(&args, "message_id")).await? else {
+    pub async fn tool(
+        &self,
+        caller: Caller<'_>,
+        id: &str,
+        call_id: &str,
+        tool: &Tool,
+    ) -> Result<Value> {
+        let ch = caller.channel.0;
+        match tool {
+            Tool::ReadImages { message_id } => {
+                let Some(message) = self.source_message(ch, &message_id.0).await? else {
                     return Ok(json!("Discord message not found"));
                 };
                 let images = self.vision_inputs(&message).await;
@@ -238,36 +166,41 @@ impl Bot {
                     Value::Array(images)
                 })
             }
-            "generate_media" => self.chat_media(ch, s(call, "call_id"), v, &args).await,
-            "schedule" => self.manage_schedule(ch, s(&v["author"], "id"), &args).await,
-            "read_logs" => self.read_logs(&args).await,
-            "start_fix" => self.start_fix(id, ch, s(&v["author"], "id"), &args).await,
-            "coding_account" => self.coding_button(ch).await,
-            "job_status" => self.status(ch).await,
-            "research" => {
-                self.enqueue(id, ch, ch, s(&args, "task"), false).await?;
+            Tool::GenerateMedia(args) => self.chat_media(caller, call_id, args).await,
+            Tool::Schedule { request } => {
+                self.manage_schedule(caller.channel, caller.user, request)
+                    .await
+            }
+            Tool::ReadLogs(args) => self.read_logs(args).await,
+            Tool::StartFix(args) => self.start_fix(id, caller.channel, caller.user, args).await,
+            Tool::CodingAccount {} => self.coding_button(ch).await,
+            Tool::JobStatus {} => self.status(ch).await,
+            Tool::Research { task } => {
+                self.enqueue(id, ch, ch, task, false).await?;
                 Ok(json!("queued"))
             }
-            "file_issue" => self.issue(s(&args, "title"), s(&args, "description")).await,
-            "react" => {
+            Tool::FileIssue { title, description } => self.issue(title, description).await,
+            Tool::React { message_id, emoji } => {
                 self.react(
                     ch,
-                    args["message_id"]
-                        .as_str()
-                        .filter(|v| !v.is_empty())
-                        .unwrap_or(id),
-                    s(&args, "emoji"),
+                    if message_id.0.is_empty() {
+                        id
+                    } else {
+                        &message_id.0
+                    },
+                    emoji,
                 )
                 .await
             }
-            "remember" => {
-                self.remember(ch, s(&args, "name"), s(&args, "text"), id)
-                    .await?;
+            Tool::Remember { name, text } => {
+                self.remember(ch, name, text, id).await?;
                 Ok(json!("saved"))
             }
-            "search_memory" => Ok(json!(self.recall(ch, s(&args, "query")).await?)),
-            "scrapbook" if ch == self.home => self.scrapbook(ch, s(call, "call_id"), &args).await,
-            _ => anyhow::bail!("tool unavailable in this channel"),
+            Tool::SearchMemory { query } => Ok(json!(self.recall(ch, query).await?)),
+            Tool::Scrapbook { action, query } => {
+                self.scrapbook(ch, call_id, action, query.as_deref()).await
+            }
+            Tool::StaySilent {} => anyhow::bail!("silence is a turn outcome"),
         }
     }
 }

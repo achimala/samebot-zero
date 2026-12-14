@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.jobs set review_message=$1 where id=$2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5de94adbdb7ea2cba74a027be8616306405eae95a2da7727b8496f0aaf88519a"
+}

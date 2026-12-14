@@ -1,3 +1,4 @@
+import type { Tool } from "./tools.generated";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
@@ -7,7 +8,7 @@ type Step =
   | { file: string }
   | { delay: number }
   | { say: string }
-  | { tool: string; input?: Record<string, unknown> }
+  | Tool
   | { error: { code: string; param?: string; message?: string } }
   | { disconnect: true };
 export interface BrainScript {
@@ -31,6 +32,7 @@ export class ScriptedBrain {
   private next = new Map<string, Step[]>();
   private counter = 0;
   busy = 0;
+  readonly toolResults: string[] = [];
   constructor(
     private script: BrainScript,
     private trace: Trace,
@@ -73,6 +75,7 @@ export class ScriptedBrain {
       const text = typeof content === "string" ? content : (content?.map((i) => i.text).join("\n") ?? "");
       const trigger = triggerOf(text);
       const last = req.input.at(-1);
+      if (last?.type === "function_call_output" && typeof last.output === "string") this.toolResults.push(last.output);
       this.trace.record("brain.request", {
         http,
         lane: req.stream_id,
@@ -143,7 +146,7 @@ export class ScriptedBrain {
           output.push({
             type: "function_call",
             name: step.tool,
-            arguments: JSON.stringify(step.input ?? {}).replaceAll("$trigger", trigger.id),
+            arguments: JSON.stringify(step.input).replaceAll("$trigger", trigger.id),
             call_id: "call_" + id,
           });
           break;

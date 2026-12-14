@@ -1,4 +1,5 @@
 use super::*;
+use contract::{Caller, ChannelId, Schedule, Tool, UserId};
 use reqwest::Method;
 
 impl Bot {
@@ -56,12 +57,18 @@ impl Bot {
         self.run_chat(id, ch, &trigger, v).await
     }
     // A wake has no incoming Discord message to type against or react to.
-    pub async fn wake_turn(&self, id: &str, ch: &str, trigger: &str, v: &Value) -> Result<()> {
-        let (items, prev) = self.begin(id, ch, trigger, v).await?;
-        let msg = self.turn(id, ch, v, items, prev).await?;
+    pub async fn wake_turn(&self, id: &str, caller: Caller<'_>, trigger: &str) -> Result<()> {
+        let ch = caller.channel.0;
+        let (items, prev) = self.begin(id, ch, trigger, &Value::Null).await?;
+        let msg = self.turn(id, caller, items, prev).await?;
         self.say(id, ch, &msg).await
     }
     async fn run_chat(&self, id: &str, ch: &str, trigger: &str, v: &Value) -> Result<()> {
+        let caller = Caller {
+            channel: ChannelId(ch),
+            user: UserId(v["author"]["id"].as_str().context("missing author")?),
+            guild: s(v, "guild_id"),
+        };
         // Skip renewals while the initial typing request is still in flight.
         let path = tokio::sync::Mutex::new(format!("/channels/{ch}/typing"));
         let typing = || async {
@@ -76,7 +83,7 @@ impl Bot {
             // Finish typing before any tool or reply can clear the indicator.
             let (initial, _) = tokio::join!(self.begin(id, ch, trigger, v), typing());
             let (items, prev) = initial?;
-            self.turn(id, ch, v, items, prev).await
+            self.turn(id, caller, items, prev).await
         };
         tokio::pin!(future);
         let result = loop {
@@ -116,15 +123,16 @@ impl Bot {
     ) -> Result<(Vec<Value>, Option<String>)> {
         let preparing = std::time::Instant::now();
         // While running, the event's updated timestamp is its claim time.
-        let (saved, queue_ms): (Option<Value>, i64) = sqlx::query_as(
-            "select (select items from samebot.turns where id=$1),
-                    round(1000*extract(epoch from updated-created))::bigint
-             from samebot.events where id=$1",
+        let row = sqlx::query!(
+            r#"select (select items from samebot.turns where id=$1) as "saved?",
+                    round(1000*extract(epoch from updated-created))::bigint as "queue_ms!"
+             from samebot.events where id=$1"#,
+            id
         )
-        .bind(id)
         .fetch_one(&self.db)
         .await?;
-        if let Some(saved) = saved {
+        let queue_ms = row.queue_ms;
+        if let Some(saved) = row.saved {
             return Ok((serde_json::from_value(saved)?, None));
         }
         let (mut items, review, computer) = tokio::try_join!(
@@ -151,11 +159,11 @@ impl Bot {
     async fn turn(
         &self,
         id: &str,
-        ch: &str,
-        v: &Value,
+        caller: Caller<'_>,
         mut items: Vec<Value>,
         mut prev: Option<String>,
     ) -> Result<String> {
+        let ch = caller.channel.0;
         let used = usize::from(prev.is_some());
         for step in used..=8 {
             let start = items.len();
@@ -176,23 +184,43 @@ impl Bot {
             }
             let mut silent = false;
             for call in calls.iter().rev() {
-                if s(call, "name") == "stay_silent" && automation::scheduled(id) {
-                    silent = true;
-                    continue;
-                }
-                let name = s(call, "name");
-                let action = self.tool(ch, id, v, call);
-                // Reads can run again after a restart. Only external effects need a receipt.
-                let result = match name {
-                    "read_images" | "read_logs" | "search_memory" | "job_status" => action.await,
-                    "start_fix" => self.once(&format!("start-fix-{id}"), action).await,
-                    _ => {
-                        self.once(&format!("{id}-{}", s(call, "call_id")), action)
-                            .await
+                let name = call["name"].as_str().context("missing tool name")?;
+                let call_id = call["call_id"].as_str().context("missing tool call id")?;
+                let tool = match Tool::decode(name, &call["arguments"]) {
+                    Ok(tool) => tool,
+                    Err(_) => {
+                        items.push(json!({"type":"function_call_output","call_id":call_id,"output":"Invalid tool or arguments. Check the tool schema."}));
+                        continue;
                     }
                 };
+                let action = self.tool(caller, id, call_id, &tool);
+                let result = match &tool {
+                    Tool::StaySilent {} => {
+                        ensure!(self.origin == Origin::Scheduled, "unexpected silent turn");
+                        silent = true;
+                        continue;
+                    }
+                    Tool::ReadImages { .. }
+                    | Tool::ReadLogs(_)
+                    | Tool::SearchMemory { .. }
+                    | Tool::JobStatus {}
+                    | Tool::Schedule {
+                        request: Schedule::List | Schedule::Usage,
+                    } => action.await,
+                    Tool::StartFix(_) => self.once(&format!("start-fix-{id}"), action).await,
+                    Tool::GenerateMedia(_)
+                    | Tool::React { .. }
+                    | Tool::Remember { .. }
+                    | Tool::FileIssue { .. }
+                    | Tool::Research { .. }
+                    | Tool::CodingAccount {}
+                    | Tool::Schedule { .. }
+                    | Tool::Scrapbook { .. } => self.once(&format!("{id}-{call_id}"), action).await,
+                };
                 let output = match result {
-                    Ok(value) if name == "read_images" || value.is_string() => value,
+                    Ok(value) if matches!(tool, Tool::ReadImages { .. }) || value.is_string() => {
+                        value
+                    }
                     Ok(value) => Value::String(value.to_string()),
                     Err(e) => {
                         let reason = if let Some(http) = e.downcast_ref::<reqwest::Error>() {
@@ -236,11 +264,8 @@ impl Bot {
         prev: Option<(&str, usize)>,
         computer: Value,
     ) -> Result<String> {
-        let mut tools = crate::tools::definitions(ch == self.home);
-        if automation::scheduled(id) {
-            tools.as_array_mut().unwrap().push(json!({"type":"function","name":"stay_silent","description":"Finish this wake without a Discord reply.","strict":true,"parameters":{"type":"object","properties":{},"additionalProperties":false,"required":[]}}));
-        }
-        tools.as_array_mut().unwrap().push(computer);
+        let mut tools = contract::definitions(ch == self.home, self.origin == Origin::Scheduled);
+        tools.push(computer);
         let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":tools});
         let r = self
             .response(ch, id, req, prev.map(|(p, start)| (p, &items[start..])))
@@ -252,11 +277,10 @@ impl Bot {
             .find(|v| v["type"] == "code_interpreter_call")
             .and_then(|v| v["container_id"].as_str())
         {
-            sqlx::query("insert into samebot.computers(channel,container) values($1,$2) on conflict(channel) do update set container=$2,used=now()")
-                    .bind(ch).bind(container).execute(&self.db).await?;
+            sqlx::query!("insert into samebot.computers(channel,container) values($1,$2) on conflict(channel) do update set container=$2,used=now()",ch,container).execute(&self.db).await?;
         }
         items.extend(output.clone());
-        sqlx::query("insert into samebot.turns values($1,$2) on conflict(id) do update set items=excluded.items").bind(id).bind(json!(items)).execute(&self.db).await?;
+        sqlx::query!("insert into samebot.turns values($1,$2) on conflict(id) do update set items=excluded.items",id,json!(items)).execute(&self.db).await?;
         Ok(s(&r, "id").to_owned())
     }
 }

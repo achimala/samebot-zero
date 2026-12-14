@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.summaries values ($1,$2,$3) on conflict(channel) do update set through=excluded.through,body=excluded.body",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1654bb1016618c354a5f4cff79f7e208e75e0c0cb52be97c5fcec6631ad7f75d"
+}

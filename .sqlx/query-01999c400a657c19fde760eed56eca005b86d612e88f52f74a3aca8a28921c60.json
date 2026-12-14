@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,$3,$4,$5,$6) on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Float8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "01999c400a657c19fde760eed56eca005b86d612e88f52f74a3aca8a28921c60"
+}

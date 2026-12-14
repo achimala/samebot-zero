@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from samebot.coding_accounts where actor=$1 and provider='claude'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "93edb65ebeb5abcdb20c09b331bf6b4310d3452aa98ec3d9a447cf621d1b392c"
+}

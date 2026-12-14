@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.actions set result=$2 where id=$1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "74e3d6eb893f3fb10e36ef4eec48e3a2b10b96543c18bb0e5b010dcc84a078e0"
+}

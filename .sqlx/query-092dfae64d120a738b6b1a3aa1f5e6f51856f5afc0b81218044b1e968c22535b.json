@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select t.actor, a.actor is not null as \"linked!\" from samebot.link_tickets t\n         left join samebot.coding_accounts a on a.actor=t.actor and a.provider='claude'\n         where digest=$1 and phase='form' and expires>now()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "actor",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "linked!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "092dfae64d120a738b6b1a3aa1f5e6f51856f5afc0b81218044b1e968c22535b"
+}

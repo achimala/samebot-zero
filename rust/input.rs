@@ -1,7 +1,6 @@
 //! Discord history as seen by the chat model. Keep display text out of identity checks.
 use super::*;
 use reqwest::Method;
-use sqlx::Row;
 
 #[derive(Clone)]
 pub struct Channel {
@@ -92,15 +91,18 @@ fn reply_to(v: &Value, bot: &str) -> String {
     };
     format!("[msg {id}] {author}: \"{cut}\"")
 }
-pub fn history_line(r: &sqlx::postgres::PgRow) -> String {
-    line(
-        r.get("id"),
-        r.get("author"),
-        r.get("body"),
-        r.get("seconds"),
-        r.get("reply"),
-        &r.get("images"),
-    )
+pub struct HistoryRow {
+    pub seq: i64,
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    pub images: Value,
+    pub reply: String,
+    pub seconds: f64,
+    pub day: String,
+}
+pub fn history_line(r: &HistoryRow) -> String {
+    line(&r.id, &r.author, &r.body, r.seconds, &r.reply, &r.images)
 }
 fn enriched(v: &Value) -> String {
     let mut text = s(v, "content").trim().to_string();
@@ -209,12 +211,11 @@ impl Bot {
         }
     }
     async fn write_messages(&self, ch: &str, rows: &[MessageRow<'_>]) -> sqlx::Result<()> {
-        sqlx::query("insert into samebot.chat(id,channel,author,body,created,images,reply)
+        sqlx::query!("insert into samebot.chat(id,channel,author,body,created,images,reply)
             select m->>'id',$1,m->>'author',m->>'body',coalesce((m->>'created')::timestamptz,now()),m->'images',m->>'reply'
             from jsonb_array_elements($2) with ordinality as page(m,position) order by position
             on conflict (id) do update set images=excluded.images,reply=excluded.reply
-            where samebot.chat.channel=excluded.channel and (samebot.chat.images,samebot.chat.reply) is distinct from (excluded.images,excluded.reply)")
-            .bind(ch).bind(sqlx::types::Json(rows)).execute(&self.db).await?;
+            where samebot.chat.channel=excluded.channel and (samebot.chat.images,samebot.chat.reply) is distinct from (excluded.images,excluded.reply)",ch,serde_json::to_value(rows).expect("serializable messages")).execute(&self.db).await?;
         Ok(())
     }
     pub async fn record_message(&self, ch: &str, v: &Value) -> Result<String> {

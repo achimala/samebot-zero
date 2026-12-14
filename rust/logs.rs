@@ -7,24 +7,7 @@ const WORKER: &str = "srv-d4gk1v95pdvs738l9160";
 const ACCOUNTS: &str = "srv-dceaht59el5s73a2crb0";
 const OWNER: &str = "tea-d4gjus95pdvs738l6vv0";
 
-pub fn tool() -> Value {
-    json!({"type":"function","name":"read_logs","strict":true,
-        "description":"Read samebot's prod logs from Render (newest window first, returned oldest first), or with kind 'events' its recent deploys, crashes and restarts. Use kind accounts for Claude setup failures. Only filtered diagnostics are visible.",
-        "parameters":{"type":"object","additionalProperties":false,
-            "required":["kind","minutes","start","end","level","query","limit"],
-            "properties":{
-                "kind":{"type":"string","enum":["logs","events","accounts"]},
-                "minutes":{"type":["integer","null"],"description":"How far back from end (or now) to look. Default 60."},
-                "start":{"type":["string","null"],"description":"ISO 8601 start of the window, instead of minutes."},
-                "end":{"type":["string","null"],"description":"ISO 8601 end of the window. Default now."},
-                "level":{"type":"string","enum":["all","warn","error"],"description":"warn means warnings and errors."},
-                "query":{"type":["string","null"],"description":"Only lines containing this text."},
-                "limit":{"type":["integer","null"],"description":"At most this many lines (max 100)."}
-            }
-        }
-    })
-}
-
+use contract::{Level, LogKind, Logs};
 // These are literal event names emitted by the application. Other log sources
 // (including old releases, build scripts and arbitrary upstream errors) may
 // contain user data. Never pass them through, even under an innocuous key.
@@ -102,8 +85,8 @@ fn diagnostic(row: &Value) -> Option<Value> {
     )
 }
 
-fn time(arg: &Value, default: DateTime<Utc>) -> Result<DateTime<Utc>> {
-    match arg.as_str() {
+fn time(arg: Option<&str>, default: DateTime<Utc>) -> Result<DateTime<Utc>> {
+    match arg {
         None | Some("") => Ok(default),
         Some(t) => Ok(t.parse()?),
     }
@@ -126,7 +109,7 @@ fn format_line(row: &Value) -> String {
 }
 
 impl Bot {
-    async fn render_data(&self, kind: &str, params: &[(&str, &str)]) -> Result<Value> {
+    async fn render_data(&self, kind: LogKind, params: &[(&str, &str)]) -> Result<Value> {
         let (base, key) = if self.test {
             (
                 format!("{}/render/v1", required("FAKECORD_URL")?),
@@ -138,7 +121,7 @@ impl Bot {
                 required("RENDER_API_KEY")?,
             )
         };
-        let events = kind == "events";
+        let events = kind == LogKind::Events;
         let path = if events {
             format!("services/{WORKER}/events")
         } else {
@@ -155,7 +138,11 @@ impl Bot {
                 ("ownerId", OWNER),
                 (
                     "resource",
-                    if kind == "accounts" { ACCOUNTS } else { WORKER },
+                    if kind == LogKind::Accounts {
+                        ACCOUNTS
+                    } else {
+                        WORKER
+                    },
                 ),
             ])
         }
@@ -169,7 +156,7 @@ impl Bot {
     }
 
     pub async fn logs(&self) -> Result<Value> {
-        let body = self.render_data("logs", &[("limit", "100")]).await?;
+        let body = self.render_data(LogKind::Logs, &[("limit", "100")]).await?;
         Ok(Value::Array(
             body["logs"]
                 .as_array()
@@ -180,20 +167,22 @@ impl Bot {
         ))
     }
 
-    pub async fn read_logs(&self, args: &Value) -> Result<Value> {
+    pub async fn read_logs(&self, args: &Logs) -> Result<Value> {
         if required("RENDER_API_KEY").is_err() {
             return Ok(json!(
                 "can't read prod logs: RENDER_API_KEY isn't set on samebot's gateway"
             ));
         }
-        let events = args["kind"] == "events";
-        let limit = args["limit"]
-            .as_i64()
+        let events = args.kind == LogKind::Events;
+        let limit = args
+            .limit
             .unwrap_or(if events { 20 } else { 100 })
             .clamp(1, 100)
             .to_string();
         if events {
-            let data = self.render_data("events", &[("limit", &limit)]).await?;
+            let data = self
+                .render_data(LogKind::Events, &[("limit", &limit)])
+                .await?;
             let lines = data
                 .as_array()
                 .context("invalid Render response")?
@@ -214,12 +203,12 @@ impl Bot {
                 ))
             });
         }
-        let minutes = args["minutes"].as_i64().unwrap_or(60).clamp(1, 7 * 24 * 60);
-        let window = time(&args["end"], Utc::now()).and_then(|end| {
+        let minutes = args.minutes.unwrap_or(60).clamp(1, 7 * 24 * 60);
+        let window = time(args.end.as_deref(), Utc::now()).and_then(|end| {
             let default = end
-                .checked_sub_signed(TimeDelta::minutes(minutes))
+                .checked_sub_signed(TimeDelta::minutes(minutes.into()))
                 .context("invalid date")?;
-            Ok((time(&args["start"], default)?, end))
+            Ok((time(args.start.as_deref(), default)?, end))
         });
         let Ok((start, end)) = window else {
             return Ok(json!("start and end must be ISO 8601 times"));
@@ -234,15 +223,15 @@ impl Bot {
             ("startTime", &start),
             ("endTime", &end),
         ];
-        if args["level"] == "warn" {
+        if args.level == Level::Warn {
             params.push(("level", "warn"))
         }
-        if matches!(s(args, "level"), "warn" | "error") {
+        if matches!(args.level, Level::Warn | Level::Error) {
             params.push(("level", "error"))
         }
-        let query = s(args, "query");
+        let query = args.query.as_deref().unwrap_or("");
         // Match only public fields. Render text search would expose matches in private fields.
-        let data = self.render_data(s(args, "kind"), &params).await?;
+        let data = self.render_data(args.kind, &params).await?;
         let query = query.to_lowercase();
         let mut lines = data["logs"]
             .as_array()

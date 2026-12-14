@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select jsonb_build_object('task',left(task,160),'status',status,'pr',pr,'thread',thread) as \"value!\" from samebot.jobs where channel=$1 or thread=$1 order by created desc limit 5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value!",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "901b7c5b5cb6f9ad44cc1e63cfff09771b304f2de9f7b7931523785f89ff27f1"
+}

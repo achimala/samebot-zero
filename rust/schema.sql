@@ -86,3 +86,4 @@ create table if not exists samebot.schedules (
 );
 create index if not exists due_schedules on samebot.schedules(due) where due is not null;
 alter table samebot.usage add column if not exists scheduled boolean not null default false;
+alter table samebot.jobs add column if not exists scheduled boolean not null default false;

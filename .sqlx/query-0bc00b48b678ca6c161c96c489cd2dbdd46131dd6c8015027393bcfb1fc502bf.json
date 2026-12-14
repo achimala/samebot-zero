@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with active as (\n                        select distinct on (channel) seq,state from samebot.events\n                        where state in ('running','queued')\n                          and not ($2 and state='queued' and kind='WAKE' and data @> '{\"proactive\":true}')\n                        order by channel, (state='running') desc, seq\n                     )\n                     update samebot.events set state='running', updated=now()\n                     where seq in (select seq from active where state='queued' order by seq limit $1)\n                     returning id,channel,kind,data",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "channel",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "data",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0bc00b48b678ca6c161c96c489cd2dbdd46131dd6c8015027393bcfb1fc502bf"
+}

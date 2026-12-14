@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select body from samebot.notes where channel=$1 and ltrim(name,'/')=$2 order by updated desc,name limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "body",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dcdfed6a4a9404af83824a5a8287e4178bddb8e4aaac2e2d6b4df2c15c1762e5"
+}

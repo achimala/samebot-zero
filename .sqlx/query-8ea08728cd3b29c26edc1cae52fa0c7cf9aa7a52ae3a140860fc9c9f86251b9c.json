@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select body from samebot.summaries where channel=$1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "body",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8ea08728cd3b29c26edc1cae52fa0c7cf9aa7a52ae3a140860fc9c9f86251b9c"
+}

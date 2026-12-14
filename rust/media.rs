@@ -6,6 +6,7 @@ mod controls;
 mod finish;
 mod prompt;
 mod references;
+use contract::MediaKind;
 use finish::Gif;
 pub use references::Subjects;
 
@@ -66,7 +67,7 @@ async fn limited_bytes(response: reqwest::Response) -> Result<Vec<u8>> {
 }
 
 struct Spec<'a> {
-    kind: &'a str,
+    kind: MediaKind,
     prompt: &'a str,
     ratio: &'a str,
     quality: bool,
@@ -75,17 +76,13 @@ struct Spec<'a> {
 }
 impl<'a> Spec<'a> {
     fn new(data: &'a Value) -> Result<Self> {
-        let kind = s(data, "name");
-        ensure!(
-            matches!(kind, "img" | "emoji" | "video" | "gif" | "gifemoji"),
-            "unsupported media type"
-        );
+        let kind: MediaKind = serde_json::from_value(data["name"].clone())?;
         let requested = data["aspect_ratio"]
             .as_str()
             .or_else(|| opt(data, "aspect_ratio").as_str())
             .unwrap_or_default();
         let ratio = match kind {
-            "img"
+            MediaKind::Img
                 if matches!(
                     requested,
                     "2:3" | "3:2" | "3:4" | "4:3" | "9:16" | "16:9" | "21:9"
@@ -93,7 +90,7 @@ impl<'a> Spec<'a> {
             {
                 requested
             }
-            "img" | "emoji" => "1:1",
+            MediaKind::Img | MediaKind::Emoji => "1:1",
             _ if requested == "9:16" => "9:16",
             _ => "16:9",
         };
@@ -104,15 +101,15 @@ impl<'a> Spec<'a> {
             quality: data["quality"] == true,
             transparent: data["transparent"]
                 .as_bool()
-                .unwrap_or_else(|| kind.ends_with("emoji")),
-            gif: matches!(kind, "gif" | "gifemoji").then(|| Gif::new(data)),
+                .unwrap_or_else(|| kind.emoji()),
+            gif: kind.animated().then(|| Gif::new(data)),
         })
     }
 
     fn body(&self, inputs: prompt::Inputs) -> Value {
         let parts = inputs.parts(self.kind, self.prompt, self.transparent);
         let mut body = json!({});
-        if self.kind == "video" || self.gif.is_some() {
+        if self.kind == MediaKind::Video || self.gif.is_some() {
             body["model"] = env_or("VIDEO_MODEL", "gemini-omni-1.2-flash").into();
             let mut format = json!({"type":"video","aspect_ratio":self.ratio});
             if let Some(gif) = self.gif {
@@ -147,16 +144,16 @@ impl<'a> Spec<'a> {
         if let Some(gif) = self.gif {
             return Ok((
                 "gif",
-                gif.encode(bytes, self.transparent, self.kind == "gifemoji")
+                gif.encode(bytes, self.transparent, self.kind == MediaKind::GifEmoji)
                     .await?,
             ));
         }
         Ok(match self.kind {
-            "emoji" => (
+            MediaKind::Emoji => (
                 "png",
                 tokio::task::spawn_blocking(move || finish::emoji(&bytes)).await??,
             ),
-            "video" => ("mp4", bytes),
+            MediaKind::Video => ("mp4", bytes),
             _ => match image::guess_format(&bytes)? {
                 image::ImageFormat::Png => ("png", bytes),
                 image::ImageFormat::Jpeg => ("jpg", bytes),
@@ -173,7 +170,7 @@ impl Bot {
         ratio: &str,
         quality: bool,
     ) -> Result<(&'static str, Vec<u8>)> {
-        let mut data = request("img", prompt);
+        let mut data = request(MediaKind::Img, prompt);
         data["quality"] = quality.into();
         data["aspect_ratio"] = ratio.into();
         self.generate(&self.home, &data, "").await
@@ -189,7 +186,10 @@ impl Bot {
         let mut inputs = prompt::Inputs::default();
         let mut urls = vec![];
         if !url.is_empty() {
-            if data["edit"].as_bool().unwrap_or(spec.kind == "img") {
+            if data["edit"]
+                .as_bool()
+                .unwrap_or(spec.kind == MediaKind::Img)
+            {
                 inputs.edit = Some(image_input(&self.attachment(url).await?)?);
             } else {
                 urls.push(url)
@@ -337,7 +337,7 @@ impl Bot {
             .to_vec())
     }
 }
-pub fn request(kind: &str, prompt: &str) -> Value {
+pub fn request(kind: MediaKind, prompt: &str) -> Value {
     json!({"name":kind,"options":[{"name":"prompt","value":prompt}]})
 }
 // Keep whole recent edit steps. Discord counts UTF-16 code units.
@@ -378,7 +378,7 @@ mod tests {
     use super::*;
     #[test]
     fn still_quality_and_transparency() {
-        let mut req = request("img", "a cat");
+        let mut req = request(MediaKind::Img, "a cat");
         req["aspect_ratio"] = json!("16:9");
         let body = Spec::new(&req).unwrap().body(Default::default());
         assert_eq!(
@@ -401,7 +401,7 @@ mod tests {
     }
     #[tokio::test]
     async fn file_format_follows_provider_and_invalid_responses_fail() {
-        let req = request("img", "a cat");
+        let req = request(MediaKind::Img, "a cat");
         let spec = Spec::new(&req).unwrap();
         for (format, ext) in [
             (image::ImageFormat::Png, "png"),
@@ -414,7 +414,7 @@ mod tests {
             assert_eq!(spec.finish(buf.into_inner()).await.unwrap().0, ext)
         }
         assert!(spec.finish(vec![]).await.is_err());
-        let request = request("video", "a cat");
+        let request = request(MediaKind::Video, "a cat");
         let video = Spec::new(&request).unwrap();
         let mp4 = b"\x00\x00\x00\x14ftypisom".to_vec();
         assert_eq!(video.finish(mp4.clone()).await.unwrap(), ("mp4", mp4));
@@ -422,7 +422,7 @@ mod tests {
     }
     #[test]
     fn video_routes_and_task_per_image_count() {
-        let mut req = request("video", "x");
+        let mut req = request(MediaKind::Video, "x");
         req["aspect_ratio"] = json!("9:16");
         let body = Spec::new(&req).unwrap().body(Default::default());
         assert_eq!(
@@ -430,7 +430,7 @@ mod tests {
             json!({"type":"video","aspect_ratio":"9:16"})
         );
         assert!(body.get("generation_config").is_none());
-        for (kind, transparent) in [("gif", false), ("gifemoji", true)] {
+        for (kind, transparent) in [(MediaKind::Gif, false), (MediaKind::GifEmoji, true)] {
             let mut req = request(kind, "x");
             req["options"].as_array_mut().unwrap().extend([
                 json!({"name":"frames","value":30}),

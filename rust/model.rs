@@ -260,18 +260,15 @@ impl Bot {
         Ok(serde_json::from_str(&text(&result))?)
     }
     pub async fn spending(&self) -> Result<(f64, f64)> {
-        Ok(sqlx::query_as(
-            "select coalesce(sum(usd),0),coalesce(sum(usd) filter(where scheduled),0)
-            from samebot.usage where created>=date_trunc('month',now())",
-        )
-        .fetch_one(&self.db)
-        .await?)
+        let row = sqlx::query!(r#"select coalesce(sum(usd),0) as "spent!",coalesce(sum(usd) filter(where scheduled),0) as "automatic!"
+            from samebot.usage where created>=date_trunc('month',now())"#).fetch_one(&self.db).await?;
+        Ok((row.spent, row.automatic))
     }
-    pub async fn check_budget(&self, lane: &str) -> Result<f64> {
+    pub async fn check_budget(&self, scheduled: bool) -> Result<f64> {
         let (spent, automatic) = self.spending().await?;
         let mut remaining = env_or("MONTHLY_USD", "180").parse::<f64>()? - spent;
         ensure!(remaining > 0., "monthly model limit reached");
-        if automation::scheduled(lane) {
+        if scheduled {
             remaining = remaining.min(automation::monthly_pool()? - automatic);
             ensure!(remaining > 0., "monthly automation limit reached");
         }
@@ -289,13 +286,12 @@ impl Bot {
         body["store"] = json!(false);
         body["prompt_cache_options"] = json!({"mode":"explicit","ttl":"30m"});
         let start = std::time::Instant::now();
-        self.check_budget(lane).await?;
+        self.check_budget(self.origin == Origin::Scheduled).await?;
         let request = std::time::Instant::now();
         let r = self.model.generate(lane, body, prev).await?;
         let received = std::time::Instant::now();
         let cost = dollars(&r["usage"]);
-        sqlx::query("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,$3,$4,$5,$6) on conflict do nothing")
- .bind(s(&r,"id")).bind(channel).bind(model).bind(&r["usage"]).bind(cost).bind(automation::scheduled(lane)).execute(&self.db).await?;
+        sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,$3,$4,$5,$6) on conflict do nothing",s(&r,"id"),channel,model,&r["usage"],cost,self.origin==Origin::Scheduled).execute(&self.db).await?;
         log(
             30,
             "model usage",

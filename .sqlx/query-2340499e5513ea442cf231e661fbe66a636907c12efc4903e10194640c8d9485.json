@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select coalesce(sum(usd),0) as \"spent!\",coalesce(sum(usd) filter(where scheduled),0) as \"automatic!\"\n            from samebot.usage where created>=date_trunc('month',now())",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "spent!",
+        "type_info": "Float8"
+      },
+      {
+        "ordinal": 1,
+        "name": "automatic!",
+        "type_info": "Float8"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "2340499e5513ea442cf231e661fbe66a636907c12efc4903e10194640c8d9485"
+}

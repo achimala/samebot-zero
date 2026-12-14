@@ -1,16 +1,41 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Method;
-use sqlx::Row;
+#[derive(Clone, Copy, sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+enum JobState {
+    Queued,
+    Starting,
+    Running,
+    Publishing,
+    Blocked,
+    Done,
+    Failed,
+    Review,
+    Feedback,
+    Merged,
+}
+struct Job {
+    id: String,
+    channel: String,
+    thread: String,
+    task: String,
+    status: JobState,
+    branch: Option<String>,
+    run_id: Option<String>,
+    pr: Option<i32>,
+    sha: Option<String>,
+    session: Option<String>,
+    scheduled: bool,
+}
 impl Bot {
     pub fn is_owner(&self, user: &str) -> bool {
         !user.is_empty() && owner_digest(user) == self.owner_digest
     }
     // A dedicated review thread owns one PR. Never infer a target from user text.
     pub async fn review_pr(&self, ch: &str) -> Result<Option<i32>> {
-        Ok(sqlx::query_scalar("select pr from samebot.jobs where thread=$1 and thread<>channel
-            and pr is not null and branch is not null and status not in ('merged','superseded') order by created desc limit 1")
-            .bind(ch).fetch_optional(&self.db).await?)
+        Ok(sqlx::query_scalar!(r#"select pr as "pr!" from samebot.jobs where thread=$1 and thread<>channel
+            and pr is not null and branch is not null and status not in ('merged','superseded') order by created desc limit 1"#,ch).fetch_optional(&self.db).await?)
     }
 
     async fn revise(&self, ch: &str, pr: i32, feedback: &str) -> Result<Value> {
@@ -19,14 +44,14 @@ impl Bot {
             "Revise the existing PR #{pr} checkout. Keep the other changes intact. Owner feedback: {feedback}"
         );
         // Claim the review once, preserving its PR number, branch identity and approved base SHA.
-        let updated = sqlx::query(
+        let updated = sqlx::query!(
             "update samebot.jobs set status='queued',session=null,run_id=null,
             task=$3,branch='samebot/'||id,updated=now() where thread=$1 and pr=$2
             and status in ('review','feedback','blocked','failed') and branch is not null",
+            ch,
+            pr,
+            clip(&task, 8000)
         )
-        .bind(ch)
-        .bind(pr)
-        .bind(clip(&task, 8000))
         .execute(&self.db)
         .await?;
         Ok(if updated.rows_affected() == 1 {
@@ -40,15 +65,22 @@ impl Bot {
         if !self.is_owner(s(&v["author"], "id")) {
             return Ok(false);
         }
-        let pr:Option<i32> = sqlx::query_scalar("select pr from samebot.jobs where thread=$1
-            and status='feedback' and updated>now()-interval '30 minutes' order by updated desc limit 1")
-            .bind(ch).fetch_optional(&self.db).await?;
+        let pr:Option<i32> = sqlx::query_scalar!(r#"select pr as "pr!" from samebot.jobs where thread=$1
+            and status='feedback' and pr is not null and updated>now()-interval '30 minutes' order by updated desc limit 1"#,ch).fetch_optional(&self.db).await?;
         let Some(pr) = pr else { return Ok(false) };
         let _ = self.react(ch, id, "👀").await;
         let actor = s(&v["author"], "id");
         if self.personal_run(ch, actor).await? {
             let outcome = self
-                .propose(id, ch, actor, &json!({"task":s(v,"content")}))
+                .propose(
+                    id,
+                    ch,
+                    actor,
+                    &contract::Fix {
+                        task: s(v, "content").into(),
+                        issue: None,
+                    },
+                )
                 .await?;
             return self
                 .say(id, ch, outcome.as_str().context("confirmation")?)
@@ -61,30 +93,32 @@ impl Bot {
         Ok(true)
     }
 
-    pub async fn start_fix(&self, id: &str, ch: &str, actor: &str, args: &Value) -> Result<Value> {
+    pub async fn start_fix(
+        &self,
+        id: &str,
+        contract::ChannelId(ch): contract::ChannelId<'_>,
+        contract::UserId(actor): contract::UserId<'_>,
+        args: &contract::Fix,
+    ) -> Result<Value> {
         // A follow-up before the first PR exists mustn't start another paid job.
-        if sqlx::query_scalar::<_,bool>("select exists(select from samebot.jobs where thread=$1
-            and thread<>channel and branch is not null and status in ('queued','starting','running','publishing'))")
-            .bind(ch).fetch_one(&self.db).await? {
+        if sqlx::query_scalar!(r#"select exists(select from samebot.jobs where thread=$1
+            and thread<>channel and branch is not null and status in ('queued','starting','running','publishing')) as "value!""#,ch).fetch_one(&self.db).await? {
             return Ok(json!("A job is already running here. Request changes in this thread when the PR is ready."));
         }
         if self.personal_run(ch, actor).await? {
             return self.propose(id, ch, actor, args).await;
         }
-        let task = s(args, "task").trim();
+        let task = args.task.trim();
         if let Some(pr) = self.review_pr(ch).await? {
             return self.revise(ch, pr, task).await;
         }
-        let request = match &args["issue"] {
-            Value::Null => {
+        let request = match args.issue {
+            None => {
                 ensure!(!task.is_empty(), "missing task");
                 task.to_owned()
             }
-            number => {
-                let issue = number
-                    .as_u64()
-                    .filter(|n| *n > 0)
-                    .context("invalid issue")?;
+            Some(issue) => {
+                ensure!(issue > 0, "invalid issue");
                 let info = self.gh(&format!("issues/{issue}"), Value::Null).await?;
                 format!(
                     "Fix #{issue}: {}\n{}\n{task}",
@@ -117,22 +151,23 @@ impl Bot {
         task: &str,
         code: bool,
     ) -> Result<()> {
-        let inserted = sqlx::query(
-            "insert into samebot.jobs(id,channel,thread,task,status,branch)
-            values($1,$2,$3,$4,'queued',$5) on conflict do nothing",
+        let inserted = sqlx::query!(
+            "insert into samebot.jobs(id,channel,thread,task,status,branch,scheduled)
+            values($1,$2,$3,$4,'queued',$5,$6) on conflict do nothing",
+            id,
+            ch,
+            thread,
+            clip(task, 8000),
+            code.then_some("main"),
+            self.origin == Origin::Scheduled
         )
-        .bind(id)
-        .bind(ch)
-        .bind(thread)
-        .bind(clip(task, 8000))
-        .bind(code.then_some("main"))
         .execute(&self.db)
         .await?;
         ensure!(inserted.rows_affected() == 1, "message already has a job");
         Ok(())
     }
     pub async fn status(&self, ch: &str) -> Result<Value> {
-        let jobs:Vec<Value>=sqlx::query_scalar("select jsonb_build_object('task',left(task,160),'status',status,'pr',pr,'thread',thread) from samebot.jobs where channel=$1 or thread=$1 order by created desc limit 5").bind(ch).fetch_all(&self.db).await?;
+        let jobs:Vec<Value>=sqlx::query_scalar!(r#"select jsonb_build_object('task',left(task,160),'status',status,'pr',pr,'thread',thread) as "value!" from samebot.jobs where channel=$1 or thread=$1 order by created desc limit 5"#,ch).fetch_all(&self.db).await?;
         Ok(json!(jobs))
     }
     fn agents(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
@@ -156,19 +191,19 @@ impl Bot {
             .json()
             .await?)
     }
-    async fn start_job(&self, row: &sqlx::postgres::PgRow) -> Result<()> {
-        let id: &str = row.get("id");
-        let task: &str = row.get("task");
-        let code = row.get::<Option<String>, _>("branch").is_some();
-        let run = row.get::<Option<&str>, _>("run_id");
+    async fn start_job(&self, row: &Job) -> Result<()> {
+        let id: &str = &row.id;
+        let task: &str = &row.task;
+        let code = row.branch.is_some();
+        let run = row.run_id.as_deref();
         let mut cap: i32 = if code {
             env_or("SELF_FIX_BUDGET_CENTS", "1500").parse()?
         } else {
             200
         };
         if run.is_none() {
-            let remaining = self.check_budget(id).await?;
-            if automation::scheduled(id) {
+            let remaining = self.check_budget(row.scheduled).await?;
+            if row.scheduled {
                 cap = cap.min((remaining * 100.) as i32);
                 ensure!(cap > 0, "insufficient automation budget");
             }
@@ -177,8 +212,8 @@ impl Bot {
         let mut parent = None;
         let mut agent = json!({"model":"gpt-6.3-astra","tools":[{"type":"web_search"}],"instructions":"Research the question. Return a concise answer with citations. Write requested files to /workspace/outputs."});
         if code {
-            let sha = if let Some(pr) = row.get::<Option<i32>, _>("pr") {
-                let sha: &str = row.get("sha");
+            let sha = if let Some(pr) = row.pr {
+                let sha: &str = row.sha.as_deref().context("missing revision")?;
                 self.checked_pull(pr, id, sha).await?;
                 sha.to_owned()
             } else {
@@ -227,25 +262,25 @@ impl Bot {
         self.running(id, session_id, parent).await
     }
     async fn running(&self, id: &str, session_id: &str, parent: Option<String>) -> Result<()> {
-        sqlx::query(
+        sqlx::query!(
             "update samebot.jobs set status='running',session=$2,sha=$3,updated=now() where id=$1",
+            id,
+            session_id,
+            parent
         )
-        .bind(id)
-        .bind(session_id)
-        .bind(parent)
         .execute(&self.db)
         .await?;
         Ok(())
     }
     async fn finish_job(
         &self,
-        row: &sqlx::postgres::PgRow,
+        row: &Job,
         session: &str,
         claude: Option<&claude::Client>,
     ) -> Result<()> {
-        let id: &str = row.get("id");
-        let ch: &str = row.get("thread");
-        let code = row.get::<Option<String>, _>("branch").is_some();
+        let id: &str = &row.id;
+        let ch: &str = &row.thread;
+        let code = row.branch.is_some();
         const OUTPUTS: [&str; 3] = ["before.mp4", "after.mp4", "change.json"];
         // Hosted artifacts can become visible a few seconds after the session goes idle.
         let path = format!("/{session}/artifacts");
@@ -362,7 +397,12 @@ impl Bot {
                 links.join(" · ")
             ));
             let pull = self
-                .publish(id, row.get("sha"), row.get("pr"), &change)
+                .publish(
+                    id,
+                    row.sha.as_deref().context("missing revision")?,
+                    row.pr,
+                    &change,
+                )
                 .await?;
             self.track_pull(id, ch, &pull).await?;
         } else {
@@ -379,28 +419,37 @@ impl Bot {
                 &model::text(&json!({"output":[last]})),
             )
             .await?;
-            self.set_job(id, if code { "blocked" } else { "done" })
-                .await?;
+            self.set_job(
+                id,
+                if code {
+                    JobState::Blocked
+                } else {
+                    JobState::Done
+                },
+            )
+            .await?;
         }
         Ok(())
     }
-    async fn set_job(&self, id: &str, state: &str) -> Result<()> {
-        sqlx::query("update samebot.jobs set status=$2,updated=now() where id=$1")
-            .bind(id)
-            .bind(state)
-            .execute(&self.db)
-            .await?;
+    async fn set_job(&self, id: &str, state: JobState) -> Result<()> {
+        sqlx::query!(
+            "update samebot.jobs set status=$2,updated=now() where id=$1",
+            id,
+            state as JobState
+        )
+        .execute(&self.db)
+        .await?;
         Ok(())
     }
-    async fn advance(&self, row: &sqlx::postgres::PgRow) -> Result<()> {
-        let id: &str = row.get("id");
-        match row.get::<&str, _>("status") {
-            "queued" => {
-                self.set_job(id, "starting").await?;
+    async fn advance(&self, row: &Job) -> Result<()> {
+        let id: &str = &row.id;
+        match row.status {
+            JobState::Queued => {
+                self.set_job(id, JobState::Starting).await?;
                 self.start_job(row).await?;
-                let thread: &str = row.get("thread");
-                if thread != row.get::<&str, _>("channel") {
-                    let revision = row.get::<Option<&str>, _>("sha").unwrap_or("new");
+                let thread: &str = &row.thread;
+                if thread != row.channel {
+                    let revision = row.sha.as_deref().unwrap_or("new");
                     let _ = self
                         .say(
                             &format!("started-{id}-{revision}"),
@@ -411,9 +460,12 @@ impl Bot {
                 }
                 Ok(())
             }
-            "running" => {
-                let session: &str = row.get("session");
-                if let Some(run) = row.get::<Option<&str>, _>("run_id") {
+            JobState::Running => {
+                let session: &str = row
+                    .session
+                    .as_deref()
+                    .context("running job without session")?;
+                if let Some(run) = row.run_id.as_deref() {
                     let (client, _) = self.claude_client(run).await?;
                     let info = match client.poll(session).await {
                         Ok(info) => info,
@@ -435,15 +487,15 @@ impl Bot {
                         .parse::<i32>()
                         .ok()
                         .filter(|n| *n >= 0 && price["currency"] == "USD");
-                    sqlx::query(
+                    sqlx::query!(
                         "update samebot.coding_runs set state='finished',cost=$2 where id=$1",
+                        run,
+                        cost
                     )
-                    .bind(run)
-                    .bind(cost)
                     .execute(&self.db)
                     .await?;
                     ensure!(info["status"] == "idle", "Claude job stopped");
-                    self.set_job(id, "publishing").await?;
+                    self.set_job(id, JobState::Publishing).await?;
                     let result = self.finish_job(row, session, Some(&client)).await;
                     client.archive(session).await;
                     return result;
@@ -462,29 +514,36 @@ impl Bot {
                     .as_f64()
                     .unwrap_or_default()
                     / 100.;
-                sqlx::query("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,'agents',$3,$4,$5) on conflict do nothing").bind(session).bind(row.get::<&str,_>("channel")).bind(&info["usage"]).bind(cost).bind(automation::scheduled(id)).execute(&self.db).await?;
+                sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,'agents',$3,$4,$5) on conflict do nothing",session,&row.channel,&info["usage"],cost,row.scheduled).execute(&self.db).await?;
                 ensure!(info["status"] == "idle", "job ended: {}", info["status"]);
-                self.set_job(id, "publishing").await?;
+                self.set_job(id, JobState::Publishing).await?;
                 self.finish_job(row, session, None).await
             }
-            _ => anyhow::bail!("interrupted while starting or publishing, check before retrying"),
+            JobState::Starting | JobState::Publishing => {
+                anyhow::bail!("interrupted while starting or publishing, check before retrying")
+            }
+            JobState::Done
+            | JobState::Failed
+            | JobState::Blocked
+            | JobState::Review
+            | JobState::Feedback
+            | JobState::Merged => Ok(()),
         }
     }
     pub async fn jobs(self) {
-        const PENDING: &str = "select * from samebot.jobs where status in
-            ('queued','starting','running','publishing') order by created";
         loop {
-            match sqlx::query(PENDING).fetch_all(&self.db).await {
+            match sqlx::query_as!(Job,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled from samebot.jobs
+                where status in ('queued','starting','running','publishing') order by created"#).fetch_all(&self.db).await {
                 Ok(rows) => {
                     for row in rows {
                         if let Err(e) = self.advance(&row).await {
-                            let id: &str = row.get("id");
+                            let id: &str = &row.id;
                             log(50, "job failed", json!({"id":id,"error":e.to_string()}));
-                            let _ = sqlx::query("update samebot.jobs set status='failed',updated=now() where id=$1 and status<>'review'").bind(id).execute(&self.db).await;
+                            let _ = sqlx::query!("update samebot.jobs set status='failed',updated=now() where id=$1 and status<>'review'",id).execute(&self.db).await;
                             let _ = self
                                 .say(
                                     &format!("e{id}"),
-                                    row.get("thread"),
+                                    &row.thread,
                                     "job stopped. check the run and any open PR before retrying.",
                                 )
                                 .await;

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.jobs set status='merged',sha=$2,review_message=$3,updated=now() where pr=$1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e887e15a49111f4b6e04e8f46c92ad02e9f546f0759cce53ba735f92450ed0a3"
+}

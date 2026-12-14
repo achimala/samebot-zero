@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select coalesce(requester=$2,false) as \"value!\" from samebot.jobs\n             where thread=$1 and thread<>channel and pr is not null and branch is not null\n             and status not in ('merged','superseded') order by created desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1d5412b8445c6785be34e826798a88d88d1b24e24ce97c1ed0493420b6f780f7"
+}

@@ -1,19 +1,19 @@
 use super::*;
-use sqlx::Row;
+
 impl Bot {
-    pub async fn ingest(&self, kind: &str, data: Value) -> Result<()> {
+    pub async fn ingest(&self, kind: EventKind, data: Value) -> Result<()> {
         let guild = s(&data, "guild_id");
         if (!guild.is_empty()
             && guild != self.guild
             && !(guild == self.emoji_guild
-                && kind == "INTERACTION_CREATE"
+                && kind == EventKind::InteractionCreate
                 && discord::media_interaction(&data["data"])))
             || data["author"]["bot"] == true
             || s(&data, "user_id") == self.discord.id
         {
             return Ok(());
         }
-        if kind == "MESSAGE_REACTION_ADD"
+        if kind == EventKind::MessageReactionAdd
             && (data["emoji"]["name"] != "🤖" || data["member"]["user"]["bot"] == true)
         {
             return Ok(());
@@ -21,22 +21,22 @@ impl Bot {
         let channel = s(&data, "channel_id");
         // Never persist pasted Claude keys, even inside a referenced message or a modal.
         if data.to_string().contains("sk-ant-") {
-            if kind == "MESSAGE_CREATE" && !channel.is_empty() {
+            if kind == EventKind::MessageCreate && !channel.is_empty() {
                 self.discord.api(reqwest::Method::POST,&format!("/channels/{channel}/messages"),
                     json!({"content":"That looks like a Claude credential. Delete it, revoke it in Console and use /coding with a new key."})).await?;
             }
             return Ok(());
         }
-        if kind == "INTERACTION_CREATE" {
+        if kind == EventKind::InteractionCreate {
             if self.discord.show_media_form(&data).await? {
                 return Ok(());
             }
             self.discord.acknowledge(&data).await?;
         }
-        let id = if kind == "MESSAGE_REACTION_ADD" {
+        let id = if kind == EventKind::MessageReactionAdd {
             // In-flight duplicate reactions share one preview. A later reaction
             // gets its own persistent action key, including from the same user.
-            sqlx::query_scalar("select gen_random_uuid()::text")
+            sqlx::query_scalar!(r#"select gen_random_uuid()::text as "value!""#)
                 .fetch_one(&self.db)
                 .await?
         } else {
@@ -45,11 +45,11 @@ impl Bot {
         if id.is_empty() || channel.is_empty() {
             return Ok(());
         }
-        sqlx::query("insert into samebot.events(id,channel,kind,data)
+        sqlx::query!("insert into samebot.events(id,channel,kind,data)
             select $1,$2,$3,$4::jsonb where $3 <> 'MESSAGE_REACTION_ADD' or not exists (
                 select from samebot.events where channel=$2 and kind=$3 and state in ('queued','running')
                     and data->>'message_id'=$4::jsonb->>'message_id'
-            ) on conflict do nothing").bind(&id).bind(channel).bind(kind).bind(&data).execute(&self.db).await?;
+            ) on conflict do nothing",&id,channel,kind as EventKind,&data).execute(&self.db).await?;
         self.queued.notify_one();
         Ok(())
     }
@@ -61,7 +61,7 @@ impl Bot {
         }
     }
     async fn run_queue(&self) -> Result<()> {
-        sqlx::query("update samebot.events set state='queued' where state='running'")
+        sqlx::query!("update samebot.events set state='queued' where state='running'")
             .execute(&self.db)
             .await?;
         let mut tasks = tokio::task::JoinSet::new();
@@ -70,29 +70,24 @@ impl Bot {
                 done??;
             }
             if tasks.len() < 16 {
-                let rows = sqlx::query(
-                    // A wake queued before nightfall or a restart can wait without blocking chat.
-                    "with active as (
+                let rows = sqlx::query!(r#"with active as (
                         select distinct on (channel) seq,state from samebot.events
                         where state in ('running','queued')
-                          and not ($2 and state='queued' and kind='WAKE' and data @> '{\"proactive\":true}')
+                          and not ($2 and state='queued' and kind='WAKE' and data @> '{"proactive":true}')
                         order by channel, (state='running') desc, seq
                      )
                      update samebot.events set state='running', updated=now()
                      where seq in (select seq from active where state='queued' order by seq limit $1)
-                     returning *",
-                )
-                .bind((16 - tasks.len()) as i64)
-                .bind(automation::quiet(self.clock()))
+                     returning id,channel,kind,data"#,(16 - tasks.len()) as i64,automation::quiet(self.clock()))
                 .fetch_all(&self.db)
                 .await?;
                 for row in rows {
                     let bot = self.clone();
                     tasks.spawn(async move {
-                        let id: &str = row.get("id");
-                        let channel: &str = row.get("channel");
+                        let id: &str = &row.id;
+                        let channel: &str = &row.channel;
                         let result = bot
-                            .process(id, channel, row.get("kind"), row.get("data"))
+                            .process(id, channel, &row.kind,row.data)
                             .await;
                         let state = if let Err(e) = result {
                             log(
@@ -104,9 +99,7 @@ impl Bot {
                         } else {
                             "done"
                         };
-                        sqlx::query("with cleared as (delete from samebot.turns where id=$1) update samebot.events set state=$2,updated=now(),data='{}' where id=$1")
-                            .bind(id)
-                            .bind(state)
+                        sqlx::query!("with cleared as (delete from samebot.turns where id=$1) update samebot.events set state=$2,updated=now(),data='{}' where id=$1",id,state)
                             .execute(&bot.db)
                             .await?;
                         Ok::<_, anyhow::Error>(())
@@ -129,27 +122,27 @@ impl Bot {
     where
         F: std::future::Future<Output = Result<Value>>,
     {
-        let inserted =
-            sqlx::query("insert into samebot.actions(id) values($1) on conflict do nothing")
-                .bind(key)
-                .execute(&self.db)
-                .await?
-                .rows_affected();
+        let inserted = sqlx::query!(
+            "insert into samebot.actions(id) values($1) on conflict do nothing",
+            key
+        )
+        .execute(&self.db)
+        .await?
+        .rows_affected();
         if inserted == 0 {
-            return sqlx::query_scalar::<_, Option<Value>>(
-                "select result from samebot.actions where id=$1",
-            )
-            .bind(key)
-            .fetch_one(&self.db)
-            .await?
-            .context("previous action interrupted, check before retry");
+            return sqlx::query_scalar!("select result from samebot.actions where id=$1", key)
+                .fetch_one(&self.db)
+                .await?
+                .context("previous action interrupted, check before retry");
         }
         let result = action.await?;
-        sqlx::query("update samebot.actions set result=$2 where id=$1")
-            .bind(key)
-            .bind(&result)
-            .execute(&self.db)
-            .await?;
+        sqlx::query!(
+            "update samebot.actions set result=$2 where id=$1",
+            key,
+            &result
+        )
+        .execute(&self.db)
+        .await?;
         Ok(result)
     }
 }

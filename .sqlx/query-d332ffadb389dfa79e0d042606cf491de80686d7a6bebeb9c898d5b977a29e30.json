@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select name||': '||left(body,2500) as \"value!\" from samebot.notes\n            where channel=$1 and (strpos(lower(name||' '||body),lower($2))>0 or embedding is not null and $3::text is not null)\n            order by (strpos(lower(name||' '||body),lower($2))>0) desc,embedding <=> $3::text::vector,updated desc limit 4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d332ffadb389dfa79e0d042606cf491de80686d7a6bebeb9c898d5b977a29e30"
+}

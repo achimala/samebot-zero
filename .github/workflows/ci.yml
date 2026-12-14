@@ -24,6 +24,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
       - run: cargo fmt --check
+      - run: pnpm exec tsx scripts/check-sql.ts
       - run: cargo clippy --locked --all-targets -- -D warnings
       - name: Use the worker's bundled FFmpeg for Rust media tests
         run: node -p "require('node:path').dirname(require('@ffmpeg-installer/ffmpeg').path)" >> "$GITHUB_PATH"

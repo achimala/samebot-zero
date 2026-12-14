@@ -1,3 +1,4 @@
+import type {ScrapAction} from "./tools.generated";
 import { Client } from "pg";
 import { expect, it } from "vitest";
 import { startBot, stopBot } from "./bot";
@@ -35,7 +36,7 @@ it("saves conservatively, remembers context across a restart, and illustrates th
     instructions: "You write image generation prompts",
     steps: [{ say: JSON.stringify({ prompt: scene }) }],
   };
-  const tool = async (action: string, query: string | null, success = true) => {
+  const tool = async (action: ScrapAction, query: string | null, success = true) => {
     server.brain.setScript({
       replies: [
         success ? describeScene : { instructions: describeScene.instructions, steps: [{ say: "invalid JSON" }] },

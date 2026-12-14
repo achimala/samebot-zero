@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.coding_runs set state='approved',approved=now() where id=$1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "09f7641e909be15d141de907d80196274e923e4e7678a0d60aaed875453139a1"
+}

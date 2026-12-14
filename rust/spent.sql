@@ -1,0 +1,1 @@
+select coalesce(sum(coalesce(cost,cap)),0)::bigint as "spent!" from samebot.coding_runs where actor=$1 and provider='claude' and approved>=date_trunc('month',now() at time zone 'UTC') at time zone 'UTC'

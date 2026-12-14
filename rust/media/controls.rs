@@ -161,7 +161,7 @@ fn field<'a>(data: &'a Value, id: &str) -> &'a str {
 }
 
 impl Bot {
-    pub fn image_request(&self, kind: &str, prompt: &str, source: &Value) -> Value {
+    pub fn image_request(&self, kind: MediaKind, prompt: &str, source: &Value) -> Value {
         let mut data = request(kind, prompt);
         if source["author"]["id"] == self.discord.id
             && let Some(image) = discord::image_attachment(source)
@@ -212,9 +212,9 @@ impl Bot {
         url: &str,
         target: Upload<'_>,
     ) -> Result<Value> {
-        let kind = s(data, "name");
+        let kind: MediaKind = serde_json::from_value(data["name"].clone())?;
         let prompt = opt(data, "prompt").as_str().context("missing prompt")?;
-        let posted = if kind.ends_with("emoji") {
+        let posted = if kind.emoji() {
             let name = async {
                 if let Some(name) = data["emoji_name"].as_str() {
                     return Ok(sanitize(name));
@@ -250,12 +250,12 @@ impl Bot {
             let (ext, bytes) = self.generate(ch, data, url).await?;
             let scrapbook = data["scrapbook"] == true;
             let base = match kind {
-                "gif" => "samebot-gif",
-                "video" => "samebot-video",
+                MediaKind::Gif => "samebot-gif",
+                MediaKind::Video => "samebot-video",
                 _ if scrapbook => "scrapbook-memory",
                 _ => "samebot-image",
             };
-            let components = if kind == "img" {
+            let components = if kind == MediaKind::Img {
                 discord::edit_button(scrapbook)
             } else {
                 json!([])
@@ -307,7 +307,7 @@ impl Bot {
                 !url.is_empty() && !prompt.is_empty(),
                 "missing image or prompt"
             );
-            let mut edit = self.image_request("img", prompt, &original);
+            let mut edit = self.image_request(MediaKind::Img, prompt, &original);
             if key.starts_with("scrapbook") {
                 edit["aspect_ratio"] = json!("16:9");
                 edit["scrapbook"] = json!(true);
@@ -433,8 +433,7 @@ impl Bot {
         // consume those previews until expiry. New previews are entirely in Discord.
         let legacy;
         let (name, prompt) = if key.starts_with("emoji:") {
-            legacy = sqlx::query_scalar::<_, Value>("select data from samebot.assets where id=$1")
-                .bind(id)
+            legacy = sqlx::query_scalar!("select data from samebot.assets where id=$1", id)
                 .fetch_one(&self.db)
                 .await?;
             ensure!(
@@ -482,7 +481,14 @@ impl Bot {
             &prompt
         };
         ensure!(!text.is_empty(), "missing prompt");
-        let mut reroll = request(if animated { "gifemoji" } else { "emoji" }, text);
+        let mut reroll = request(
+            if animated {
+                MediaKind::GifEmoji
+            } else {
+                MediaKind::Emoji
+            },
+            text,
+        );
         reroll["emoji_name"] = json!(if modal {
             field(data, "emoji-name")
         } else {
@@ -617,7 +623,7 @@ impl Bot {
         let result = self
             .structured(ch, id, &system, &lines.join("\n"), &images, schema)
             .await?;
-        let mut data = request("emoji", s(&result, "prompt"));
+        let mut data = request(MediaKind::Emoji, s(&result, "prompt"));
         data["references"] = json!(images);
         self.draw(ch, actor, &data, "").await?;
         Ok(())

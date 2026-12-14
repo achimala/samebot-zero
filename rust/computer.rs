@@ -4,8 +4,7 @@ use super::*;
 
 impl Bot {
     pub async fn computer(&self, ch: &str) -> Result<Value> {
-        let existing:Option<String>=sqlx::query_scalar("select container from samebot.computers where channel=$1 and used>now()-interval '19 minutes'")
-            .bind(ch).fetch_optional(&self.db).await?;
+        let existing:Option<String>=sqlx::query_scalar!("select container from samebot.computers where channel=$1 and used>now()-interval '19 minutes'",ch).fetch_optional(&self.db).await?;
         Ok(
             json!({"type":"code_interpreter","container":existing.map(Value::String).unwrap_or(json!({"type":"auto"}))}),
         )
@@ -44,7 +43,7 @@ impl Bot {
                     continue;
                 }
                 let owned=items.iter().any(|x|x["type"]=="code_interpreter_call"&&x["container_id"]==container)
-                    || sqlx::query_scalar::<_,bool>("select exists(select from samebot.computers where channel=$1 and container=$2)").bind(ch).bind(container).fetch_one(&self.db).await?;
+                    || sqlx::query_scalar!(r#"select exists(select from samebot.computers where channel=$1 and container=$2) as "value!""#,ch,container).fetch_one(&self.db).await?;
                 if !owned {
                     continue;
                 }

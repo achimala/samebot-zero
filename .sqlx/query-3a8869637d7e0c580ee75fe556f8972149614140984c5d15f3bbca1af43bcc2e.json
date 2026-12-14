@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into public.scrapbook_memories(key_message,author,context)\n            select $1,$2,$3 where not exists(select 1 from public.scrapbook_memories where key_message=$1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3a8869637d7e0c580ee75fe556f8972149614140984c5d15f3bbca1af43bcc2e"
+}

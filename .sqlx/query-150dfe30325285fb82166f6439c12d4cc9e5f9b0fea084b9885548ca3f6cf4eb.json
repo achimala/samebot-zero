@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select request as \"request!\" from samebot.link_tickets where digest=$1 and actor=$2\n                 and phase='request' and request->>'channel'=$3 and expires>now()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "request!",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "150dfe30325285fb82166f6439c12d4cc9e5f9b0fea084b9885548ca3f6cf4eb"
+}

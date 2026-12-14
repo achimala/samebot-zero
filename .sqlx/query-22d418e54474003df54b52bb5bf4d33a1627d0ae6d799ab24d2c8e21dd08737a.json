@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select container from samebot.computers where channel=$1 and used>now()-interval '19 minutes'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "container",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "22d418e54474003df54b52bb5bf4d33a1627d0ae6d799ab24d2c8e21dd08737a"
+}

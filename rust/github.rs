@@ -1,7 +1,7 @@
 //! Only this module can publish code. Hosted sessions receive a checkout and return files.
 use super::*;
 use reqwest::Method;
-use sqlx::Row;
+
 const REPO: &str = "achimala/samebot-zero";
 impl Bot {
     pub fn gh_request(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
@@ -213,18 +213,16 @@ impl Bot {
             return;
         }
         // Only announce tracked merges created with this protocol, never replay old history.
-        let pending = sqlx::query(
-            "select pr,thread,sha from samebot.jobs where status='merged' and pr is not null and sha is not null
-             and review_message is not null and deployed_message is null order by updated"
-        ).fetch_all(&self.db).await;
+        let pending = sqlx::query!(r#"select pr as "pr!",thread,sha as "sha!" from samebot.jobs where status='merged' and pr is not null and sha is not null
+             and review_message is not null and deployed_message is null order by updated"#).fetch_all(&self.db).await;
         let Ok(pending) = pending else {
             log(40, "could not read pending deployments", json!({}));
             return;
         };
         for row in pending {
-            let pr: i32 = row.get("pr");
-            let ch: &str = row.get("thread");
-            let sha: &str = row.get("sha");
+            let pr: i32 = row.pr;
+            let ch: &str = &row.thread;
+            let sha: &str = &row.sha;
             if let Err(err) = self.announce_fix(ch, pr, sha, &head).await {
                 log(
                     40,
@@ -249,12 +247,12 @@ impl Bot {
             clip(head, 7)
         );
         let message = self.controls(ch, pr, &content, true, None).await?;
-        sqlx::query(
+        sqlx::query!(
             "update samebot.jobs set deployed_message=$1,updated=now() where pr=$2 and sha=$3",
+            message,
+            pr,
+            sha
         )
-        .bind(message)
-        .bind(pr)
-        .bind(sha)
         .execute(&self.db)
         .await?;
         Ok(())
@@ -273,16 +271,15 @@ impl Bot {
         let mut parts = button.split(':').skip(1);
         let action = parts.next().context("action")?;
         let pr: i32 = parts.next().context("pr")?.parse()?;
-        let job = sqlx::query("select * from samebot.jobs where pr=$1 and thread=$2")
-            .bind(pr)
-            .bind(ch)
+        let job = sqlx::query!("select id,sha,status,branch,review_message,deployed_message from samebot.jobs where pr=$1 and thread=$2",pr,ch)
             .fetch_one(&self.db)
             .await?;
-        let sha: &str = job.try_get("sha")?;
+        let sha: &str = job.sha.as_deref().context("missing sha")?;
         let review = job
-            .get::<Option<&str>, _>("review_message")
+            .review_message
+            .as_deref()
             .or_else(|| interaction["message"]["id"].as_str());
-        if action == "revert" && job.get::<&str, _>("status") == "merged" {
+        if action == "revert" && job.status == "merged" {
             let Some(pull) = self.revert(pr, sha).await? else {
                 return Ok(format!(
                     "main has moved on since {}. For a new review, ask in the main channel: `samebot open a PR to revert #{pr} ({sha}) while keeping later changes`.",
@@ -291,30 +288,30 @@ impl Bot {
             };
             self.track_pull(&format!("revert-{}", clip(sha, 7)), ch, &pull)
                 .await?;
-            self.retire(ch, job.get("deployed_message"), pr, true).await;
+            self.retire(ch, job.deployed_message.as_deref(), pr, true)
+                .await;
             return Ok("opened a revert for review".into());
         }
-        if job.get::<&str, _>("status") != "review" {
+        if job.status != "review" {
             return Ok(format!("#{pr} is no longer awaiting review."));
         }
         let expected = job
-            .get::<Option<&str>, _>("branch")
+            .branch
+            .as_deref()
             .filter(|branch| branch.starts_with("samebot/"))
             .map(|_| sha);
         if parts.next() != expected {
             return Ok("this review is stale. use the latest controls.".into());
         }
         let pull = self.gh(&format!("pulls/{pr}"), Value::Null).await?;
-        if !matches_review(&pull, job.get("id"), sha) {
+        if !matches_review(&pull, &job.id, sha) {
             return Ok("this review is stale. check the current branch on GitHub.".into());
         }
         if action == "changes" {
-            if job.get::<Option<String>, _>("branch").is_none() {
+            if job.branch.is_none() {
                 return Ok("review revert changes on GitHub".into());
             }
-            sqlx::query("update samebot.jobs set status='feedback',review_message=$2,updated=now() where pr=$1")
-                .bind(pr)
-                .bind(review)
+            sqlx::query!("update samebot.jobs set status='feedback',review_message=$2,updated=now() where pr=$1",pr,review)
                 .execute(&self.db)
                 .await?;
             return Ok(format!(
@@ -354,10 +351,7 @@ impl Bot {
             .await?;
         ensure!(merged["merged"] == true, "merge declined");
         let merged_sha = merged["sha"].as_str().context("merge SHA")?;
-        sqlx::query("update samebot.jobs set status='merged',sha=$2,review_message=$3,updated=now() where pr=$1")
-            .bind(pr)
-            .bind(merged_sha)
-            .bind(review)
+        sqlx::query!("update samebot.jobs set status='merged',sha=$2,review_message=$3,updated=now() where pr=$1",pr,merged_sha,review)
             .execute(&self.db)
             .await?;
         self.retire(ch, review, pr, false).await;
@@ -378,21 +372,22 @@ impl Bot {
     }
     pub async fn track_pull(&self, id: &str, ch: &str, pull: &Value) -> Result<()> {
         let pr = i32::try_from(pull["number"].as_i64().context("PR number")?)?;
-        let previous = sqlx::query(
+        let previous = sqlx::query!(
             "insert into samebot.jobs(id,channel,thread,task,status,pr,sha)
              values($1,$2,$2,$3,'review',$4,$5)
              on conflict(id) do update set status='review',pr=$4,sha=$5,updated=now()
              returning branch,review_message",
+            id,
+            ch,
+            s(pull, "title"),
+            pr,
+            s(&pull["head"], "sha")
         )
-        .bind(id)
-        .bind(ch)
-        .bind(s(pull, "title"))
-        .bind(pr)
-        .bind(s(&pull["head"], "sha"))
         .fetch_one(&self.db)
         .await?;
         let revision = previous
-            .get::<Option<&str>, _>("branch")
+            .branch
+            .as_deref()
             .filter(|b| b.starts_with("samebot/"))
             .map(|_| s(&pull["head"], "sha"));
         let text = format!(
@@ -402,12 +397,14 @@ impl Bot {
             discord::truncate(s(pull, "body"), 1500)
         );
         let message = self.controls(ch, pr, &text, false, revision).await?;
-        sqlx::query("update samebot.jobs set review_message=$1 where id=$2")
-            .bind(message)
-            .bind(id)
-            .execute(&self.db)
-            .await?;
-        self.retire(ch, previous.get("review_message"), pr, false)
+        sqlx::query!(
+            "update samebot.jobs set review_message=$1 where id=$2",
+            message,
+            id
+        )
+        .execute(&self.db)
+        .await?;
+        self.retire(ch, previous.review_message.as_deref(), pr, false)
             .await;
         Ok(())
     }

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.jobs set status='failed',updated=now() where id=$1 and status<>'review'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5c3c581328e86bce267da0bf264c3492c4fdec910cd91d033eb5cd006f0e138a"
+}

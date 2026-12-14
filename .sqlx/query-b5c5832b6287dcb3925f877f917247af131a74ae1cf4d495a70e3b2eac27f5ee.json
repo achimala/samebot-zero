@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "with terms as (select replace(plainto_tsquery('english',$1)::text,' & ',' | ')::tsquery q)\n                    select key_message,author,context from public.scrapbook_memories m,terms\n                    where to_tsvector('english',key_message) @@ q\n                    order by ts_rank(to_tsvector('english',key_message),q) desc limit 5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key_message",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "author",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "context",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b5c5832b6287dcb3925f877f917247af131a74ae1cf4d495a70e3b2eac27f5ee"
+}

@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select seq,id,author,body,reply,images,extract(epoch from now()-created)::float8 as \"seconds!\", (created at time zone 'America/Los_Angeles')::date::text as \"day!\"\n             from samebot.chat where channel=$1 order by created desc,seq desc limit 51",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seq",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "author",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "body",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "reply",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "images",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 6,
+        "name": "seconds!",
+        "type_info": "Float8"
+      },
+      {
+        "ordinal": 7,
+        "name": "day!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "7528b5f74f5c47233cebff2198d6ef4ea79d427d180326db97c07fa638e14e7d"
+}

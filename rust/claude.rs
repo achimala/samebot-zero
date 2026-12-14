@@ -1,7 +1,6 @@
 //! Claude Managed Agents. Credentials are used on the API transport only.
 use super::*;
 use reqwest::{Method, multipart};
-use sqlx::Row;
 
 pub struct Client {
     http: reqwest::Client,
@@ -146,16 +145,16 @@ impl Client {
 }
 impl Bot {
     pub async fn claude_client(&self, run: &str) -> Result<(Client, i32)> {
-        let r = sqlx::query(
+        let r = sqlx::query!(
             "select r.actor,a.credential,r.cap from samebot.coding_runs r
              join samebot.coding_accounts a using(actor,provider,version)
              where r.id=$1 and r.provider='claude' and r.state='approved'",
+            run
         )
-        .bind(run)
         .fetch_one(&self.db)
         .await?;
-        let secret = accounts::open(r.get("actor"), r.get("credential"))?;
-        Ok((Client::new(self.test, &secret)?, r.get("cap")))
+        let secret = accounts::open(&r.actor, r.credential)?;
+        Ok((Client::new(self.test, &secret)?, r.cap))
     }
 }
 
