@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select job_limit,monthly_limit from samebot.coding_accounts where actor=$1 and provider='claude'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "job_limit",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "monthly_limit",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "596a21ecde5652f15b2349705c2293af2feede368a17bc3b740b347b902fcdc0"
+}

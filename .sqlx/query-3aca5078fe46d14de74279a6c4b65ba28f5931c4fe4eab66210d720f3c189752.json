@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select r.task,r.pr,r.revision,r.cap,a.monthly_limit\n             from samebot.coding_accounts a join samebot.coding_runs r using(actor,provider,version)\n             where r.id=$1 and r.actor=$2 and r.channel=$3 and r.provider='claude' and r.state='pending'\n             and r.created>now()-interval '10 minutes' and r.cap<=a.job_limit for update of a,r",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "task",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "pr",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 2,
+        "name": "revision",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "cap",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 4,
+        "name": "monthly_limit",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "3aca5078fe46d14de74279a6c4b65ba28f5931c4fe4eab66210d720f3c189752"
+}

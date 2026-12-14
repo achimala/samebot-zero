@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from public.samebot_runtime_locks where lock_name='samebot-zero.discord' and owner_id=$1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1baccdb9e77f209983256fec4f35792d87a7722ac181ba6b5440e5901bad6636"
+}

@@ -1,8 +1,9 @@
 use super::*;
+use contract::{Caller, ChannelId, Schedule, Tool, UserId};
 use reqwest::Method;
 
 impl Bot {
-    pub async fn chat(&self, id: &str, ch: &str, mut message: Value) -> Result<()> {
+    pub async fn chat(&self, id: &str, ch: &str, mut message: wire::Message) -> Result<()> {
         self.fill_reply(ch, &mut message).await;
         let v = &message;
         if !input::regular(v) {
@@ -11,34 +12,35 @@ impl Bot {
         if !self.channels.lock().unwrap().contains_key(ch)
             && let Err(e) = self.backfill(ch, id).await
         {
-            log(40, "backfill failed", json!({"error":e.to_string()}));
+            log(Log::BackfillFailed, json!({"error":e.to_string()}));
         }
         let label = self.channel_info(ch).await.label;
-        let text = s(v, "content");
-        let reference = &v["referenced_message"];
+        let text = v.content.as_str();
+        let reference = &v.referenced_message;
         let line = self.record_message(ch, v).await?;
-        let trigger = format!("{label}, messages since you last looked:\n{line}\n→ reply to this");
+        let trigger = format!(
+            "{label}, current Pacific time {now}, messages since you last looked:\n{line}\n→ reply to this",
+            now = self
+                .clock()
+                .with_timezone(&chrono_tz::America::Los_Angeles)
+                .format("%A %Y-%m-%d %H:%M")
+        );
         if let Err(e) = self.scrapbook_activity(ch, id, v).await {
             log(
-                40,
-                "scrapbook detection failed",
+                Log::ScrapbookDetectionFailed,
                 json!({"error":e.to_string()}),
             );
         }
-        if !s(v, "guild_id").is_empty()
+        if !v.guild_id.is_empty()
             && let Err(e) = self.special(ch, id, text).await
         {
-            log(
-                40,
-                "special response failed",
-                json!({"error":e.to_string()}),
-            );
+            log(Log::SpecialResponseFailed, json!({"error":e.to_string()}));
         }
         if !direct(v, &self.discord.id) {
             // A dedicated code review is already a conversation with the requester.
-            if !reference.is_object()
+            if reference.is_none()
                 && self.review_pr(ch).await?.is_some()
-                && self.can_review(ch, s(&v["author"], "id")).await?
+                && self.can_review(ch, v.author.id.as_str()).await?
             {
                 return self.run_chat(id, ch, &trigger, v).await;
             }
@@ -49,12 +51,29 @@ impl Bot {
         }
         self.run_chat(id, ch, &trigger, v).await
     }
-    async fn run_chat(&self, id: &str, ch: &str, trigger: &str, v: &Value) -> Result<()> {
+    // A wake has no incoming Discord message to type against or react to.
+    pub async fn wake_turn(&self, id: &str, caller: Caller<'_>, trigger: &str) -> Result<()> {
+        let ch = caller.channel.0;
+        let (items, prev) = self.begin(id, ch, trigger, None).await?;
+        if let Some(msg) = self.turn(id, caller, items, prev).await? {
+            self.say(id, ch, &msg).await?;
+        }
+        Ok(())
+    }
+    async fn run_chat(&self, id: &str, ch: &str, trigger: &str, v: &wire::Message) -> Result<()> {
+        let caller = Caller {
+            channel: ChannelId(ch),
+            user: UserId(&v.author.id),
+            guild: v.guild_id.as_str(),
+        };
         // Skip renewals while the initial typing request is still in flight.
         let path = tokio::sync::Mutex::new(format!("/channels/{ch}/typing"));
         let typing = || async {
             if let Ok(path) = path.try_lock() {
-                let _ = self.discord.api(Method::POST, &path, Value::Null).await;
+                optional(
+                    Log::TypingFailed,
+                    self.discord.api(Method::POST, &path, Value::Null).await,
+                );
             }
         };
         let period = Duration::from_secs(8);
@@ -62,9 +81,9 @@ impl Bot {
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let future = async {
             // Finish typing before any tool or reply can clear the indicator.
-            let (initial, _) = tokio::join!(self.begin(id, ch, trigger, v), typing());
+            let (initial, _) = tokio::join!(self.begin(id, ch, trigger, Some(v)), typing());
             let (items, prev) = initial?;
-            self.turn(id, ch, v, items, prev).await
+            self.turn(id, caller, items, prev).await
         };
         tokio::pin!(future);
         let result = loop {
@@ -75,9 +94,10 @@ impl Bot {
             }
         };
         match result {
-            Ok(msg) => self.say(id, ch, &msg).await,
+            Ok(Some(msg)) => self.say(id, ch, &msg).await,
+            Ok(None) => Ok(()),
             Err(e) => {
-                let _ = self.react(ch, id, "⚠️").await;
+                optional(Log::ReactionFailed, self.react(ch, id, "⚠️").await);
                 Err(e)
             }
         }
@@ -89,7 +109,8 @@ impl Bot {
             let chunk = discord::chunk_message(rest);
             let nonce = nonce(&format!("{id}-{index}"));
             let post=self.once(&format!("reply-{nonce}"),self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),json!({"content":chunk,"allowed_mentions":{"parse":[]},"nonce":nonce,"enforce_nonce":true}))).await?;
-            self.record_message(ch, &post).await?;
+            self.record_message(ch, &serde_json::from_value(post)?)
+                .await?;
             rest = rest[chunk.len()..].trim_start();
             index += 1;
         }
@@ -100,19 +121,20 @@ impl Bot {
         id: &str,
         ch: &str,
         trigger: &str,
-        v: &Value,
+        v: Option<&wire::Message>,
     ) -> Result<(Vec<Value>, Option<String>)> {
         let preparing = std::time::Instant::now();
         // While running, the event's updated timestamp is its claim time.
-        let (saved, queue_ms): (Option<Value>, i64) = sqlx::query_as(
-            "select (select items from samebot.turns where id=$1),
-                    round(1000*extract(epoch from updated-created))::bigint
-             from samebot.events where id=$1",
+        let row = sqlx::query!(
+            r#"select (select items from samebot.turns where id=$1) as "saved?",
+                    round(1000*extract(epoch from updated-created))::bigint as "queue_ms!"
+             from samebot.events where id=$1"#,
+            id
         )
-        .bind(id)
         .fetch_one(&self.db)
         .await?;
-        if let Some(saved) = saved {
+        let queue_ms = row.queue_ms;
+        if let Some(saved) = row.saved {
             return Ok((serde_json::from_value(saved)?, None));
         }
         let (mut items, review, computer) = tokio::try_join!(
@@ -124,13 +146,16 @@ impl Bot {
             items.insert(1,json!({"role":"developer","content":format!("This is the review thread for PR #{pr}. For requested changes, use start_fix with the feedback and issue=null to revise this PR in place. Do not file a new issue. For a question about capabilities explain how to request revisions.")}));
         }
 
-        let age = s(v, "timestamp")
-            .parse::<chrono::DateTime<chrono::Utc>>()
-            .ok()
+        let age = v
+            .and_then(|m| {
+                m.timestamp
+                    .as_deref()?
+                    .parse::<chrono::DateTime<chrono::Utc>>()
+                    .ok()
+            })
             .map(|sent| (chrono::Utc::now() - sent).num_milliseconds());
         log(
-            30,
-            "chat prepared",
+            Log::ChatPrepared,
             json!({"id":id,"age_ms":age,"queue_ms":queue_ms,"prepare_ms":preparing.elapsed().as_millis()}),
         );
         let response = self.submit(id, ch, &mut items, None, computer).await?;
@@ -139,64 +164,82 @@ impl Bot {
     async fn turn(
         &self,
         id: &str,
-        ch: &str,
-        v: &Value,
+        caller: Caller<'_>,
         mut items: Vec<Value>,
         mut prev: Option<String>,
-    ) -> Result<String> {
+    ) -> Result<Option<String>> {
+        let ch = caller.channel.0;
         let used = usize::from(prev.is_some());
         for step in used..=8 {
             let start = items.len();
-            let mut calls = vec![];
-            for item in items
-                .iter()
-                .rev()
-                .take_while(|x| x["role"] != "user" && x["type"] != "function_call_output")
-            {
-                if item["type"] == "function_call" {
-                    calls.push(item.clone())
+            use model::Item;
+            let output = model::turn_items(&items)?;
+            let latest = match model::next_turn(&output)? {
+                model::Turn::Calls(items) => items,
+                model::Turn::Answer(text) => {
+                    return self.answer(ch, id, &output, text).await.map(Some);
                 }
-            }
-            if calls.is_empty()
-                && (prev.is_some() || items.last().is_some_and(|i| i["role"] == "assistant"))
-            {
-                return self.answer(ch, id, &items).await;
-            }
-            for call in calls.iter().rev() {
-                let name = s(call, "name");
-                let action = self.tool(ch, id, v, call);
-                // Reads can run again after a restart. Only external effects need a receipt.
-                let result = match name {
-                    "read_images" | "read_logs" | "search_memory" | "job_status" => action.await,
-                    "start_fix" => self.once(&format!("start-fix-{id}"), action).await,
-                    _ => {
-                        self.once(&format!("{id}-{}", s(call, "call_id")), action)
-                            .await
+                model::Turn::Resume => &[],
+            };
+            let mut silent = false;
+            for item in latest {
+                let Item::FunctionCall {
+                    name,
+                    call_id,
+                    arguments,
+                } = item
+                else {
+                    continue;
+                };
+                let tool = match Tool::decode(name, arguments) {
+                    Ok(tool) => tool,
+                    Err(_) => {
+                        log(Log::ToolFailed, json!({"error":"invalid tool arguments"}));
+                        items.push(json!({"type":"function_call_output","call_id":call_id,"output":"Invalid tool or arguments. Check the tool schema."}));
+                        continue;
                     }
                 };
+                let action = self.tool(caller, id, call_id, &tool);
+                let result = match &tool {
+                    Tool::StaySilent {} => {
+                        ensure!(self.origin == Origin::Scheduled, "unexpected silent turn");
+                        silent = true;
+                        continue;
+                    }
+                    Tool::ReadImages { .. }
+                    | Tool::ReadLogs(_)
+                    | Tool::SearchMemory { .. }
+                    | Tool::JobStatus {}
+                    | Tool::Schedule {
+                        request: Schedule::List | Schedule::Usage,
+                    } => action.await,
+                    Tool::StartFix(_) => self.once(&format!("start-fix-{id}"), action).await,
+                    Tool::GenerateMedia(_)
+                    | Tool::React { .. }
+                    | Tool::Remember { .. }
+                    | Tool::FileIssue { .. }
+                    | Tool::Research { .. }
+                    | Tool::CodingAccount {}
+                    | Tool::Schedule { .. }
+                    | Tool::Scrapbook { .. } => self.once(&format!("{id}-{call_id}"), action).await,
+                };
                 let output = match result {
-                    Ok(value) if name == "read_images" || value.is_string() => value,
+                    Ok(value) if matches!(tool, Tool::ReadImages { .. }) || value.is_string() => {
+                        value
+                    }
                     Ok(value) => Value::String(value.to_string()),
+                    Err(e) if e.is::<store::Unconfirmed>() => return Err(e),
                     Err(e) => {
-                        let reason = if let Some(http) = e.downcast_ref::<reqwest::Error>() {
-                            match http.status() {
-                                Some(status) => format!("HTTP {status}"),
-                                None if http.is_timeout() => "request timed out".into(),
-                                None if http.is_decode() => "invalid response".into(),
-                                None => "connection failed".into(),
-                            }
-                        } else if e.is::<sqlx::Error>() {
-                            "database error".into()
-                        } else if e.is::<serde_json::Error>() {
-                            "invalid JSON".into()
-                        } else {
-                            "could not confirm the result".into()
-                        };
-                        log(40, "tool failed", json!({"tool":name,"error":reason}));
+                        let reason = reason(&e);
+                        log(Log::ToolFailed, json!({"tool":name,"error":reason}));
                         format!("{name}: {reason}").into()
                     }
                 };
-                items.push(json!({"type":"function_call_output","call_id":call["call_id"],"output":output}));
+                items
+                    .push(json!({"type":"function_call_output","call_id":call_id,"output":output}));
+            }
+            if silent {
+                return Ok(None);
             }
             ensure!(step < 8, "turn limit");
             let continuation = prev.as_deref().map(|p| (p, start));
@@ -216,38 +259,38 @@ impl Bot {
         prev: Option<(&str, usize)>,
         computer: Value,
     ) -> Result<String> {
-        let mut tools = crate::tools::definitions(ch == self.home);
-        tools.as_array_mut().unwrap().push(computer);
+        let mut tools = self
+            .tools
+            .definitions(ch == self.home, self.origin == Origin::Scheduled);
+        tools.push(computer);
         let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":tools});
         let r = self
             .response(ch, id, req, prev.map(|(p, start)| (p, &items[start..])))
             .await?;
-        let output = r["output"].as_array().context("missing output")?;
-        if let Some(container) = output
+        let output = r.output;
+        let decoded = output
             .iter()
-            .rev()
-            .find(|v| v["type"] == "code_interpreter_call")
-            .and_then(|v| v["container_id"].as_str())
-        {
-            sqlx::query("insert into samebot.computers(channel,container) values($1,$2) on conflict(channel) do update set container=$2,used=now()")
-                    .bind(ch).bind(container).execute(&self.db).await?;
+            .map(model::Item::deserialize)
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(container) = decoded.iter().rev().find_map(model::Item::container) {
+            sqlx::query!("insert into samebot.computers(channel,container) values($1,$2) on conflict(channel) do update set container=$2,used=now()",ch,container).execute(&self.db).await?;
         }
-        items.extend(output.clone());
-        sqlx::query("insert into samebot.turns values($1,$2) on conflict(id) do update set items=excluded.items").bind(id).bind(json!(items)).execute(&self.db).await?;
-        Ok(s(&r, "id").to_owned())
+        items.extend(output);
+        sqlx::query!("insert into samebot.turns values($1,$2) on conflict(id) do update set items=excluded.items",id,json!(items)).execute(&self.db).await?;
+        Ok(r.id)
     }
 }
 
-fn direct(v: &Value, bot: &str) -> bool {
-    let text = s(v, "content");
-    s(v, "guild_id").is_empty()
+fn direct(v: &wire::Message, bot: &str) -> bool {
+    let text = v.content.as_str();
+    v.guild_id.is_empty()
         || text.to_lowercase().contains("samebot")
         || text.contains(&format!("<@{bot}>"))
         || text.contains(&format!("<@!{bot}>"))
-        || v["mentions"]
-            .as_array()
-            .is_some_and(|ms| ms.iter().any(|m| m["id"] == bot))
-        || v["referenced_message"]["author"]["id"] == bot
+        || v.mentions.iter().any(|m| m.id == bot)
+        || v.referenced_message
+            .as_ref()
+            .is_some_and(|m| m.author.id == bot)
 }
 fn normalize_ascii(text: &str) -> String {
     let normalized = text.replace("\r\n", "\n");
@@ -281,7 +324,7 @@ impl Bot {
                     {"role":"user","content":format!("Recent conversation context:\n{context}")},
                     {"role":"user","content":user}
                 ],"max_output_tokens":1200});
-                let result=model::text(&self.response(ch,id,request,None).await?);
+                let result=model::text(&self.response(ch,id,request,None).await?.output)?;
                 let mut post=json!({"allowed_mentions":{"parse":[],"replied_user":false},"content":result.trim()});
                 if trigger=="usa" {
                     post["content"]=json!(format!("```\n{}\n```",normalize_ascii(&result)));
@@ -299,13 +342,16 @@ fn direct_triggers() {
         json!({}),
         json!({"guild_id":"1","content":"SameBot?"}),
         json!({"guild_id":"1","content":"samebot"}),
-        json!({"guild_id":"1","mentions":[{"id":"9"}]}),
+        json!({"guild_id":"1","mentions":[{"id":"9","username":"bot"}]}),
         json!({"guild_id":"1","content":"<@!9>"}),
-        json!({"guild_id":"1","referenced_message":{"author":{"id":"9"}}}),
+        json!({"guild_id":"1","referenced_message":{"id":"4","channel_id":"2","content":"","author":{"id":"9","username":"bot"}}}),
     ] {
-        assert!(direct(&v, "9"));
+        assert!(direct(&input::tests::fixture(v), "9"));
     }
-    assert!(!direct(&json!({"guild_id":"1","content":"anyone?"}), "9"));
+    assert!(!direct(
+        &input::tests::fixture(json!({"guild_id":"1","content":"anyone?"})),
+        "9"
+    ));
 }
 #[test]
 fn preserve_and_unwrap_cowboys() {

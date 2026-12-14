@@ -1,4 +1,24 @@
 use super::*;
+#[derive(Deserialize)]
+struct Response {
+    answers: Answers,
+}
+#[derive(Deserialize, Default)]
+pub struct Answers {
+    should_respond: Option<Score>,
+    has_substance: Option<Score>,
+    should_react: Option<Score>,
+    pub key_message: Option<Selection>,
+}
+#[derive(Deserialize)]
+struct Score {
+    noul: f64,
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Selection {
+    Choice { choice: String, confidence: f64 },
+}
 // Rows arrive newest first. A speaker may split one turn into several Discord
 // messages, but another person's reply starts a different conversation.
 type RecentMessage = (String, String, f64);
@@ -89,18 +109,19 @@ pub fn format_context(rows: Vec<(String, String, String, i64)>) -> String {
 
 impl Bot {
     pub async fn recent_context(&self, ch: &str, daily: bool) -> Result<(usize, String)> {
-        let rows = sqlx::query_as(
-            "select id,author,body,round(extract(epoch from now()-created))::bigint
+        let rows = sqlx::query!(
+            r#"select id,author,body,round(extract(epoch from now()-created))::bigint as "age!"
              from samebot.chat where channel=$1 and (not $2 or created>=now()-interval '24 hours')
-             order by created desc,seq desc limit 50",
+             order by created desc,seq desc limit 50"#,
+            ch,
+            daily
         )
-        .bind(ch)
-        .bind(daily)
+        .map(|r| (r.id, r.author, r.body, r.age))
         .fetch_all(&self.db)
         .await?;
         Ok((rows.len(), format_context(rows)))
     }
-    pub async fn decisions(&self, key: &str, request: Value) -> Value {
+    pub async fn decisions(&self, key: &str, request: Value) -> Answers {
         let url = if self.test {
             format!("{}/decisions", env_or("FAKECORD_URL", ""))
         } else {
@@ -115,48 +136,42 @@ impl Bot {
                 .send()
                 .await?
                 .error_for_status()?
-                .json::<Value>()
+                .json::<Response>()
                 .await
         }
         .await;
         match result {
-            Ok(v) => v["answers"].clone(),
+            Ok(v) => v.answers,
             Err(e) => {
-                log(40, "decision failed", json!({"error":e.to_string()}));
-                Value::Null
+                log(Log::DecisionFailed, json!({"error":e.to_string()}));
+                Answers::default()
             }
         }
     }
-    pub async fn participate(&self, id: &str, ch: &str, v: &Value) -> Result<bool> {
+    pub async fn participate(&self, id: &str, ch: &str, v: &wire::Message) -> Result<bool> {
         let Ok(key) = required("OPENROUTER_API_KEY") else {
             return Ok(false);
         };
-        let author = input::display(&v["author"]);
-        let text = s(v, "content");
-        let recent: Vec<RecentMessage> = sqlx::query_as(
-            "select author, left(body,1800), extract(epoch from now()-created)::float8
-             from samebot.chat where channel=$1 and id<>$2 and not (author='samebot' and body='(silent)') order by created desc,seq desc limit 15",
-        )
-        .bind(ch)
-        .bind(id)
+        let author = v.author.display();
+        let text = v.content.as_str();
+        let recent: Vec<RecentMessage> = sqlx::query!(r#"select author, left(body,1800) as "body!", extract(epoch from now()-created)::float8 as "age!"
+             from samebot.chat where channel=$1 and id<>$2 and not (author='samebot' and body='(silent)') order by created desc,seq desc limit 15"#,ch,id).map(|r|(r.author,r.body,r.age))
         .fetch_all(&self.db)
         .await?;
         // Replies to samebot already bypass Jev. A reply directed at someone
         // else is not an invitation to join, even if the score is high.
-        let eligible = v["message_reference"].is_null()
-            && v["referenced_message"].is_null()
+        let eligible = v.message_reference.is_none()
+            && v.referenced_message.is_none()
             && follow_up(&recent, author, text);
         if eligible {
             let answers = self
                 .decisions(&key, decision_request(&recent, author, text, true))
                 .await;
-            let respond = answers["should_respond"]["noul"]
-                .as_f64()
-                .is_some_and(|score| score >= FOLLOW_UP_THRESHOLD);
+            let score = answers.should_respond.map(|s| s.noul);
+            let respond = score.is_some_and(|score| score >= FOLLOW_UP_THRESHOLD);
             log(
-                30,
-                "follow-up decision",
-                json!({"id":id, "score":answers["should_respond"]["noul"], "respond":respond}),
+                Log::FollowUpDecision,
+                json!({"id":id, "score":score, "respond":respond}),
             );
             if respond {
                 return Ok(true);
@@ -176,16 +191,14 @@ impl Bot {
                 "questions":{"has_substance":{"type":"noul","instructions":"Does this chat message have real substance?",
                     "criteria":{"true":"It expresses an idea, opinion, or statement.","false":"It's trivial filler like 'hi', 'lol', or 'ok'."}}}
             })).await;
-            if answers["has_substance"]["noul"]
-                .as_f64()
-                .unwrap_or_default()
-                >= 0.5
-            {
+            if answers.has_substance.is_some_and(|s| s.noul >= 0.5) {
                 let prompt = format!(
                     "Original message:\n{text}\n\nConvert this message to a Confucian-style aphorism:"
                 );
-                if let Ok(mut saying) = self.simple(ch, id, APHORISM, &prompt).await
-                    && !saying.is_empty()
+                if let Some(mut saying) = optional(
+                    Log::SpecialResponseFailed,
+                    self.simple(ch, id, APHORISM, &prompt).await,
+                ) && !saying.is_empty()
                 {
                     if caps {
                         saying = saying.to_uppercase()
@@ -206,7 +219,7 @@ impl Bot {
                 "questions":{"should_react":{"type":"noul","instructions":"Would an emoji reaction from samebot on the latest message feel fun and natural?",
                     "criteria":{"true":"The message is funny, notable, or emotionally expressive.","false":"The message is routine or logistical."}}}
             })).await;
-            if answers["should_react"]["noul"].as_f64().unwrap_or_default() >= 0.6 {
+            if answers.should_react.is_some_and(|s| s.noul >= 0.6) {
                 self.auto_react(ch, id, latest).await?;
             }
         }
@@ -214,7 +227,7 @@ impl Bot {
     }
     async fn auto_react(&self, ch: &str, id: &str, latest: &str) -> Result<()> {
         let (_, context) = self.recent_context(ch, false).await?;
-        let names = self.emoji_names().await.unwrap_or_default();
+        let names = optional(Log::EmojiLookupFailed, self.emoji_names().await).unwrap_or_default();
         let list = if names.is_empty() {
             "none".into()
         } else {
@@ -233,26 +246,21 @@ For custom emoji, use just the name (e.g. "happy_cat"). For Unicode emoji, use t
         let user = format!(
             "Conversation context:\n{context}\n\nMost recent message to react to:\n{latest}"
         );
-        let result=self.structured(ch,id,&system,&user,&[],json!({
-            "type":"object","additionalProperties":false,"required":["emojis"],
-            "properties":{"emojis":{"type":"array","items":{"type":"string"},"description":"Emoji names (for custom) or Unicode emoji characters"}}
-        })).await?;
-        for emoji in result["emojis"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .take(3)
-        {
+        #[derive(schemars::JsonSchema, serde::Deserialize)]
+        struct Reactions {
+            emojis: Vec<String>,
+        }
+        let result: Reactions = self.structured(ch, id, &system, &user, &[]).await?;
+        for emoji in result.emojis.iter().take(3) {
             if self.react(ch, id, emoji).await.is_err() {
-                log(40, "could not react", json!({"id":id}))
+                log(Log::ReactionFailed, json!({"id":id}))
             }
         }
         Ok(())
     }
     pub async fn simple(&self, ch: &str, lane: &str, prompt: &str, text: &str) -> Result<String> {
         let r=self.response(ch,lane,json!({"instructions":prompt,"input":[{"role":"user","content":text}],"max_output_tokens":1200}),None).await?;
-        Ok(model::text(&r))
+        model::text(&r.output)
     }
 }
 

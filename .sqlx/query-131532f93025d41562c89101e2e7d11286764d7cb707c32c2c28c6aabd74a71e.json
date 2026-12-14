@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select exists(select 1 from samebot.jobs where thread=$1 and requester=$2\n             and pr is not null and branch is not null and status not in ('merged','superseded')) as \"value!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "131532f93025d41562c89101e2e7d11286764d7cb707c32c2c28c6aabd74a71e"
+}

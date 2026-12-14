@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.link_tickets(digest,actor,phase,request) values($1,$2,$3,$4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "61a8322c8ceb954759c3130dae1dce1d53236fe4eec70a7d4f2c22ac0baf6fd5"
+}

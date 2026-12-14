@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select exists(select from samebot.jobs where thread=$1\n            and thread<>channel and branch is not null and status in ('queued','starting','running','publishing')) as \"value!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "53cd30bd4c6c963efcf985850e2d9f3ef3f70e78ee0d5118bf75912b36441538"
+}

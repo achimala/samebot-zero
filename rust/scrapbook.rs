@@ -1,5 +1,4 @@
 use super::*;
-use sqlx::{FromRow, Row};
 
 // A restart alone must never trigger a conversation starter. Only activity
 // from a person in the main channel arms the 90-minute timer.
@@ -25,17 +24,7 @@ impl Activity {
     }
 }
 
-pub fn tool() -> Value {
-    json!({
-        "type":"function", "name":"scrapbook", "strict":true,
-        "description":"The scrapbook of memorable quotes from the chat. action 'random' posts a random quote; 'search' posts quotes matching query; 'context' posts the conversation around the quote in query; 'delete' removes the quote in query. Results post to the channel.",
-        "parameters":{"type":"object","additionalProperties":false,"required":["action","query"],"properties":{
-            "action":{"type":"string","enum":["random","search","context","delete"]},
-            "query":{"type":["string","null"],"description":"Search text, or the exact quote for context/delete."}
-        }}
-    })
-}
-
+use contract::ScrapAction;
 struct Message {
     id: String,
     author: String,
@@ -87,20 +76,15 @@ Skip surrealism by default. Prefer concrete, readable images. Literal or stylize
 
 Keep the prompt concise (under 80 words). Describe what the image shows, not the conversation."#;
 
+#[derive(Deserialize)]
+struct Line {
+    author: String,
+    content: String,
+}
 struct Memory {
     key_message: String,
     author: String,
-    context: Value,
-}
-
-impl<'r> FromRow<'r, sqlx::postgres::PgRow> for Memory {
-    fn from_row(r: &'r sqlx::postgres::PgRow) -> sqlx::Result<Self> {
-        Ok(Self {
-            key_message: r.try_get("key_message")?,
-            author: r.try_get("author")?,
-            context: r.try_get("context")?,
-        })
-    }
+    context: sqlx::types::Json<Vec<Line>>,
 }
 
 impl Memory {
@@ -110,10 +94,8 @@ impl Memory {
 
     fn context_text(&self) -> String {
         self.context
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|m| format!("<{}> {}", s(m, "author"), s(m, "content")))
+            .iter()
+            .map(|m| format!("<{}> {}", m.author, m.content))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -129,13 +111,14 @@ impl Memory {
 }
 
 impl Bot {
-    pub async fn scrapbook_activity(&self, ch: &str, id: &str, v: &Value) -> Result<()> {
+    pub async fn scrapbook_activity(&self, ch: &str, id: &str, v: &wire::Message) -> Result<()> {
         if ch == self.home && input::regular(v) && self.scrapbook_state.lock().unwrap().message(id)
         {
             // Keep the detection request off the critical path of the triggering turn.
-            self.ingest(
-                "SCHEDULE",
-                json!({"id":format!("detect-{id}"),"channel_id":ch,"task":"detect","last":id}),
+            self.schedule_task(
+                format!("detect-{id}"),
+                ch,
+                schedule::Task::Detect { last: id.into() },
             )
             .await?;
         }
@@ -145,21 +128,21 @@ impl Bot {
         let Ok(key) = required("OPENROUTER_API_KEY") else {
             return Ok(());
         };
-        let messages: Vec<Message>=sqlx::query(
-            "select * from (select seq,id,author,body,(extract(epoch from created)*1000)::bigint as stamp
+        let messages: Vec<Message>=sqlx::query!(r#"select id,author,body,stamp as "stamp!" from (select seq,id,author,body,(extract(epoch from created)*1000)::bigint as stamp
             from samebot.chat where channel=$1 and seq <= (select seq from samebot.chat where id=$2)
-            order by created desc,seq desc limit 50) recent where author<>'samebot' order by stamp,seq"
-        ).bind(&self.home).bind(id).fetch_all(&self.db).await?.into_iter()
-            .map(|row|Message{id:row.get("id"),author:row.get("author"),content:row.get("body"),timestamp:row.get("stamp")}).collect();
+            order by created desc,seq desc limit 50) recent where author<>'samebot' order by stamp,seq"#,&self.home,id).fetch_all(&self.db).await?.into_iter()
+            .map(|row|Message{id:row.id,author:row.author,content:row.body,timestamp:row.stamp}).collect();
         if messages.len() < 3 {
             return Ok(());
         }
         let result = self.decisions(&key, detection(&messages)).await;
-        let answer = &result["key_message"];
-        if answer["type"] != "choice" || answer["confidence"].as_f64().unwrap_or_default() < 0.7 {
+        let Some(decisions::Selection::Choice { choice, confidence }) = result.key_message else {
+            return Ok(());
+        };
+        if confidence < 0.7 {
             return Ok(());
         }
-        let Some(i) = messages.iter().position(|m| m.id == s(answer, "choice")) else {
+        let Some(i) = messages.iter().position(|m| m.id == choice) else {
             return Ok(());
         };
         let m = &messages[i];
@@ -173,10 +156,8 @@ impl Bot {
         {
             return Ok(());
         }
-        let saved=sqlx::query(
-            "insert into public.scrapbook_memories(key_message,author,context)
-            select $1,$2,$3 where not exists(select 1 from public.scrapbook_memories where key_message=$1)"
-        ).bind(&m.content).bind(&m.author).bind(context_window(&messages,i)).execute(&self.db).await?;
+        let saved=sqlx::query!("insert into public.scrapbook_memories(key_message,author,context)
+            select $1,$2,$3 where not exists(select 1 from public.scrapbook_memories where key_message=$1)",&m.content,&m.author,context_window(&messages,i)).execute(&self.db).await?;
         if saved.rows_affected() > 0 {
             self.scrapbook_state.lock().unwrap().last_saved = Some(m.timestamp);
         }
@@ -189,19 +170,22 @@ impl Bot {
         m: &Memory,
         quality: bool,
     ) -> Result<(String, &'static str, Vec<u8>)> {
-        let idea=self.structured(&self.home,id,IMAGE_SYSTEM,&m.prompt(),&[],json!({
-            "type":"object","additionalProperties":false,"required":["prompt"],
-            "properties":{"prompt":{"type":"string","description":"The image generation prompt"}}
-        })).await?;
-        let prompt = s(&idea, "prompt").trim();
+        #[derive(schemars::JsonSchema, serde::Deserialize)]
+        struct Illustration {
+            prompt: String,
+        }
+        let idea: Illustration = self
+            .structured(&self.home, id, IMAGE_SYSTEM, &m.prompt(), &[])
+            .await?;
+        let prompt = idea.prompt.trim();
         ensure!(!prompt.is_empty(), "missing illustration prompt");
-        let (ext, bytes) = self.still(prompt, "16:9", quality).await?;
+        let (ext, bytes) = self.still(prompt, contract::Aspect::Wide, quality).await?;
         Ok((prompt.to_owned(), ext, bytes))
     }
 
     async fn random_memory(&self) -> Result<Option<Memory>> {
         Ok(
-            sqlx::query_as("select * from public.scrapbook_memories order by random() limit 1")
+            sqlx::query_as!(Memory,"select key_message,author,context as \"context!: _\" from public.scrapbook_memories order by random() limit 1")
                 .fetch_optional(&self.db)
                 .await?,
         )
@@ -242,6 +226,9 @@ impl Bot {
             }))
             .await;
         for (key, m, picture) in pictures {
+            if idle && automation::quiet(self.clock()) {
+                return Ok(());
+            }
             let quote = m.quote();
             if idle || picture.is_err() {
                 self.say(&key, &self.home, &quote).await?;
@@ -270,17 +257,23 @@ impl Bot {
                         .await?;
                     self.record_media(&self.home, &message).await;
                 }
-                Err(_) => log(40, "scrapbook illustration unavailable", json!({})),
+                Err(_) => log(Log::ScrapbookIllustrationUnavailable, json!({})),
             }
         }
         Ok(())
     }
 
-    pub async fn scrapbook(&self, ch: &str, id: &str, args: &Value) -> Result<Value> {
+    pub async fn scrapbook(
+        &self,
+        ch: &str,
+        id: &str,
+        action: &ScrapAction,
+        query: Option<&str>,
+    ) -> Result<Value> {
         ensure!(ch == self.home, "scrapbook requires the main channel");
-        let query = s(args, "query");
-        let output = match s(args, "action") {
-            "random" => {
+        let query = query.unwrap_or("");
+        let output = match action {
+            ScrapAction::Random => {
                 let Some(m) = self.random_memory().await? else {
                     return Ok(json!("the scrapbook is empty"));
                 };
@@ -288,13 +281,11 @@ impl Bot {
                     .await?;
                 format!("posted: \"{}\" by {}", m.key_message, m.author)
             }
-            "search" => {
-                let results:Vec<Memory>=sqlx::query_as(
-                    "with terms as (select replace(plainto_tsquery('english',$1)::text,' & ',' | ')::tsquery q)
-                    select m.* from public.scrapbook_memories m,terms
+            ScrapAction::Search => {
+                let results:Vec<Memory>=sqlx::query_as!(Memory,"with terms as (select replace(plainto_tsquery('english',$1)::text,' & ',' | ')::tsquery q)
+                    select key_message,author,context as \"context!: _\" from public.scrapbook_memories m,terms
                     where to_tsvector('english',key_message) @@ q
-                    order by ts_rank(to_tsvector('english',key_message),q) desc limit 5"
-                ).bind(query).fetch_all(&self.db).await?;
+                    order by ts_rank(to_tsvector('english',key_message),q) desc limit 5",query).fetch_all(&self.db).await?;
                 if results.is_empty() {
                     return Ok(json!("no matching quotes"));
                 }
@@ -305,21 +296,17 @@ impl Bot {
                     .collect::<Vec<_>>();
                 format!("posted {}: {}", posted.len(), posted.join("; "))
             }
-            "context" | "delete" => {
+            ScrapAction::Context | ScrapAction::Delete => {
                 ensure!(!query.is_empty(), "missing quote");
-                let sql = if args["action"] == "delete" {
-                    "delete from public.scrapbook_memories where id=(select id from public.scrapbook_memories where key_message=$1 limit 1) returning *"
+                let memory = if matches!(action, ScrapAction::Delete) {
+                    sqlx::query_as!(Memory,"delete from public.scrapbook_memories where id=(select id from public.scrapbook_memories where key_message=$1 limit 1) returning key_message,author,context as \"context!: _\"",query).fetch_optional(&self.db).await?
                 } else {
-                    "select * from public.scrapbook_memories where key_message=$1 limit 1"
+                    sqlx::query_as!(Memory,"select key_message,author,context as \"context!: _\" from public.scrapbook_memories where key_message=$1 limit 1",query).fetch_optional(&self.db).await?
                 };
-                let Some(m): Option<Memory> = sqlx::query_as(sql)
-                    .bind(query)
-                    .fetch_optional(&self.db)
-                    .await?
-                else {
+                let Some(m) = memory else {
                     return Ok(json!("couldn't find that quote"));
                 };
-                if args["action"] == "context" {
+                if matches!(action, ScrapAction::Context) {
                     self.say(
                         id,
                         ch,
@@ -335,7 +322,6 @@ impl Bot {
                     "deleted it".into()
                 }
             }
-            _ => anyhow::bail!("unknown scrapbook action"),
         };
         Ok(json!(output))
     }

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.jobs set status='queued',session=null,run_id=null,\n            task=$3,branch='samebot/'||id,updated=now() where thread=$1 and pr=$2\n            and status in ('review','feedback','blocked','failed') and branch is not null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c7a4b3d24dcc9f8913e2da7cafc8843fca7330f20afb3cde193d1818bfcf8d26"
+}

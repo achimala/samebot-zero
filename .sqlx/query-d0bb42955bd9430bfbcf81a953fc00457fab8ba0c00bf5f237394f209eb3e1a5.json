@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.coding_accounts(actor,provider,credential,job_limit,monthly_limit)\n             values($1,'claude',$2,$3,$4) on conflict(actor,provider) do update set\n             credential=excluded.credential,version=excluded.version,\n             job_limit=excluded.job_limit,monthly_limit=excluded.monthly_limit",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d0bb42955bd9430bfbcf81a953fc00457fab8ba0c00bf5f237394f209eb3e1a5"
+}

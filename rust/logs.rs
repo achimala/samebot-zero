@@ -7,86 +7,201 @@ const WORKER: &str = "srv-d4gk1v95pdvs738l9160";
 const ACCOUNTS: &str = "srv-dceaht59el5s73a2crb0";
 const OWNER: &str = "tea-d4gjus95pdvs738l6vv0";
 
-pub fn tool() -> Value {
-    json!({"type":"function","name":"read_logs","strict":true,
-        "description":"Read samebot's prod logs from Render (newest window first, returned oldest first), or with kind 'events' its recent deploys, crashes and restarts. Use kind accounts for Claude setup failures. Only filtered diagnostics are visible.",
-        "parameters":{"type":"object","additionalProperties":false,
-            "required":["kind","minutes","start","end","level","query","limit"],
-            "properties":{
-                "kind":{"type":"string","enum":["logs","events","accounts"]},
-                "minutes":{"type":["integer","null"],"description":"How far back from end (or now) to look. Default 60."},
-                "start":{"type":["string","null"],"description":"ISO 8601 start of the window, instead of minutes."},
-                "end":{"type":["string","null"],"description":"ISO 8601 end of the window. Default now."},
-                "level":{"type":"string","enum":["all","warn","error"],"description":"warn means warnings and errors."},
-                "query":{"type":["string","null"],"description":"Only lines containing this text."},
-                "limit":{"type":["integer","null"],"description":"At most this many lines (max 100)."}
+use contract::{Level, LogKind, Logs};
+
+// Same vocabulary for the worker and the public log filter. Unknown messages
+// may contain private data and fail deserialization.
+macro_rules! messages {
+    ($($event:ident = $level:literal, $msg:literal;)+) => {
+        #[derive(Deserialize,PartialEq,Copy,Clone)]
+        pub enum Log { $(#[serde(rename = $msg)] $event,)+ }
+        impl Log {
+            fn fields(self) -> (u8, &'static str) {
+                match self { $(Self::$event => ($level, $msg),)+ }
             }
         }
-    })
+    };
+}
+messages! {
+    AccountSetupFailed = 40, "account setup failed";
+    AnnounceDeployFailed = 40, "could not announce deployment";
+    BackfillFailed = 40, "backfill failed";
+    BuildSuccessful = 30, "==> Build successful";
+    ChannelLookupFailed = 40, "channel lookup failed";
+    ChatPrepared = 30, "chat prepared";
+    ClaudeCleanupFailed = 40, "Claude cleanup failed";
+    Connected = 30, "Connected to Discord";
+    DecisionFailed = 40, "decision failed";
+    EmbeddingFailed = 40, "embedding failed";
+    EmojiGuildRegistrationFailed = 40, "emoji guild registration failed";
+    EmojiLookupFailed = 40, "emoji lookup failed";
+    EmojiNotificationFailed = 40, "emoji notification failed";
+    EmojiSaveFailed = 40, "emoji save failed";
+    EventCompletionFailed = 50, "event completion failed";
+    EventFailed = 50, "event failed";
+    EventIngestFailed = 50, "event ingest failed";
+    FailedToSendMessage = 40, "Failed to send message";
+    FollowUpDecision = 30, "follow-up decision";
+    GatewayError = 40, "gateway error";
+    ImageHistoryFailed = 40, "image history failed";
+    InteractionReplyFailed = 40, "interaction reply failed";
+    JobFailed = 50, "job failed";
+    JobNotificationFailed = 40, "job notification failed";
+    JobQueueUnavailable = 50, "job queue unavailable";
+    JobStateWriteFailed = 40, "job state write failed";
+    LeaseClaimFailed = 40, "lease claim failed, retrying";
+    LeaseClaimTimedOut = 40, "lease claim timed out, retrying";
+    LeaseRenewalFailed = 40, "lease renewal failed, retrying";
+    MediaGenerationFailed = 40, "media generation failed";
+    MediaPlaceholderFailed = 40, "media placeholder failed";
+    MemoryConsolidationFailed = 40, "memory consolidation failed";
+    MemoryLookupFailed = 40, "memory lookup failed";
+    ModelRequestRejected = 40, "model request rejected";
+    ModelUsage = 30, "model usage";
+    OpaqueEmoji = 40, "Emoji came back without transparency";
+    PollFailed = 40, "poll failed";
+    PrDescriptionUpdateFailed = 40, "PR description update failed";
+    QueueClaimFailed = 50, "queue claim failed";
+    QueueRecoveryFailed = 50, "queue recovery failed";
+    QueueStopped = 50, "queue stopped";
+    ReactionCleanupFailed = 40, "reaction cleanup failed";
+    ReactionFailed = 40, "could not react";
+    ReadDeploymentsFailed = 40, "could not read pending deployments";
+    ReferenceLookupFailed = 40, "reference lookup failed";
+    ReplyLookupFailed = 40, "reply lookup failed";
+    RetiringReviewControlsFailed = 40, "retiring review controls failed";
+    ScheduleFailed = 40, "schedule failed";
+    ScrapbookDetectionFailed = 40, "scrapbook detection failed";
+    ScrapbookIllustrationUnavailable = 40, "scrapbook illustration unavailable";
+    SocketReplay = 40, "lost socket, replaying full request over HTTP";
+    SocketReset = 40, "socket reset";
+    SpecialResponseFailed = 40, "special response failed";
+    StartupFailed = 40, "startup backfill or greeting failed";
+    ThreadCreationFailed = 40, "thread creation failed";
+    ThreadHistoryFailed = 40, "thread history failed";
+    ToolFailed = 40, "tool failed";
+    TypingFailed = 40, "typing failed";
+    WaitingForDiscordLease = 30, "waiting for Discord lease";
 }
 
-// These are literal event names emitted by the application. Other log sources
-// (including old releases, build scripts and arbitrary upstream errors) may
-// contain user data. Never pass them through, even under an innocuous key.
-fn diagnostic(row: &Value) -> Option<Value> {
-    let record: Value = match s(row, "message") {
-        "==> Build successful" => json!({"msg":"==> Build successful"}),
-        raw => serde_json::from_str(raw).ok()?,
-    };
-    let msg = s(&record, "msg");
-    if msg == "account setup failed" {
-        let failure: accounts::Failure = serde_json::from_value(record["reason"].clone()).ok()?;
-        return Some(
-            json!({"time":row["timestamp"],"msg":msg,"level":40,"error":failure.message()}),
-        );
+// Best-effort work must leave a diagnostic without copying URLs, credentials or provider text.
+pub fn optional<T, E: Into<anyhow::Error>>(msg: Log, result: Result<T, E>) -> Option<T> {
+    result
+        .map_err(|e| {
+            let e = e.into();
+            log(msg, json!({"error":reason(&e)}));
+        })
+        .ok()
+}
+pub fn reason(e: &anyhow::Error) -> String {
+    if e.is::<tokio::time::error::Elapsed>() {
+        return "timed out".into();
     }
-    if !matches!(
-        msg,
-        "Connected to Discord"
-            | "==> Build successful"
-            | "Failed to send message"
-            | "emoji guild registration failed"
-            | "event ingest failed"
-            | "event failed"
-            | "gateway error"
-            | "queue stopped"
-            | "backfill failed"
-            | "scrapbook detection failed"
-            | "special response failed"
-            | "tool failed"
-            | "scrapbook illustration unavailable"
-            | "reference lookup failed"
-            | "image history failed"
-            | "schedule failed"
-            | "decision failed"
-            | "follow-up decision"
-            | "could not react"
-            | "socket reset"
-            | "lost socket, replaying full request over HTTP"
-            | "model usage"
-            | "model request rejected"
-            | "poll failed"
-            | "job failed"
-            | "job queue unavailable"
-            | "PR description update failed"
-            | "could not read pending deployments"
-            | "could not announce deployment"
-            | "Emoji came back without transparency"
-    ) {
-        return None;
+    if let Some(http) = e.downcast_ref::<reqwest::Error>() {
+        match http.status() {
+            Some(status) => format!("HTTP {status}"),
+            None if http.is_timeout() => "request timed out".into(),
+            None if http.is_decode() => "invalid response".into(),
+            None => "connection failed".into(),
+        }
+    } else if e.is::<sqlx::Error>() {
+        "database error".into()
+    } else if e.is::<serde_json::Error>() {
+        "invalid JSON".into()
+    } else {
+        "could not confirm the result".into()
     }
-    let error = record["error"]
-        .as_str()
-        .unwrap_or_else(|| s(&record["err"], "message"));
+}
+pub fn log(event: Log, fields: Value) {
+    let (level, msg) = event.fields();
+    let mut data = fields;
+    data["level"] = json!(level);
+    data["msg"] = json!(msg);
+    println!("{data}");
+}
+
+#[derive(Deserialize)]
+struct LogPage {
+    logs: Vec<Row>,
+    #[serde(rename = "hasMore", default)]
+    has_more: bool,
+}
+#[derive(Deserialize)]
+struct Row {
+    timestamp: String,
+    message: String,
+}
+#[derive(Deserialize)]
+struct Record {
+    msg: Log,
+    level: Option<u64>,
+    error: Option<String>,
+    err: Option<Detail>,
+    code: Option<String>,
+    param: Option<String>,
+    reason: Option<accounts::Failure>,
+}
+#[derive(Deserialize)]
+struct Detail {
+    message: Option<String>,
+}
+#[derive(serde::Serialize)]
+struct Diagnostic<'a> {
+    time: &'a str,
+    msg: String,
+    level: u64,
+    error: Option<String>,
+}
+fn diagnostic(row: &Row) -> Option<Diagnostic<'_>> {
+    let time = &row.timestamp;
+    if row.message == "==> Build successful" {
+        return Some(Diagnostic {
+            time,
+            msg: row.message.clone(),
+            level: 30,
+            error: None,
+        });
+    }
+    let record: Record = serde_json::from_str(&row.message).ok()?;
+    let (level, msg) = record.msg.fields();
+    if record.msg == Log::AccountSetupFailed {
+        return Some(Diagnostic {
+            time,
+            msg: msg.into(),
+            level: 40,
+            error: Some(record.reason?.message().into()),
+        });
+    }
+    let error = record
+        .error
+        .as_deref()
+        .or_else(|| record.err.as_ref()?.message.as_deref())
+        .unwrap_or_default();
     let reason = match error {
-        _ if msg == "model request rejected" && record["code"] == "unsupported_parameter" => {
-            let param = model::parameter(s(&record, "param")).unwrap_or("unknown");
+        _ if record.msg == Log::ModelRequestRejected
+            && record.code.as_deref() == Some("unsupported_parameter") =>
+        {
+            let param = record
+                .param
+                .as_deref()
+                .and_then(model::parameter)
+                .unwrap_or("unknown");
             Some(format!("unsupported_parameter {param}"))
         }
         "" => None,
         "Missing Access"
         | "Discord rate limited"
         | "monthly model limit reached"
+        | "monthly automation limit reached"
+        | "invalid tool arguments"
+        | "action outcome unknown, check before retrying"
+        | "database error"
+        | "invalid response"
+        | "invalid JSON"
+        | "connection failed"
+        | "Gemini generation failed"
+        | "missing final answer"
+        | "empty final answer"
         | "unroutable terminal event"
         | "lost Discord lease" => Some(error.to_owned()),
         _ if error.contains("EMAXCONNSESSION") => Some("EMAXCONNSESSION".into()),
@@ -97,28 +212,31 @@ fn diagnostic(row: &Value) -> Option<Value> {
             .find(|code| (400..600).contains(code))
             .map(|code| format!("status {code}")),
     };
-    Some(
-        json!({"time":row["timestamp"],"msg":msg,"level":record["level"].as_u64().unwrap_or(30),"error":reason}),
-    )
+    Some(Diagnostic {
+        time,
+        msg: msg.into(),
+        level: record.level.unwrap_or(level.into()),
+        error: reason,
+    })
 }
 
-fn time(arg: &Value, default: DateTime<Utc>) -> Result<DateTime<Utc>> {
-    match arg.as_str() {
+fn time(arg: Option<&str>, default: DateTime<Utc>) -> Result<DateTime<Utc>> {
+    match arg {
         None | Some("") => Ok(default),
         Some(t) => Ok(t.parse()?),
     }
 }
-fn format_line(row: &Value) -> String {
-    let level = match row["level"].as_u64() {
-        Some(10) => "TRACE",
-        Some(20) => "DEBUG",
-        Some(40) => "WARN",
-        Some(50) => "ERROR",
-        Some(60) => "FATAL",
+fn format_line(row: &Diagnostic) -> String {
+    let level = match row.level {
+        10 => "TRACE",
+        20 => "DEBUG",
+        40 => "WARN",
+        50 => "ERROR",
+        60 => "FATAL",
         _ => "INFO",
     };
-    let mut line = format!("{} {level} {}", s(row, "time"), s(row, "msg"));
-    if let Some(error) = row["error"].as_str() {
+    let mut line = format!("{} {level} {}", row.time, row.msg);
+    if let Some(error) = row.error.as_deref() {
         line.push_str(" — ");
         line.push_str(error)
     }
@@ -126,7 +244,11 @@ fn format_line(row: &Value) -> String {
 }
 
 impl Bot {
-    async fn render_data(&self, kind: &str, params: &[(&str, &str)]) -> Result<Value> {
+    async fn render_data<T: serde::de::DeserializeOwned>(
+        &self,
+        kind: LogKind,
+        params: &[(&str, &str)],
+    ) -> Result<T> {
         let (base, key) = if self.test {
             (
                 format!("{}/render/v1", required("FAKECORD_URL")?),
@@ -138,7 +260,7 @@ impl Bot {
                 required("RENDER_API_KEY")?,
             )
         };
-        let events = kind == "events";
+        let events = kind == LogKind::Events;
         let path = if events {
             format!("services/{WORKER}/events")
         } else {
@@ -155,7 +277,11 @@ impl Bot {
                 ("ownerId", OWNER),
                 (
                     "resource",
-                    if kind == "accounts" { ACCOUNTS } else { WORKER },
+                    if kind == LogKind::Accounts {
+                        ACCOUNTS
+                    } else {
+                        WORKER
+                    },
                 ),
             ])
         }
@@ -169,40 +295,53 @@ impl Bot {
     }
 
     pub async fn logs(&self) -> Result<Value> {
-        let body = self.render_data("logs", &[("limit", "100")]).await?;
-        Ok(Value::Array(
-            body["logs"]
-                .as_array()
-                .context("invalid Render response")?
-                .iter()
-                .filter_map(diagnostic)
-                .collect(),
+        let body: LogPage = self.render_data(LogKind::Logs, &[("limit", "100")]).await?;
+        Ok(json!(
+            body.logs.iter().filter_map(diagnostic).collect::<Vec<_>>()
         ))
     }
 
-    pub async fn read_logs(&self, args: &Value) -> Result<Value> {
+    pub async fn read_logs(&self, args: &Logs) -> Result<Value> {
         if required("RENDER_API_KEY").is_err() {
             return Ok(json!(
                 "can't read prod logs: RENDER_API_KEY isn't set on samebot's gateway"
             ));
         }
-        let events = args["kind"] == "events";
-        let limit = args["limit"]
-            .as_i64()
+        let events = args.kind == LogKind::Events;
+        let limit = args
+            .limit
             .unwrap_or(if events { 20 } else { 100 })
             .clamp(1, 100)
             .to_string();
         if events {
-            let data = self.render_data("events", &[("limit", &limit)]).await?;
+            #[derive(Deserialize)]
+            struct Entry {
+                event: Event,
+            }
+            #[derive(Deserialize)]
+            struct Event {
+                timestamp: String,
+                r#type: String,
+                details: Option<Details>,
+            }
+            #[derive(Deserialize)]
+            struct Details {
+                status: Option<String>,
+            }
+            let data: Vec<Entry> = self
+                .render_data(LogKind::Events, &[("limit", &limit)])
+                .await?;
             let lines = data
-                .as_array()
-                .context("invalid Render response")?
-                .iter()
+                .into_iter()
                 .rev()
                 .map(|entry| {
-                    let event = &entry["event"];
-                    let status = s(&event["details"], "status");
-                    format!("{} {} {}", s(event, "timestamp"), s(event, "type"), status)
+                    let e = entry.event;
+                    format!(
+                        "{} {} {}",
+                        e.timestamp,
+                        e.r#type,
+                        e.details.and_then(|d| d.status).unwrap_or_default()
+                    )
                 })
                 .collect::<Vec<_>>();
             return Ok(if lines.is_empty() {
@@ -214,12 +353,12 @@ impl Bot {
                 ))
             });
         }
-        let minutes = args["minutes"].as_i64().unwrap_or(60).clamp(1, 7 * 24 * 60);
-        let window = time(&args["end"], Utc::now()).and_then(|end| {
+        let minutes = args.minutes.unwrap_or(60).clamp(1, 7 * 24 * 60);
+        let window = time(args.end.as_deref(), Utc::now()).and_then(|end| {
             let default = end
-                .checked_sub_signed(TimeDelta::minutes(minutes))
+                .checked_sub_signed(TimeDelta::minutes(minutes.into()))
                 .context("invalid date")?;
-            Ok((time(&args["start"], default)?, end))
+            Ok((time(args.start.as_deref(), default)?, end))
         });
         let Ok((start, end)) = window else {
             return Ok(json!("start and end must be ISO 8601 times"));
@@ -234,19 +373,18 @@ impl Bot {
             ("startTime", &start),
             ("endTime", &end),
         ];
-        if args["level"] == "warn" {
+        if args.level == Level::Warn {
             params.push(("level", "warn"))
         }
-        if matches!(s(args, "level"), "warn" | "error") {
+        if matches!(args.level, Level::Warn | Level::Error) {
             params.push(("level", "error"))
         }
-        let query = s(args, "query");
+        let query = args.query.as_deref().unwrap_or("");
         // Match only public fields. Render text search would expose matches in private fields.
-        let data = self.render_data(s(args, "kind"), &params).await?;
+        let data: LogPage = self.render_data(args.kind, &params).await?;
         let query = query.to_lowercase();
-        let mut lines = data["logs"]
-            .as_array()
-            .context("invalid Render log response")?
+        let mut lines = data
+            .logs
             .iter()
             .filter_map(diagnostic)
             .map(|r| format_line(&r))
@@ -258,7 +396,7 @@ impl Bot {
             )));
         }
         lines.sort();
-        let more = if data["hasMore"] == true {
+        let more = if data.has_more {
             " (more before these; narrow the window)"
         } else {
             ""
@@ -273,15 +411,32 @@ impl Bot {
 
 #[test]
 fn excludes_private_data_and_arbitrary_errors() {
-    let row = |msg: &str, err: &str| json!({"timestamp":"t","message":json!({"msg":msg,"level":50,"error":err,"channel":"hidden","content":"private"}).to_string()});
+    let row = |msg: &str, err: &str| {
+        Row::deserialize(json!({"timestamp":"t","message":json!({"msg":msg,"level":50,"error":err,"channel":"hidden","content":"private"}).to_string()})).unwrap()
+    };
     assert!(diagnostic(&row("private message", "")).is_none());
-    let entry = diagnostic(&row(
+    assert!(
+        diagnostic(&row("media generation failed", "private"))
+            .unwrap()
+            .error
+            .is_none()
+    );
+    assert_eq!(
+        diagnostic(&row("event failed", "monthly automation limit reached"))
+            .unwrap()
+            .error
+            .as_deref(),
+        Some("monthly automation limit reached")
+    );
+    let source = row(
         "event failed",
         "bad request https://example.org/?token=secret",
-    ))
-    .unwrap();
+    );
+    let entry = diagnostic(&source).unwrap();
     assert_eq!(format_line(&entry), "t ERROR event failed");
-    let rejected = |param: &str| json!({"timestamp":"t","message":json!({"msg":"model request rejected","level":40,"code":"unsupported_parameter","param":param,"message":"private"}).to_string()});
+    let rejected = |param: &str| {
+        Row::deserialize(json!({"timestamp":"t","message":json!({"msg":"model request rejected","level":40,"code":"unsupported_parameter","param":param,"message":"private"}).to_string()})).unwrap()
+    };
     assert_eq!(
         format_line(&diagnostic(&rejected("tools[0].type")).unwrap()),
         "t WARN model request rejected — unsupported_parameter tools[0].type"
@@ -298,28 +453,33 @@ fn excludes_private_data_and_arbitrary_errors() {
 
 #[test]
 fn formats_pino_without_hostname_stack_or_channel() {
-    let row = json!({
+    let row = Row::deserialize(json!({
         "timestamp":"2026-12-09T10:00:00Z",
         "message":json!({
             "level":50,"time":1,"pid":2,"hostname":"x","channelId":"3",
             "msg":"Failed to send message","other":"unknown sensitive field",
             "err":{"message":"Missing Access","stack":"Error: Missing Access\n    at send (/app/src/discord/messenger.ts:40:5)"}
         }).to_string(),
-    });
+    })).unwrap();
     let clean = diagnostic(&row).unwrap();
     assert_eq!(
         format_line(&clean),
         "2026-12-09T10:00:00Z ERROR Failed to send message — Missing Access"
     );
     assert_eq!(
-        clean,
+        json!(clean),
         json!({"time":"2026-12-09T10:00:00Z","level":50,"msg":"Failed to send message","error":"Missing Access"})
     );
 }
 
 #[test]
 fn recognizes_the_build_marker_without_exposing_raw_build_logs() {
-    let row = |message: &str| json!({"timestamp":"t","message":message,"labels":[{"name":"level","value":"info"}]});
+    let row = |message: &str| {
+        Row::deserialize(
+            json!({"timestamp":"t","message":message,"labels":[{"name":"level","value":"info"}]}),
+        )
+        .unwrap()
+    };
     assert_eq!(
         format_line(&diagnostic(&row("==> Build successful")).unwrap()),
         "t INFO ==> Build successful"

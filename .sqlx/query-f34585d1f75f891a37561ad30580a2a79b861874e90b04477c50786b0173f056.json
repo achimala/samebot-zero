@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.notes(channel,name,body,source,embedding)\n    values ($1, coalesce((select name from samebot.notes where channel=$1 and ltrim(name,'/')=$2\n        order by updated desc,name limit 1),$2),$3,$4,$5::text::vector)\n    on conflict(channel,name) do update set body=excluded.body,source=excluded.source,\n      embedding=excluded.embedding,updated=now()\n    where $6::text is null or samebot.notes.updated <= $6::text::timestamptz\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f34585d1f75f891a37561ad30580a2a79b861874e90b04477c50786b0173f056"
+}

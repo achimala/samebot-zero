@@ -1,7 +1,9 @@
 mod accounts;
+mod automation;
 mod chat;
 mod claude;
 mod computer;
+mod contract;
 mod decisions;
 mod discord;
 mod funding;
@@ -17,8 +19,11 @@ mod schedule;
 mod scrapbook;
 mod store;
 mod tools;
+mod wire;
 use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
+use logs::{Log, log, optional, reason};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::{env, time::Duration};
@@ -38,20 +43,38 @@ fn required(key: &str) -> Result<String> {
         .filter(|s| !s.is_empty())
         .with_context(|| format!("missing {key}"))
 }
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v[k].as_str().unwrap_or_default()
-}
 fn clip(t: &str, limit: usize) -> String {
     t.chars().take(limit).collect()
 }
-fn log(level: i32, msg: &str, fields: Value) {
-    let mut data = fields;
-    data["level"] = json!(level);
-    data["msg"] = json!(msg);
-    println!("{data}");
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, sqlx::Type)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[sqlx(type_name = "text", rename_all = "SCREAMING_SNAKE_CASE")]
+enum EventKind {
+    Ready,
+    MessageCreate,
+    MessageReactionAdd,
+    InteractionCreate,
+    CodingLinked,
+    Wake,
+    Schedule,
+    #[serde(other)]
+    Ignored,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Chat,
+    Scheduled,
+}
+#[derive(Deserialize)]
+struct Page<T> {
+    data: Vec<T>,
 }
 #[derive(Clone)]
 struct Bot {
+    origin: Origin,
+    tools: std::sync::Arc<contract::Tools>,
+    fake_now: Option<chrono::DateTime<chrono::Utc>>,
     db: PgPool,
     channels: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, input::Channel>>>,
     queued: std::sync::Arc<tokio::sync::Notify>,
@@ -68,64 +91,85 @@ struct Bot {
 }
 
 impl Bot {
-    async fn process(&self, id: &str, channel: &str, kind: &str, v: Value) -> Result<()> {
-        if kind == "CODING_LINKED" {
-            self.post_proposal(channel, s(&v, "actor"), &v["request"])
-                .await?;
-        } else if kind == "SCHEDULE" {
-            self.scheduled(id, channel, &v).await?;
-        } else if kind == "MESSAGE_CREATE" {
-            if !self.handle_feedback(id, channel, &v).await? {
-                self.chat(id, channel, v).await?;
+    async fn process(mut self, id: &str, channel: &str, kind: &str, v: Value) -> Result<()> {
+        let kind = serde_json::from_value::<EventKind>(kind.into())?;
+        if matches!(kind, EventKind::Wake | EventKind::Schedule) {
+            self.origin = Origin::Scheduled;
+        }
+        match kind {
+            EventKind::Ready | EventKind::Ignored => anyhow::bail!("invalid queued event"),
+            EventKind::CodingLinked => {
+                let linked = funding::Linked::deserialize(v)?;
+                self.post_proposal(channel, &linked.actor, &linked.request)
+                    .await?;
             }
-        } else if kind == "MESSAGE_REACTION_ADD" {
-            self.once(id, async {
-                self.reaction(channel, &v).await?;
-                Ok(json!(true))
-            })
-            .await?;
-        } else if kind == "INTERACTION_CREATE" {
-            let request = s(&v["data"], "custom_id").strip_prefix("coding:connect:");
-            if request.is_some()
-                || v["data"]["custom_id"] == "coding:account"
-                || v["data"]["name"] == "coding"
-            {
-                let link = self
-                    .invite(s(&v["member"]["user"], "id"), channel, request)
-                    .await
-                    .unwrap_or_else(|_| "Account setup unavailable.".into());
-                return self.discord.edit(&v, &link).await;
+            EventKind::Wake => {
+                self.wake(id, channel, serde_json::from_value(v)?).await?;
             }
-            let outcome = self
-                .once(id, async { Ok(json!(self.interact(channel, &v).await?)) })
-                .await;
-            let outcome = outcome.map(|x| x.as_str().unwrap_or_default().to_owned());
-            self.discord
-                .edit(
-                    &v,
-                    outcome
-                        .as_deref()
-                        .unwrap_or("couldn't complete that request."),
-                )
+            EventKind::Schedule => {
+                self.scheduled(id, channel, serde_json::from_value(v)?)
+                    .await?;
+            }
+            EventKind::MessageCreate => {
+                let v = serde_json::from_value(v)?;
+                if !self.handle_feedback(id, channel, &v).await? {
+                    self.chat(id, channel, v).await?;
+                }
+            }
+            EventKind::MessageReactionAdd => {
+                self.once(id, async {
+                    self.reaction(channel, &serde_json::from_value(v)?).await?;
+                    Ok(json!(true))
+                })
                 .await?;
-            outcome?;
+            }
+            EventKind::InteractionCreate => {
+                let v: wire::Interaction = serde_json::from_value(v)?;
+                let request = v.data.custom_id.strip_prefix("coding:connect:");
+                if request.is_some()
+                    || v.data.custom_id == "coding:account"
+                    || v.data.name == Some(wire::CommandName::Coding)
+                {
+                    let link = self.invite(&v.actor()?.id, channel, request).await;
+                    self.discord
+                        .edit(&v, link.as_deref().unwrap_or("Account setup unavailable."))
+                        .await?;
+                    return link.map(drop);
+                }
+                let outcome = self
+                    .once(id, async { Ok(json!(self.interact(channel, &v).await?)) })
+                    .await;
+                match outcome.and_then(|x| Ok(serde_json::from_value::<Option<String>>(x)?)) {
+                    Ok(Some(text)) => self.discord.edit(&v, &text).await?,
+                    Ok(None) => (),
+                    Err(e) => {
+                        optional(
+                            Log::InteractionReplyFailed,
+                            self.discord
+                                .edit(&v, "couldn't complete that request.")
+                                .await,
+                        );
+                        return Err(e);
+                    }
+                }
+            }
         }
         Ok(())
     }
-    async fn interact(&self, ch: &str, v: &Value) -> Result<String> {
-        let actor = s(&v["member"]["user"], "id");
-        let data = &v["data"];
-        let button = s(data, "custom_id");
+    async fn interact(&self, ch: &str, v: &wire::Interaction) -> Result<Option<String>> {
+        let actor = &v.actor()?.id;
+        let data = &v.data;
+        let button = data.custom_id.as_str();
         if let Some(run) = button.strip_prefix("coding:run:") {
-            return self.approve(run, ch, actor).await;
+            return self.approve(run, ch, actor).await.map(Some);
         }
         if button.starts_with("selffix:") {
-            return self.ship(ch, v).await;
+            return self.ship(ch, v).await.map(Some);
         }
-        if data["name"] == "debug" {
+        if data.name == Some(wire::CommandName::Debug) {
             let (count, context) = self.recent_context(ch, false).await?;
             if count == 0 {
-                return Ok("no context yet".into());
+                return Ok(Some("no context yet".into()));
             }
             let emojis = self.emoji_names().await?.join(", ");
             let text = format!(
@@ -141,9 +185,9 @@ impl Bot {
                     (units > 1900).then_some(&text[i + c.len_utf8()..])
                 })
                 .unwrap_or(&text);
-            return Ok(format!("```\n{tail}\n```"));
+            return Ok(Some(format!("```\n{tail}\n```")));
         }
-        self.media(ch, actor, v).await
+        self.media(ch, v).await
     }
     async fn gateway(self, crashed: bool) -> Result<()> {
         let intents = Intents::GUILDS
@@ -159,12 +203,12 @@ impl Bot {
             ));
         }
         let mut shard = Shard::with_config(ShardId::ONE, config.build());
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, Value)>(512);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<(EventKind, Value)>(512);
         let worker = self.clone();
         tokio::spawn(async move {
             while let Some((kind, data)) = rx.recv().await {
-                if let Err(e) = worker.ingest(&kind, data).await {
-                    log(50, "event ingest failed", json!({"error":e.to_string()}));
+                if let Err(e) = worker.ingest(kind, data).await {
+                    log(Log::EventIngestFailed, json!({"error":e.to_string()}));
                 }
             }
         });
@@ -174,38 +218,51 @@ impl Bot {
                 Ok(Message::Text(raw)) => raw,
                 Ok(_) => continue,
                 Err(e) => {
-                    log(40, "gateway error", json!({"error":e.to_string()}));
+                    log(Log::GatewayError, json!({"error":e.to_string()}));
                     continue;
                 }
             };
-            let event: Value = serde_json::from_str(&raw)?;
-            let kind = s(&event, "t");
-            match kind {
-                "READY" if !ready => {
+            #[derive(Deserialize)]
+            struct Frame {
+                t: Option<EventKind>,
+                d: Value,
+            }
+            let event = match serde_json::from_str::<Frame>(&raw) {
+                Ok(frame) => frame,
+                Err(e) => {
+                    log(
+                        Log::GatewayError,
+                        json!({"line":e.line(),"column":e.column()}),
+                    );
+                    continue;
+                }
+            };
+            match event.t {
+                Some(EventKind::Ready) if !ready => {
                     ready = true;
-                    log(30, "Connected to Discord", json!({}));
+                    log(Log::Connected, json!({}));
                     let announcer = self.clone();
                     tokio::spawn(async move {
                         announcer.announce_deploy().await;
                     });
                     tokio::spawn(self.clone().jobs());
-                    if !self.test {
+                    if !self.test || self.fake_now.is_some() {
                         tokio::spawn(self.clone().schedule());
                     }
                     let bot = self.clone();
                     tokio::spawn(async move {
                         if let Err(e) = bot.startup(crashed).await {
-                            log(
-                                40,
-                                "startup backfill or greeting failed",
-                                json!({"error":e.to_string()}),
-                            );
+                            log(Log::StartupFailed, json!({"error":e.to_string()}));
                         }
                         bot.dispatch().await;
                     });
                 }
-                "MESSAGE_CREATE" | "INTERACTION_CREATE" | "MESSAGE_REACTION_ADD" => {
-                    tx.send((kind.to_owned(), event["d"].clone())).await?;
+                Some(
+                    kind @ (EventKind::MessageCreate
+                    | EventKind::InteractionCreate
+                    | EventKind::MessageReactionAdd),
+                ) => {
+                    tx.send((kind, event.d)).await?;
                 }
                 _ => {}
             }
@@ -254,6 +311,14 @@ async fn main() -> Result<()> {
         tokio::spawn(accounts::serve(db.clone(), true));
     }
     let bot = Bot {
+        origin: Origin::Chat,
+        tools: contract::Tools::new()?.into(),
+        fake_now: env::var("FAKECORD_NOW")
+            .ok()
+            .filter(|_| test)
+            .map(|t| t.parse())
+            .transpose()?,
+
         channels: Default::default(),
         subjects: Default::default(),
         scrapbook_state: Default::default(),

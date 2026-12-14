@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select pr as \"pr!\",thread,sha as \"sha!\" from samebot.jobs where status='merged' and pr is not null and sha is not null\n             and review_message is not null and deployed_message is null order by updated",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pr!",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "thread",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "sha!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "7fec5b9bca10214185ca45ebccbbf5009476de3d40d4be44845fae8ab56b23a2"
+}

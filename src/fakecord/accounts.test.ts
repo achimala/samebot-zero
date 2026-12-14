@@ -61,7 +61,7 @@ it("links only the Discord sender and reserves Claude credits for one confirmed 
       replies: [
         {
           steps: [
-            { tool: "start_fix", input: { task: text, issue: null, actor: server.discord.user("anshu").id } },
+            { invalidCall: { tool: "start_fix", input: { task: text, issue: null, actor: server.discord.user("anshu").id } } },
             { say: "$result" },
           ],
         },

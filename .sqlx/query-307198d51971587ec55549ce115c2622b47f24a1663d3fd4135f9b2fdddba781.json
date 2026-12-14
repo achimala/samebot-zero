@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select array(select body from samebot.notes where channel=$1 and\n               (names ? lower(ltrim(name,'/')) or names ? lower(source))\n               order by embedding <=> $3::text::vector, updated desc limit 3) as \"value!\"\n             from jsonb_array_elements($2) with ordinality as speakers(names,pos) order by pos",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value!",
+        "type_info": "TextArray"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "307198d51971587ec55549ce115c2622b47f24a1663d3fd4135f9b2fdddba781"
+}

@@ -2,66 +2,91 @@ use super::*;
 use chrono::{Timelike, Utc};
 use chrono_tz::America::Los_Angeles;
 
-fn daily(hour: u32) -> Option<&'static str> {
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "task", rename_all = "lowercase")]
+pub enum Task {
+    Daily,
+    Summary,
+    Detect { last: String },
+    Idle { last: String },
+}
+
+fn daily(hour: u32) -> Option<Task> {
     match hour {
-        4 => Some("summary"),
-        8 => Some("daily"),
+        4 => Some(Task::Summary),
+        8 => Some(Task::Daily),
         _ => None,
     }
 }
 impl Bot {
+    pub async fn schedule_task(&self, id: String, ch: &str, task: Task) -> Result<()> {
+        self.queue_event(EventKind::Schedule, &id, ch, serde_json::to_value(task)?)
+            .await
+    }
     async fn schedule_tick(&self) -> Result<()> {
         let now = Utc::now().with_timezone(&Los_Angeles);
-        if let Some(kind) = daily(now.hour()) {
-            let ch = if kind == "daily" {
+        if let Some(task) = daily(now.hour()) {
+            let ch = if task == Task::Daily {
                 env_or("IMAGE_OF_DAY_CHANNEL_ID", &self.home)
             } else {
-                // The nightly job can span multiple channels. Never block the home queue.
-                "maintenance".to_string()
+                "maintenance".into()
             };
-            self.ingest(
-                "SCHEDULE",
-                json!({"id":format!("{kind}-{}",now.date_naive()),"channel_id":ch,"task":kind}),
-            )
-            .await?;
+            let key = if task == Task::Daily {
+                "daily"
+            } else {
+                "summary"
+            };
+            self.schedule_task(format!("{key}-{}", now.date_naive()), &ch, task)
+                .await?;
         }
         let idle = self.scrapbook_state.lock().unwrap().idle();
-        if let Some(id) = idle {
-            self.ingest(
-                "SCHEDULE",
-                json!({"id":format!("idle-{id}"),"channel_id":self.home,"task":"idle","last":id}),
-            )
-            .await?;
+        if let Some(id) = idle
+            && !automation::quiet(Utc::now())
+        {
+            self.schedule_task(format!("idle-{id}"), &self.home, Task::Idle { last: id })
+                .await?;
         }
         Ok(())
     }
     pub async fn schedule(self) {
         loop {
-            if let Err(e) = self.schedule_tick().await {
-                log(40, "schedule failed", json!({"error":e.to_string()}))
+            if let Err(e) = self.due_schedules().await {
+                log(Log::ScheduleFailed, json!({"error":e.to_string()}));
             }
-            tokio::time::sleep(Duration::from_secs(60)).await;
+            if !self.test
+                && let Err(e) = self.schedule_tick().await
+            {
+                log(Log::ScheduleFailed, json!({"error":e.to_string()}))
+            }
+            tokio::time::sleep(Duration::from_millis(if self.test { 250 } else { 60000 })).await;
         }
     }
-    pub async fn scheduled(&self, id: &str, ch: &str, data: &Value) -> Result<()> {
-        match s(data, "task") {
-            "detect" => self.detect_quote(s(data, "last")).await,
-            "summary" => {
-                sqlx::raw_sql("delete from samebot.assets where created < now()-interval '1 day';
-                delete from samebot.link_tickets where expires<=now();
-                delete from samebot.actions where created<now()-interval '30 days';
-                delete from samebot.events where state in ('done','failed') and updated<now()-interval '7 days'").execute(&self.db).await?;
+    pub async fn scheduled(&self, id: &str, ch: &str, task: Task) -> Result<()> {
+        match task {
+            Task::Detect { last } => self.detect_quote(&last).await,
+            Task::Summary => {
+                sqlx::query!("delete from samebot.assets where created < now()-interval '1 day'")
+                    .execute(&self.db)
+                    .await?;
+                sqlx::query!("delete from samebot.link_tickets where expires<=now()")
+                    .execute(&self.db)
+                    .await?;
+                sqlx::query!("delete from samebot.actions where created<now()-interval '30 days'")
+                    .execute(&self.db)
+                    .await?;
+                sqlx::query!("delete from samebot.events where state in ('done','failed') and updated<now()-interval '7 days'").execute(&self.db).await?;
                 self.consolidate().await
             }
-            "idle" => {
+            Task::Idle { .. } | Task::Daily if automation::quiet(self.clock()) => Ok(()),
+            Task::Idle { last } => {
                 self.once(id, async {
-                    self.idle_scrapbook(id, s(data, "last")).await?;
+                    self.idle_scrapbook(id, &last).await?;
                     Ok(json!(true))
                 })
                 .await?;
                 Ok(())
             }
-            "daily" => {
+            Task::Daily => {
                 self.once(id, async {
                     self.image_of_day(ch, id).await?;
                     Ok(json!(true))
@@ -69,7 +94,6 @@ impl Bot {
                 .await?;
                 Ok(())
             }
-            _ => anyhow::bail!("unknown scheduled task"),
         }
     }
 
@@ -85,19 +109,18 @@ impl Bot {
             &subjects,
             if count > 2 { Some(&history) } else { None },
         );
-        let result = self.structured(ch,id,&system,&user,&[],json!({
-            "type":"object","additionalProperties":false,"required":["prompt","caption"],
-            "properties":{
-                "prompt":{"type":"string","description":"The image generation prompt"},
-                "caption":{"type":"string","description":"A short caption to post with the image"}
-            }
-        })).await?;
-        let prompt = s(&result, "prompt");
+        #[derive(schemars::JsonSchema, serde::Deserialize)]
+        struct DailyImage {
+            prompt: String,
+            caption: String,
+        }
+        let result: DailyImage = self.structured(ch, id, &system, &user, &[]).await?;
+        let (prompt, caption) = (result.prompt.as_str(), result.caption.as_str());
         ensure!(!prompt.is_empty(), "missing daily prompt");
-        let caption = result["caption"]
-            .as_str()
-            .context("missing daily caption")?;
-        let (ext, picture) = self.still(prompt, "1:1", true).await?;
+        let (ext, picture) = self.still(prompt, contract::Aspect::Square, true).await?;
+        if automation::quiet(self.clock()) {
+            return Ok(());
+        }
         let alt = if caption.is_empty() { prompt } else { caption };
         let sent = self
             .discord
@@ -153,8 +176,8 @@ Pick one joke or visual idea and commit to it — one scene, one style, not a co
 }
 #[test]
 fn daily_tasks_have_distinct_windows() {
-    assert_eq!(daily(4), Some("summary"));
-    assert_eq!(daily(8), Some("daily"));
+    assert_eq!(daily(4), Some(Task::Summary));
+    assert_eq!(daily(8), Some(Task::Daily));
     assert_eq!(daily(9), None);
 }
 

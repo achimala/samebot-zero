@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select (select items from samebot.turns where id=$1) as \"saved?\",\n                    round(1000*extract(epoch from updated-created))::bigint as \"queue_ms!\"\n             from samebot.events where id=$1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "saved?",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 1,
+        "name": "queue_ms!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "6691e0ebec6c7d1b60b8428d1ffcef273d4d224d59431bb5460471beb70fb89b"
+}

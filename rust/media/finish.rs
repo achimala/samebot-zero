@@ -13,11 +13,11 @@ pub(super) struct Gif {
     delay: u32,
 }
 impl Gif {
-    pub fn new(data: &Value) -> Self {
+    pub fn new(data: &Request) -> Self {
         Self {
-            fps: opt(data, "fps").as_u64().unwrap_or(12).clamp(1, 20) as u32,
-            frames: opt(data, "frames").as_u64().unwrap_or(25).clamp(2, 60) as u32,
-            delay: opt(data, "loop_delay").as_u64().unwrap_or_default().min(30) as u32,
+            fps: data.fps.unwrap_or(12).clamp(1, 20) as u32,
+            frames: data.frames.unwrap_or(25).clamp(2, 60) as u32,
+            delay: data.loop_delay.unwrap_or_default().min(30) as u32,
         }
     }
     pub fn seconds(self) -> u32 {
@@ -161,7 +161,7 @@ pub(super) fn emoji(bytes: &[u8]) -> Result<Vec<u8>> {
     let background = rgba.get_pixel(0, 0);
     let transparent = rgba.pixels().any(|p| p[3] < 16);
     if !transparent {
-        log(40, "Emoji came back without transparency", json!({}))
+        log(Log::OpaqueEmoji, json!({}))
     }
     let visible = |p: &image::Rgba<u8>| {
         if transparent {
@@ -244,12 +244,12 @@ mod tests {
     fn still_passthrough_and_gif_first_frame() {
         let frame = RgbaImage::new(64, 64);
         let png = encode(frame.clone(), image::ImageFormat::Png);
-        assert_eq!(image_input(&png).unwrap()["data"], STANDARD.encode(png));
+        assert_eq!(image_input(&png).unwrap().data, STANDARD.encode(png));
         let gif = encode(frame, image::ImageFormat::Gif);
         let input = image_input(&gif).unwrap();
-        assert_eq!(input["mime_type"], "image/png");
+        assert_eq!(input.mime_type, "image/png");
         assert_eq!(
-            image::guess_format(&STANDARD.decode(s(&input, "data")).unwrap()).unwrap(),
+            image::guess_format(&STANDARD.decode(input.data).unwrap()).unwrap(),
             image::ImageFormat::Png
         );
     }

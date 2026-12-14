@@ -16,7 +16,7 @@ it("greets only after recovering a lost lease with active main-channel history",
   await server.startDb();
   const db = new Client({ connectionString: server.db!.url });
   await db.connect();
-  const launch = () => startBot(server, { brain: "scripted", env: { RENDER_INSTANCE_ID: "worker-" + process.pid } });
+  const launch = () => startBot(server, { brain: "scripted", env: { FAKECORD_NOW:"2030-01-06T18:00:00Z", RENDER_INSTANCE_ID: "worker-" + process.pid } });
   const posts = () => server.read("general").filter((m) => m.author.bot).map((m) => m.content);
   const lease = async () => (await db.query("select owner_id from public.samebot_runtime_locks")).rows[0]?.owner_id;
   const start = async (overlap = false) => {

@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select r.actor,a.credential,r.cap from samebot.coding_runs r\n             join samebot.coding_accounts a using(actor,provider,version)\n             where r.id=$1 and r.provider='claude' and r.state='approved'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "actor",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "credential",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 2,
+        "name": "cap",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0431875f28890bc9477a6a6789ec9e78f87ce1a10c48e05d278990e6c80c0859"
+}

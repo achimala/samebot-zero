@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.coding_runs set state='finished',cost=$2 where id=$1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "60658f2e681ac4564ec49ffb2aa5a703b2e68bab25528a204055e5e2f73595df"
+}

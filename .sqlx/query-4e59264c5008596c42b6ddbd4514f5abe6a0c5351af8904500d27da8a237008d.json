@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.events set state='queued' where state='running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "4e59264c5008596c42b6ddbd4514f5abe6a0c5351af8904500d27da8a237008d"
+}

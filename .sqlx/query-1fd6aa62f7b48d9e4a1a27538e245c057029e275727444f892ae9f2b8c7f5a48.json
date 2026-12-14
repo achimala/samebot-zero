@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.jobs set status=$2,updated=now() where id=$1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1fd6aa62f7b48d9e4a1a27538e245c057029e275727444f892ae9f2b8c7f5a48"
+}

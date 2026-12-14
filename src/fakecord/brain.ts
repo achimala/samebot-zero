@@ -1,3 +1,5 @@
+import Ajv from "ajv";
+import type { Tool } from "./tools.generated";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
@@ -7,7 +9,8 @@ type Step =
   | { file: string }
   | { delay: number }
   | { say: string }
-  | { tool: string; input?: Record<string, unknown> }
+  | Tool
+  | { invalidCall: { tool: string; input: unknown } }
   | { error: { code: string; param?: string; message?: string } }
   | { disconnect: true };
 export interface BrainScript {
@@ -15,7 +18,7 @@ export interface BrainScript {
 }
 interface Request {
   stream_id: string;
-  tools?: Array<{ type: string; container?: unknown }>;
+  tools?: Array<{ type: string; container?: unknown; name?: string; parameters?: object }>;
   instructions?: string;
   previous_response_id?: string;
   input: Array<{
@@ -26,11 +29,14 @@ interface Request {
     call_id?: string;
   }>;
 }
+const schema = new Ajv();
+
 export class ScriptedBrain {
   private ws = new WebSocketServer({ noServer: true });
   private next = new Map<string, Step[]>();
   private counter = 0;
   busy = 0;
+  readonly toolResults: string[] = [];
   constructor(
     private script: BrainScript,
     private trace: Trace,
@@ -73,6 +79,7 @@ export class ScriptedBrain {
       const text = typeof content === "string" ? content : (content?.map((i) => i.text).join("\n") ?? "");
       const trigger = triggerOf(text);
       const last = req.input.at(-1);
+      if (last?.type === "function_call_output" && typeof last.output === "string") this.toolResults.push(last.output);
       this.trace.record("brain.request", {
         http,
         lane: req.stream_id,
@@ -104,6 +111,7 @@ export class ScriptedBrain {
         if ("error" in step) return step;
         if ("disconnect" in step && !http) return null;
         if ("file" in step) {
+          if (!req.tools?.some((t) => t.type === "code_interpreter")) throw new Error("Computer unavailable");
           const container_id = "cntr_" + id;
           const annotation = {
             type: "container_file_citation",
@@ -137,13 +145,19 @@ export class ScriptedBrain {
               },
             ],
           });
-        if ("tool" in step) {
+        if ("tool" in step || "invalidCall" in step) {
+          const { tool, input } = "tool" in step ? step : step.invalidCall;
+          if ("tool" in step) {
+            const def = req.tools?.find((t) => t.type === "function" && t.name === tool);
+            if (!def?.parameters) throw new Error("Tool unavailable: " + tool);
+            if (!schema.validate(def.parameters, input)) throw new Error(tool + " " + schema.errorsText());
+          }
           this.next.set(id, steps);
           this.next.set("call_" + id, steps);
           output.push({
             type: "function_call",
-            name: step.tool,
-            arguments: JSON.stringify(step.input ?? {}).replaceAll("$trigger", trigger.id),
+            name: tool,
+            arguments: JSON.stringify(input).replaceAll("$trigger", trigger.id),
             call_id: "call_" + id,
           });
           break;

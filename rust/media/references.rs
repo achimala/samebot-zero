@@ -72,11 +72,11 @@ impl Index {
             .unwrap_or_else(|| folder(input))
     }
 
-    fn resolve(&self, prompt: &str, explicit: &Value) -> Vec<String> {
-        if let Some(names) = explicit.as_array() {
+    fn resolve(&self, prompt: &str, explicit: Option<&[&str]>) -> Vec<String> {
+        if let Some(names) = explicit {
             return names
                 .iter()
-                .filter_map(Value::as_str)
+                .copied()
                 .filter(|name| self.names.iter().any(|s| s == name))
                 .map(String::from)
                 .collect();
@@ -148,17 +148,22 @@ impl Bot {
         let mut names = vec![];
         let mut offset = 0;
         loop {
+            #[derive(Deserialize)]
+            struct Entry {
+                name: String,
+                id: Option<String>,
+            }
             let rows = self
                 .bucket(Method::POST, "list/reference-images")?
                 .json(&json!({"prefix":prefix,"limit":100,"offset":offset}))
                 .send()
                 .await?
                 .error_for_status()?
-                .json::<Vec<Value>>()
+                .json::<Vec<Entry>>()
                 .await?;
             for row in &rows {
-                let name = s(row, "name");
-                if row["id"].is_null() == prefix.is_empty()
+                let name = row.name.as_str();
+                if row.id.is_none() == prefix.is_empty()
                     && name != "aliases.json"
                     && !name.is_empty()
                     && !name.contains(['/', '\\', '?', '#', '%'])
@@ -177,21 +182,17 @@ impl Bot {
     }
 
     async fn aliases(&self, subject: &str) -> Result<Vec<String>> {
-        let aliases = self
+        let response = self
             .bucket(
                 Method::GET,
                 &format!("reference-images/{subject}/aliases.json"),
             )?
             .send()
-            .await?
-            .error_for_status()?
-            .json::<Vec<Value>>()
             .await?;
-        Ok(aliases
-            .iter()
-            .filter_map(Value::as_str)
-            .map(String::from)
-            .collect())
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(vec![]);
+        }
+        Ok(response.error_for_status()?.json().await?)
     }
     async fn subject_index(&self) -> Result<Arc<Index>> {
         let mut cached = self.subjects.0.lock().await;
@@ -201,11 +202,9 @@ impl Bot {
             return Ok(index.clone());
         }
         let names = self.list_bucket("").await?;
-        let aliases = join_all(
-            names
-                .iter()
-                .map(async |name| self.aliases(name).await.unwrap_or_default()),
-        )
+        let aliases = join_all(names.iter().map(async |name| {
+            optional(Log::ReferenceLookupFailed, self.aliases(name).await).unwrap_or_default()
+        }))
         .await;
         let index = Arc::new(Index::new(names, aliases));
         *cached = Some((Instant::now(), index.clone()));
@@ -220,23 +219,28 @@ impl Bot {
             .bucket(Method::GET, &format!("reference-images/{subject}/{file}"))?
             .send()
             .await?;
-        image_input(&limited_bytes(res).await?)
+        Ok(image_input(&limited_bytes(res).await?)?.part())
     }
     pub(super) async fn references(
         &self,
         prompt: &str,
-        explicit: &Value,
+        explicit: Option<&[&str]>,
     ) -> Result<prompt::Photos> {
         let names = self.subject_index().await?.resolve(prompt, explicit);
         let mut all = vec![];
         let mut count = 0;
         for name in names {
-            let Ok(mut files) = self.list_bucket(&name).await else {
+            let Some(mut files) =
+                optional(Log::ReferenceLookupFailed, self.list_bucket(&name).await)
+            else {
                 continue;
             };
             fastrand::shuffle(&mut files);
             let photos = join_all(files.iter().take(3).map(|file| self.photo(&name, file))).await;
-            let images: Vec<_> = photos.into_iter().flatten().collect();
+            let images: Vec<_> = photos
+                .into_iter()
+                .filter_map(|r| optional(Log::ReferenceLookupFailed, r))
+                .collect();
             if !images.is_empty() {
                 count += images.len();
                 all.push((name, images));
@@ -252,7 +256,7 @@ impl Bot {
         if folder(name).len() < 2 {
             return Ok("Couldn't save that. Names need at least 2 letters or digits.".into());
         }
-        let Ok(bytes) = self.attachment(url).await else {
+        let Some(bytes) = optional(Log::ReferenceLookupFailed, self.attachment(url).await) else {
             return Ok("Failed to download the image".into());
         };
         let Ok(format) = image::guess_format(&bytes) else {
@@ -326,16 +330,9 @@ mod tests {
             ("", "tyrus"),
             ("a b c d", "tyrus"),
         ] {
-            assert!(
-                index(&[name]).resolve(prompt, &Value::Null).is_empty(),
-                "{prompt}"
-            );
+            assert!(index(&[name]).resolve(prompt, None).is_empty(), "{prompt}");
         }
-        assert!(
-            index(&[])
-                .resolve("an image of tyrus", &Value::Null)
-                .is_empty()
-        );
+        assert!(index(&[]).resolve("an image of tyrus", None).is_empty());
         for (typo, name) in [
             ("ansh", "anshu"),
             ("tyruss", "tyrus"),
@@ -347,7 +344,7 @@ mod tests {
         ] {
             assert!(
                 index(&[name])
-                    .resolve(&format!("generate an image of {typo}"), &Value::Null)
+                    .resolve(&format!("generate an image of {typo}"), None)
                     .is_empty(),
                 "{typo}"
             );
@@ -356,7 +353,7 @@ mod tests {
     #[test]
     fn exact_names_in_prompt_order() {
         let refs = index(&["tyrus", "anshu", "office-cat", "office"]);
-        let matches = |text| refs.resolve(text, &Value::Null);
+        let matches = |text| refs.resolve(text, None);
         for query in [
             "generate an image of tyrus",
             "generate an image of TYRUS",
@@ -373,10 +370,10 @@ mod tests {
         }
         assert_eq!(matches("anshu and tyrus together"), ["anshu", "tyrus"]);
         assert_eq!(
-            refs.resolve("tyrus", &json!(["anshu", "unknown"])),
+            refs.resolve("tyrus", Some(&["anshu", "unknown"])),
             ["anshu"]
         );
-        assert!(refs.resolve("tyrus", &json!([])).is_empty());
+        assert!(refs.resolve("tyrus", Some(&[])).is_empty());
     }
     #[test]
     fn aliases_and_upload_target() {
@@ -387,11 +384,8 @@ mod tests {
                 vec!["guy".into()],
             ],
         );
-        assert_eq!(
-            refs.resolve("an image of tyrus-bot", &Value::Null),
-            ["tyrus"]
-        );
-        assert_eq!(refs.resolve("draw the big guy", &Value::Null), ["mchang"]);
+        assert_eq!(refs.resolve("an image of tyrus-bot", None), ["tyrus"]);
+        assert_eq!(refs.resolve("draw the big guy", None), ["mchang"]);
         assert_eq!(refs.target("Ty Bot"), "tyrus");
         assert_eq!(refs.target("Office Cat"), "office-cat");
     }
@@ -404,7 +398,7 @@ mod tests {
             "draw a superdarien",
             "draw Darien and a superdarien",
         ] {
-            assert_eq!(refs.resolve(query, &Value::Null), ["darien"])
+            assert_eq!(refs.resolve(query, None), ["darien"])
         }
     }
 }

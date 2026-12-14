@@ -24,7 +24,7 @@ pub async fn acquire(db: &PgPool) -> Result<Lease> {
         file.try_lock().context("another worker on this instance")?;
         Some(file)
     };
-    let uuid: String = sqlx::query_scalar("select gen_random_uuid()::text")
+    let uuid: String = sqlx::query_scalar!(r#"select gen_random_uuid()::text as "value!""#)
         .fetch_one(db)
         .await?;
     let owner = format!("{instance}:{uuid}");
@@ -32,14 +32,12 @@ pub async fn acquire(db: &PgPool) -> Result<Lease> {
     loop {
         let renewed = Instant::now();
         // Clean shutdown deletes the row. Only an UPDATE takes over a stale lease.
-        let claim = sqlx::query_scalar::<_, bool>(
-            "insert into public.samebot_runtime_locks (lock_name,owner_id,expires_at)
+        let claim = sqlx::query_scalar!(r#"insert into public.samebot_runtime_locks (lock_name,owner_id,expires_at)
              values('samebot-zero.discord',$1,now()+interval '90 seconds')
              on conflict(lock_name) do update set owner_id=excluded.owner_id,expires_at=excluded.expires_at,updated_at=now()
              where samebot_runtime_locks.expires_at<now()
                 or ($2<>'' and split_part(samebot_runtime_locks.owner_id,':',1)=$2)
-             returning xmax<>0")
-            .bind(&owner).bind(&instance).fetch_optional(db);
+             returning xmax<>0 as "value!""#,&owner,&instance).fetch_optional(db);
         match tokio::time::timeout(Duration::from_secs(25), claim).await {
             Ok(Ok(Some(crashed))) => {
                 return Ok(Lease {
@@ -51,16 +49,12 @@ pub async fn acquire(db: &PgPool) -> Result<Lease> {
             }
             Ok(Ok(None)) => {
                 if !waiting {
-                    log(30, "waiting for Discord lease", json!({}));
+                    log(Log::WaitingForDiscordLease, json!({}));
                     waiting = true;
                 }
             }
-            Ok(Err(e)) => log(
-                40,
-                "lease claim failed, retrying",
-                json!({"error":e.to_string()}),
-            ),
-            Err(_) => log(40, "lease claim timed out, retrying", json!({})),
+            Ok(Err(e)) => log(Log::LeaseClaimFailed, json!({"error":e.to_string()})),
+            Err(_) => log(Log::LeaseClaimTimedOut, json!({})),
         }
         sleep(Duration::from_secs(2)).await;
     }
@@ -73,22 +67,19 @@ impl Lease {
             let deadline = renewed + Duration::from_secs(75);
             timeout_at(deadline, sleep(Duration::from_secs(15))).await?;
             let start = Instant::now();
-            let query = sqlx::query(
-                "update public.samebot_runtime_locks set expires_at=now()+interval '90 seconds',updated_at=now()
-                 where lock_name='samebot-zero.discord' and owner_id=$1 and expires_at>now()",
-            ).bind(&self.owner).execute(db);
+            let query = sqlx::query!("update public.samebot_runtime_locks set expires_at=now()+interval '90 seconds',updated_at=now()
+                 where lock_name='samebot-zero.discord' and owner_id=$1 and expires_at>now()",&self.owner).execute(db);
             match timeout_at(deadline.min(start + Duration::from_secs(25)), query).await {
                 Ok(Ok(result)) => {
                     ensure!(result.rows_affected() == 1, "lost Discord lease");
                     renewed = start;
                 }
-                _ => log(40, "lease renewal failed, retrying", json!({})),
+                _ => log(Log::LeaseRenewalFailed, json!({})),
             }
         }
     }
     pub async fn release(&self, db: &PgPool) -> Result<()> {
-        sqlx::query("delete from public.samebot_runtime_locks where lock_name='samebot-zero.discord' and owner_id=$1")
-            .bind(&self.owner).execute(db).await?;
+        sqlx::query!("delete from public.samebot_runtime_locks where lock_name='samebot-zero.discord' and owner_id=$1",&self.owner).execute(db).await?;
         Ok(())
     }
 }
@@ -97,16 +88,12 @@ impl Bot {
     pub async fn startup(&self, crashed: bool) -> Result<()> {
         let ch = &self.home;
         let ids = self.backfill(ch, "").await?;
-        if !crashed || ids.is_empty() {
+        if !crashed || ids.is_empty() || automation::quiet(self.clock()) {
             return Ok(());
         }
-        let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
-            "select id,author,body,round(extract(epoch from now()-created))::bigint
+        let rows: Vec<(String, String, String, i64)> = sqlx::query!(r#"select id,author,body,round(extract(epoch from now()-created))::bigint as "age!"
              from samebot.chat where channel=$1 and id=any($2)
-             and not (author='samebot' and body='(silent)') order by created desc,seq desc limit 10",
-        )
-        .bind(ch)
-        .bind(&ids)
+             and not (author='samebot' and body='(silent)') order by created desc,seq desc limit 10"#,ch,&ids).map(|r|(r.id,r.author,r.body,r.age))
         .fetch_all(&self.db)
         .await?;
         if rows.first().is_none_or(|r| r.3 > 86400) {
@@ -123,6 +110,9 @@ impl Bot {
             ],
             "max_output_tokens":1200
         }),None).await?;
-        self.say(&id, ch, &model::text(&response)).await
+        if automation::quiet(self.clock()) {
+            return Ok(());
+        }
+        self.say(&id, ch, &model::text(&response.output)?).await
     }
 }

@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select key_message,author,context as \"context!: _\" from public.scrapbook_memories where key_message=$1 limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key_message",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "author",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "context!: _",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5ac3fef5418697cfbc452a77e69239e604e5c2defcc37278708bae09d2758671"
+}

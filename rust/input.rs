@@ -1,11 +1,36 @@
 //! Discord history as seen by the chat model. Keep display text out of identity checks.
 use super::*;
 use reqwest::Method;
-use sqlx::Row;
+use wire::{Message, Named};
+#[derive(Deserialize, Default)]
+struct ChannelInfo {
+    name: Option<String>,
+    #[serde(default)]
+    guild_id: String,
+    parent_id: Option<String>,
+    #[serde(rename = "type")]
+    kind: u8,
+    #[serde(default)]
+    recipients: Vec<wire::User>,
+}
+#[derive(Deserialize)]
+struct Guild {
+    roles: Vec<Named>,
+}
+fn history_messages(raw: Value) -> Result<Vec<Message>> {
+    let Value::Array(rows) = raw else {
+        anyhow::bail!("expected Discord messages")
+    };
+    rows.into_iter()
+        .filter(|row| !row.to_string().contains("sk-ant-"))
+        .map(|row| Ok(serde_json::from_value(row)?))
+        .collect()
+}
 
 #[derive(Clone)]
 pub struct Channel {
     pub label: String,
+    pub guild_id: String,
     pub seed: String,
     pub parent: Option<String>,
 }
@@ -16,17 +41,12 @@ struct MessageRow<'a> {
     author: &'a str,
     body: String,
     created: Option<&'a str>,
-    images: Value,
+    images: Vec<String>,
     reply: String,
 }
 
-pub fn regular(v: &Value) -> bool {
-    matches!(v["type"].as_u64().unwrap_or(0), 0 | 19 | 20 | 23)
-}
-pub(crate) fn display(user: &Value) -> &str {
-    user["global_name"]
-        .as_str()
-        .unwrap_or_else(|| s(user, "username"))
+pub fn regular(v: &Message) -> bool {
+    matches!(v.kind, 0 | 19 | 20 | 23)
 }
 fn age(seconds: f64) -> String {
     let n = seconds.round() as i64;
@@ -38,7 +58,7 @@ fn age(seconds: f64) -> String {
         _ => format!("{}d ago", (n + 43200) / 86400),
     }
 }
-fn line(id: &str, who: &str, body: &str, seconds: f64, reply: &str, images: &Value) -> String {
+fn line(id: &str, who: &str, body: &str, seconds: f64, reply: &str, images: &[String]) -> String {
     let author = if who == "samebot" {
         "samebot (you)"
     } else {
@@ -48,36 +68,35 @@ fn line(id: &str, who: &str, body: &str, seconds: f64, reply: &str, images: &Val
     if !reply.is_empty() {
         text.push_str(&format!("\n  (replying to {reply})"))
     }
-    for url in images
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
+    for url in images {
         text.push_str(&format!("\n  (image: {url})"));
     }
     text
 }
-fn reply_to(v: &Value, bot: &str) -> String {
-    let reference = &v["message_reference"];
-    let id = s(reference, "message_id");
+fn reply_to(v: &Message, bot: &str) -> String {
+    let Some(reference) = &v.message_reference else {
+        return String::new();
+    };
+    let Some(id) = &reference.message_id else {
+        return String::new();
+    };
     if id.is_empty()
-        || reference["channel_id"]
-            .as_str()
-            .is_some_and(|ch| ch != v["channel_id"])
+        || reference
+            .channel_id
+            .as_ref()
+            .is_some_and(|ch| ch != &v.channel_id)
     {
         return String::new();
     }
-    let m = &v["referenced_message"];
-    let author = if m["author"]["id"] == bot {
+    let Some(m) = &v.referenced_message else {
+        return format!("[msg {id}] by someone");
+    };
+    let author = if m.author.id == bot {
         "samebot (you)"
     } else {
-        display(&m["author"])
+        m.author.display()
     };
-    let body = s(m, "content")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let body = m.content.split_whitespace().collect::<Vec<_>>().join(" ");
     if body.is_empty() {
         return format!(
             "[msg {id}] by {}",
@@ -91,30 +110,36 @@ fn reply_to(v: &Value, bot: &str) -> String {
     };
     format!("[msg {id}] {author}: \"{cut}\"")
 }
-pub fn history_line(r: &sqlx::postgres::PgRow) -> String {
-    line(
-        r.get("id"),
-        r.get("author"),
-        r.get("body"),
-        r.get("seconds"),
-        r.get("reply"),
-        &r.get("images"),
-    )
+pub struct HistoryRow {
+    pub seq: i64,
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    pub images: sqlx::types::Json<Vec<String>>,
+    pub reply: String,
+    pub seconds: f64,
+    pub day: String,
 }
-fn enriched(v: &Value) -> String {
-    let mut text = s(v, "content").trim().to_string();
-    for u in v["mentions"].as_array().into_iter().flatten() {
-        let id = s(u, "id");
+pub fn history_line(r: &HistoryRow) -> String {
+    line(&r.id, &r.author, &r.body, r.seconds, &r.reply, &r.images)
+}
+fn enriched(v: &Message) -> String {
+    let mut text = v.content.trim().to_string();
+    for u in &v.mentions {
+        let id = &u.id;
         let name = format!(
             "@{}",
-            u["member"]["nick"].as_str().unwrap_or_else(|| display(u))
+            u.member
+                .as_ref()
+                .and_then(|m| m.nick.as_deref())
+                .unwrap_or_else(|| u.display())
         );
         text = text
             .replace(&format!("<@{id}>"), &name)
             .replace(&format!("<@!{id}>"), &name);
     }
-    for c in v["mention_channels"].as_array().into_iter().flatten() {
-        text = text.replace(&format!("<#{}>", s(c, "id")), &format!("#{}", s(c, "name")));
+    for c in &v.mention_channels {
+        text = text.replace(&format!("<#{}>", c.id), &format!("#{}", c.name));
     }
     if text.is_empty() {
         "(silent)".into()
@@ -123,100 +148,95 @@ fn enriched(v: &Value) -> String {
     }
 }
 impl Bot {
-    pub async fn fill_reply(&self, ch: &str, v: &mut Value) {
-        if v["message_reference"]["channel_id"]
-            .as_str()
-            .is_some_and(|id| id != ch)
-        {
-            v["referenced_message"] = Value::Null;
+    pub async fn fill_reply(&self, ch: &str, v: &mut Message) {
+        let Some(target) = &v.message_reference else {
+            return;
+        };
+        if target.channel_id.as_deref().is_some_and(|id| id != ch) {
+            v.referenced_message = None;
             return;
         }
-        let target = &v["message_reference"];
-        if v["referenced_message"].is_null()
-            && target["message_id"]
-                .as_str()
-                .is_some_and(crate::tools::snowflake)
-            && target["channel_id"].as_str().is_none_or(|id| id == ch)
-            && let Ok(m) = self
-                .discord
-                .api(
-                    Method::GET,
-                    &format!("/channels/{ch}/messages/{}", s(target, "message_id")),
-                    Value::Null,
-                )
-                .await
+        if v.referenced_message.is_none()
+            && let Some(id) = target
+                .message_id
+                .as_deref()
+                .filter(|id| crate::tools::snowflake(id))
+            && let Some(m) = optional(
+                Log::ReplyLookupFailed,
+                self.discord
+                    .api(
+                        Method::GET,
+                        &format!("/channels/{ch}/messages/{id}"),
+                        Value::Null,
+                    )
+                    .await,
+            )
             && !m.to_string().contains("sk-ant-")
         {
-            v["referenced_message"] = m;
+            v.referenced_message = optional(Log::ReplyLookupFailed, serde_json::from_value(m));
         }
     }
-    async fn message_row<'a>(&self, v: &'a Value) -> MessageRow<'a> {
-        let id = s(v, "id");
-        let who = if v["author"]["id"] == self.discord.id {
+    async fn message_row<'a>(&self, v: &'a Message) -> MessageRow<'a> {
+        let id = &v.id;
+        let who = if v.author.id == self.discord.id {
             "samebot"
         } else {
-            display(&v["author"])
+            v.author.display()
         };
         let mut text = enriched(v);
-        let guild = s(v, "guild_id");
+        let guild = v.guild_id.as_str();
         if guild == self.guild
             && text.contains("<#")
-            && let Ok(list) = self
-                .discord
-                .api(
-                    Method::GET,
-                    &format!("/guilds/{guild}/channels"),
-                    Value::Null,
-                )
-                .await
+            && let Some(list) = optional(
+                Log::ChannelLookupFailed,
+                self.discord
+                    .get::<Vec<Named>>(&format!("/guilds/{guild}/channels"))
+                    .await,
+            )
         {
-            for c in list.as_array().into_iter().flatten() {
-                text = text.replace(&format!("<#{}>", s(c, "id")), &format!("#{}", s(c, "name")));
+            for c in list {
+                text = text.replace(&format!("<#{}>", c.id), &format!("#{}", c.name));
             }
         }
         if guild == self.guild
             && text.contains("<@&")
-            && let Ok(g) = self
-                .discord
-                .api(Method::GET, &format!("/guilds/{guild}"), Value::Null)
-                .await
+            && let Some(g) = optional(
+                Log::ChannelLookupFailed,
+                self.discord.get::<Guild>(&format!("/guilds/{guild}")).await,
+            )
         {
-            for role in g["roles"].as_array().into_iter().flatten() {
+            for role in g.roles {
                 text = text.replace(
-                    &format!("<@&{}>", s(role, "id")),
-                    &format!("@{}", s(role, "name").trim_start_matches('@')),
+                    &format!("<@&{}>", role.id),
+                    &format!("@{}", role.name.trim_start_matches('@')),
                 );
             }
         }
         let reply = reply_to(v, &self.discord.id);
-        let images = json!(
-            v["attachments"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|a| s(a, "content_type").starts_with("image/"))
-                .filter_map(|a| a["url"].as_str())
-                .collect::<Vec<_>>()
-        );
+        let images = v
+            .attachments
+            .iter()
+            .filter(|a| a.image())
+            .map(|a| a.url.clone())
+            .collect();
         MessageRow {
             id,
             author: who,
             body: text,
-            created: v["timestamp"].as_str(),
+            created: v.timestamp.as_deref(),
             images,
             reply,
         }
     }
     async fn write_messages(&self, ch: &str, rows: &[MessageRow<'_>]) -> sqlx::Result<()> {
-        sqlx::query("insert into samebot.chat(id,channel,author,body,created,images,reply)
+        sqlx::query!("insert into samebot.chat(id,channel,author,body,created,images,reply)
             select m->>'id',$1,m->>'author',m->>'body',coalesce((m->>'created')::timestamptz,now()),m->'images',m->>'reply'
             from jsonb_array_elements($2) with ordinality as page(m,position) order by position
             on conflict (id) do update set images=excluded.images,reply=excluded.reply
-            where samebot.chat.channel=excluded.channel and (samebot.chat.images,samebot.chat.reply) is distinct from (excluded.images,excluded.reply)")
-            .bind(ch).bind(sqlx::types::Json(rows)).execute(&self.db).await?;
+            where samebot.chat.channel=excluded.channel and (samebot.chat.images,samebot.chat.reply) is distinct from (excluded.images,excluded.reply)",ch,serde_json::to_value(rows).map_err(|e|sqlx::Error::Encode(e.into()))?).execute(&self.db).await?;
         Ok(())
     }
-    pub async fn record_message(&self, ch: &str, v: &Value) -> Result<String> {
+    pub async fn record_message(&self, ch: &str, v: &Message) -> Result<String> {
         let m = self.message_row(v).await;
         self.write_messages(ch, std::slice::from_ref(&m)).await?;
         Ok(line(m.id, m.author, &m.body, 0., &m.reply, &m.images))
@@ -226,30 +246,39 @@ impl Bot {
         if let Some(name) = self.channels.lock().unwrap().get(ch) {
             return name.clone();
         }
-        let channel = self
-            .discord
-            .api(Method::GET, &format!("/channels/{ch}"), Value::Null)
-            .await
-            .unwrap_or_default();
-        let name = channel["name"].as_str().unwrap_or(ch);
+        let mut cache = true;
+        let mut metadata = |result| {
+            optional(Log::ChannelLookupFailed, result).unwrap_or_else(|| {
+                cache = false;
+                ChannelInfo::default()
+            })
+        };
+        let channel = metadata(
+            self.discord
+                .get::<ChannelInfo>(&format!("/channels/{ch}"))
+                .await,
+        );
+        let name = channel.name.as_deref().unwrap_or(ch);
         let mut seed = String::new();
         let mut parent_id = None;
-        let label = if let Some(parent) = channel["parent_id"]
-            .as_str()
-            .filter(|_| matches!(channel["type"].as_u64(), Some(10..=12)))
+        let label = if let Some(parent) = channel
+            .parent_id
+            .as_deref()
+            .filter(|_| matches!(channel.kind, 10..=12))
         {
-            let p = self
-                .discord
-                .api(Method::GET, &format!("/channels/{parent}"), Value::Null)
-                .await
-                .unwrap_or_default();
-            let parent_name = p["name"].as_str().unwrap_or(parent);
+            let p = metadata(
+                self.discord
+                    .get::<ChannelInfo>(&format!("/channels/{parent}"))
+                    .await,
+            );
+            let parent_name = p.name.as_deref().unwrap_or(parent);
             // A thread inherits visibility from its parent. Keep this seed out
             // of stored chat and never use a message-supplied parent id.
-            if channel["guild_id"] == self.guild
-                && p["guild_id"] == self.guild
+            if channel.guild_id == self.guild
+                && p.guild_id == self.guild
                 && let Ok(thread) = ch.parse::<u64>()
-                && let Ok(history) = self
+            {
+                let history = self
                     .discord
                     .api(
                         Method::GET,
@@ -260,34 +289,40 @@ impl Bot {
                         Value::Null,
                     )
                     .await
-            {
-                parent_id = Some(parent.to_owned());
-                let lines = history
-                    .as_array()
-                    .into_iter()
-                    .flatten()
+                    .and_then(history_messages);
+                let messages = match optional(Log::ThreadHistoryFailed, history) {
+                    Some(messages) => {
+                        parent_id = Some(parent.to_owned());
+                        messages
+                    }
+                    None => {
+                        cache = false;
+                        vec![]
+                    }
+                };
+                let lines = messages
+                    .iter()
                     .rev()
-                    .filter(|m| {
-                        regular(m)
-                            && !m.to_string().contains("sk-ant-")
-                            && (m["author"]["bot"] != true || m["author"]["id"] == self.discord.id)
-                    })
+                    .filter(|m| regular(m) && (!m.author.bot || m.author.id == self.discord.id))
                     .map(|m| {
-                        let who = if m["author"]["id"] == self.discord.id {
+                        let who = if m.author.id == self.discord.id {
                             "samebot"
                         } else {
-                            display(&m["author"])
+                            m.author.display()
                         };
-                        let age = s(m, "timestamp")
+                        let age = m
+                            .timestamp
+                            .as_deref()
+                            .unwrap_or_default()
                             .parse::<chrono::DateTime<chrono::Utc>>()
                             .map_or(0., |then| (chrono::Utc::now() - then).num_seconds() as f64);
                         line(
-                            s(m, "id"),
+                            &m.id,
                             who,
                             &enriched(m),
                             age,
                             &reply_to(m, &self.discord.id),
-                            &Value::Null,
+                            &[],
                         )
                     })
                     .collect::<Vec<_>>();
@@ -299,26 +334,32 @@ impl Bot {
                 }
             }
             format!("thread \"{name}\" in #{parent_name}")
-        } else if channel["type"] == 1 {
-            format!("dm with {}", display(&channel["recipients"][0]))
+        } else if channel.kind == 1 {
+            format!(
+                "dm with {}",
+                channel.recipients.first().map_or(ch, wire::User::display)
+            )
         } else {
             format!("#{name}")
         };
-        if channel["guild_id"] == self.guild
-            && let Ok(names) = self.emoji_names().await
+        if channel.guild_id == self.guild
+            && let Some(names) = optional(Log::EmojiLookupFailed, self.emoji_names().await)
             && !names.is_empty()
         {
             seed = format!("(custom emoji here: {})\n\n{seed}", names.join(", "));
         }
         let info = Channel {
+            guild_id: channel.guild_id,
             label,
             seed,
             parent: parent_id,
         };
-        self.channels
-            .lock()
-            .unwrap()
-            .insert(ch.into(), info.clone());
+        if cache {
+            self.channels
+                .lock()
+                .unwrap()
+                .insert(ch.into(), info.clone());
+        }
         info
     }
     pub async fn backfill(&self, ch: &str, before: &str) -> Result<Vec<String>> {
@@ -327,7 +368,7 @@ impl Bot {
         } else {
             format!("limit=50&before={before}")
         };
-        let mut recent = self
+        let recent = self
             .discord
             .api(
                 Method::GET,
@@ -335,14 +376,14 @@ impl Bot {
                 Value::Null,
             )
             .await?;
+        let mut recent = history_messages(recent)?;
         let mut rows = Vec::new();
-        for m in recent.as_array_mut().into_iter().flatten().rev() {
+        for m in recent.iter_mut().rev() {
             if !regular(m)
-                || m.to_string().contains("sk-ant-")
-                || m["author"]["bot"] == true
-                    && (m["author"]["id"] != self.discord.id
-                        || s(m, "content").starts_with("**:")
-                        || (s(m, "content").is_empty() && discord::image_attachment(m).is_none()))
+                || m.author.bot
+                    && (m.author.id != self.discord.id
+                        || m.content.starts_with("**:")
+                        || (m.content.is_empty() && discord::image_attachment(m).is_none()))
             {
                 continue;
             }
@@ -365,7 +406,7 @@ impl Bot {
     }
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     #[test]
     fn labels_messages_and_lists_images() {
@@ -376,25 +417,37 @@ mod tests {
                 "look at this",
                 120.,
                 "",
-                &json!(["https://cdn/x.png"])
+                &["https://cdn/x.png".into()]
             ),
             "[msg 1] [2m ago] alice: look at this\n  (image: https://cdn/x.png)"
         );
         assert_eq!(
-            line("2", "samebot", "nice", 60., "", &json!([])),
+            line("2", "samebot", "nice", 60., "", &[]),
             "[msg 2] [1m ago] samebot (you): nice"
         );
         assert_eq!(age(2.), "just now");
     }
+    pub(crate) fn fixture(mut v: Value) -> Message {
+        v["id"] = json!("1");
+        v["channel_id"] = json!("2");
+        v["author"] = json!({"id":"3","username":"alice"});
+        if v.get("content").is_none() {
+            v["content"] = json!("");
+        }
+        serde_json::from_value(v).unwrap()
+    }
     #[test]
     fn reply_snippets() {
-        let v = json!({"message_reference":{"message_id":"4"},"referenced_message":{"author":{"id":"bot"},"content":"the moon is   made of\ncheese ".repeat(10)}});
+        let v = json!({"message_reference":{"message_id":"4"},"referenced_message":{"id":"4","channel_id":"2","author":{"id":"bot","username":"bot"},"content":"the moon is   made of\ncheese ".repeat(10)}});
         assert_eq!(
-            reply_to(&v, "bot"),
+            reply_to(&fixture(v), "bot"),
             "[msg 4] samebot (you): \"the moon is made of cheese the moon is made of cheese the moon is made of cheese…\""
         );
         assert_eq!(
-            reply_to(&json!({"message_reference":{"message_id":"3"}}), "bot"),
+            reply_to(
+                &fixture(json!({"message_reference":{"message_id":"3"}})),
+                "bot"
+            ),
             "[msg 3] by someone"
         );
     }

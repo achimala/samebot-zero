@@ -3,7 +3,8 @@
 Samebot is a Discord bot for one server and its members' DMs. A Rust worker owns the Discord connection, chat history, model calls, tools and job queue. Postgres with pgvector holds its state. The simulator and operations scripts use TypeScript.
 
 - Mention samebot, reply to it or DM it. Ask it to remember a preference, search earlier messages, react, create media or research a question.
-- Ask in the main channel to file a GitHub issue. The issue will be public. Keep private details out of the request.
+- Ask Samebot to [schedule a future turn](docs/schedules.md). Ask “what’s scheduled here?” or “how much have automations spent this month?” to check on them.
+- Ask Samebot to file a GitHub issue. The issue will be public. Keep private details out of the request.
 - The owner and members with [linked Claude coding accounts](docs/coding-accounts.md) can start a fix. Ask “Samebot, can you fix #42?” or reply “Can you implement this?” to a filed issue. Samebot posts recordings and a PR in a thread. The owner can request changes, merge after CI or open a revert PR.
 - Run `/img`, `/video`, `/gif`, `/emoji`, `/gifemoji`, `/rememberimage` or `/debug`. Generated attachments carry the prompt in alt text. Edit makes a new version and appends the edit instructions to that history. React with 🤖 to make an emoji preview.
 
@@ -25,6 +26,7 @@ In another terminal, run `pnpm fakecord say general alice '@samebot hello'` and 
 
 ```sh
 cargo fmt --check
+pnpm exec tsx scripts/check-sql.ts
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
@@ -32,6 +34,10 @@ pnpm exec tsc --noEmit
 pnpm lint
 pnpm test --run
 ```
+
+Rust owns the tool arguments in [contract.rs](rust/contract.rs). After changing them, run `UPDATE_TOOLS=1 cargo test fakecord_contract` and commit the generated Fakecord types. Normal tests reject stale bindings.
+
+SQLx checks queries offline using the committed `.sqlx` directory. After changing queries or the schema, run `pnpm exec tsx scripts/check-sql.ts --write` and commit the updated metadata. CI repeats the check against an empty, temporary Fakecord database.
 
 The integration suite launches the actual debug binary. Rebuild it when Rust changes.
 
@@ -51,6 +57,7 @@ Render runs `pnpm install --frozen-lockfile && pnpm build`, then `node dist/inde
 | IMAGE_OF_DAY_CHANNEL_ID, EMOJI_GUILD_ID | Optional destinations, default to the main channel and guild. The emoji server needs a general channel and emoji management permission. |
 | GITHUB_TOKEN | Issues, contents and pull requests with write access to this repo, plus read access to checks and commit statuses. |
 | RENDER_API_KEY | Read filtered worker diagnostics for anyone in chat and supply owner self-fix snapshots. |
+| AUTOMATION_MONTHLY_USD | Shared automation allowance within MONTHLY_USD (default 15 USD). Zero disables scheduled model calls. |
 | MONTHLY_USD, SELF_FIX_BUDGET_CENTS | Estimated monthly OpenAI threshold (default 180 USD) and individual coding session limit (default 1500 cents). |
 
 The public source stores a SHA-256 digest of the owner's numeric Discord ID in rust/main.rs. Only local fakecord uses a synthetic owner ID. Review the [runtime](docs/rust-runtime.md) and [self-fix](docs/self-fix.md) notes before deployment.

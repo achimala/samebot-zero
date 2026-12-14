@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from samebot.events where state in ('done','failed') and updated<now()-interval '7 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "bf9c5bba1fb5ff44b9846beff3ab002a886b01050a7f5053a340f1307a90ca11"
+}

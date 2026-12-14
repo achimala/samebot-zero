@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from public.scrapbook_memories where id=(select id from public.scrapbook_memories where key_message=$1 limit 1) returning key_message,author,context as \"context!: _\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key_message",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "author",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "context!: _",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "906d9f714b633b0eda0bcbd0f6b32c927d0e55fc717d8487005b0c3848d68bd5"
+}

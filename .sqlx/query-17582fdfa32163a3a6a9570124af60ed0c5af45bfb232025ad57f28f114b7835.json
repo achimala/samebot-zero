@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.coding_runs(id,actor,provider,version,channel,task,pr,revision,cap)\n             select $1,actor,provider,version,$3,$4,$5,$6,job_limit\n             from samebot.coding_accounts where actor=$2 and provider='claude'\n             on conflict do nothing returning cap",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "cap",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "17582fdfa32163a3a6a9570124af60ed0c5af45bfb232025ad57f28f114b7835"
+}

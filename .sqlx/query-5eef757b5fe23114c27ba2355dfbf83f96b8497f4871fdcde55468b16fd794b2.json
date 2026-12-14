@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select author||': '||left(body,500) as \"value!\" from samebot.chat\n           where channel=$1 and to_tsvector('simple',body) @@ websearch_to_tsquery('simple',$2) order by created desc,seq desc limit 6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5eef757b5fe23114c27ba2355dfbf83f96b8497f4871fdcde55468b16fd794b2"
+}

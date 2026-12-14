@@ -1,0 +1,80 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id,channel,thread,task,status as \"status!: JobState\",branch,run_id,pr,sha,session,scheduled from samebot.jobs\n                where status in ('queued','starting','running','publishing') order by created",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "channel",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "thread",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "task",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "status!: JobState",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "branch",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "run_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "pr",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 8,
+        "name": "sha",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "session",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "scheduled",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "a0088a1c3d9bd35fbae803ad9278b8abb942548f09cf6b62a4be9db55a85ddc7"
+}

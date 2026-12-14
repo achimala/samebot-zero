@@ -76,3 +76,39 @@ alter table samebot.chat add column if not exists reply text not null default ''
 create table if not exists samebot.computers (
  channel text primary key, container text not null unique, used timestamptz not null default now()
 );
+
+-- Times are Unix seconds. Recurrence is evaluated in the schedule's wall clock.
+create table if not exists samebot.schedules (
+ id bigserial primary key, channel text not null, creator text not null, task text not null,
+ zone text not null, cadence text not null check(cadence in ('once','daily','weekly','weekdays','monthly')),
+ due bigint, remaining int check(remaining>0), cancelled boolean not null default false,
+ anchor_day int not null, created timestamptz not null default now()
+);
+create index if not exists due_schedules on samebot.schedules(due) where due is not null;
+alter table samebot.usage add column if not exists scheduled boolean not null default false;
+alter table samebot.jobs add column if not exists scheduled boolean not null default false;
+
+-- Apply to new writes on existing installations without scanning historical rows.
+do $$ begin
+ if not exists (select from pg_constraint where conrelid='samebot.jobs'::regclass and conname='job_state') then
+  alter table samebot.jobs add constraint job_state check (
+   status in ('queued','starting','running','publishing','blocked','done','failed','review','feedback','merged','superseded')
+   and (status not in ('queued','starting') or session is null)
+   and (status not in ('running','publishing') or (nullif(session,'') is not null and (branch is null)=(sha is null)))
+   and (status not in ('review','feedback','merged') or pr is not null)
+   and (pr is null or nullif(sha,'') is not null)
+   and (run_id is null or (branch is not null and requester is not null))
+  ) not valid;
+  alter table samebot.events add constraint event_state check (
+   state in ('queued','running','done','failed') and kind in
+   ('MESSAGE_CREATE','MESSAGE_REACTION_ADD','INTERACTION_CREATE','CODING_LINKED','SCHEDULE','WAKE')
+  ) not valid;
+  alter table samebot.schedules add constraint schedule_state check (
+   anchor_day between 1 and 31 and (due is null or (not cancelled and (cadence<>'once' or remaining is not distinct from 1)))
+  ) not valid;
+  alter table samebot.coding_runs add constraint run_state check (
+   state in ('pending','approved','finished') and (state='pending')=(approved is null)
+   and (pr is null)=(revision is null)
+  ) not valid;
+ end if;
+end $$;

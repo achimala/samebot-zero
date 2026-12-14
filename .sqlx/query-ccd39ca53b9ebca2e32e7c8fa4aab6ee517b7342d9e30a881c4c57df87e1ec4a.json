@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from samebot.link_tickets where expires<=now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "ccd39ca53b9ebca2e32e7c8fa4aab6ee517b7342d9e30a881c4c57df87e1ec4a"
+}

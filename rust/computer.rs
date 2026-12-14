@@ -4,34 +4,31 @@ use super::*;
 
 impl Bot {
     pub async fn computer(&self, ch: &str) -> Result<Value> {
-        let existing:Option<String>=sqlx::query_scalar("select container from samebot.computers where channel=$1 and used>now()-interval '19 minutes'")
-            .bind(ch).fetch_optional(&self.db).await?;
+        let existing:Option<String>=sqlx::query_scalar!("select container from samebot.computers where channel=$1 and used>now()-interval '19 minutes'",ch).fetch_optional(&self.db).await?;
         Ok(
             json!({"type":"code_interpreter","container":existing.map(Value::String).unwrap_or(json!({"type":"auto"}))}),
         )
     }
 
-    pub async fn answer(&self, ch: &str, id: &str, items: &[Value]) -> Result<String> {
-        let mut text = model::text(&json!({"output":[items.last()]}));
+    pub async fn answer(
+        &self,
+        ch: &str,
+        id: &str,
+        items: &[model::Item],
+        mut text: String,
+    ) -> Result<String> {
         let mut count = 0;
-        for part in items
-            .iter()
-            .rev()
-            .take_while(|item| item["role"] != "user")
-            .flat_map(|v| v["content"].as_array().into_iter().flatten())
-        {
-            for citation in part["annotations"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|a| a["type"] == "container_file_citation")
-            {
-                let container = s(citation, "container_id");
-                let file = s(citation, "file_id");
-                let name = s(citation, "filename")
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or_default();
+        for part in items.iter().rev().flat_map(model::Item::parts) {
+            for citation in &part.annotations {
+                let model::Annotation::ContainerFileCitation {
+                    container_id: container,
+                    file_id: file,
+                    filename,
+                } = citation
+                else {
+                    continue;
+                };
+                let name = filename.rsplit('/').next().unwrap_or_default();
                 if count >= 10
                     || name.is_empty()
                     || ![container, file].iter().all(|id| {
@@ -43,8 +40,8 @@ impl Bot {
                 {
                     continue;
                 }
-                let owned=items.iter().any(|x|x["type"]=="code_interpreter_call"&&x["container_id"]==container)
-                    || sqlx::query_scalar::<_,bool>("select exists(select from samebot.computers where channel=$1 and container=$2)").bind(ch).bind(container).fetch_one(&self.db).await?;
+                let owned=items.iter().any(|x|x.container()==Some(container.as_str()))
+                    || sqlx::query_scalar!(r#"select exists(select from samebot.computers where channel=$1 and container=$2) as "value!""#,ch,container).fetch_one(&self.db).await?;
                 if !owned {
                     continue;
                 }
@@ -73,6 +70,14 @@ impl Bot {
                     .replace(&format!("[{name}]"), name);
             }
         }
+        ensure!(
+            count > 0
+                || !text.trim().is_empty()
+                || items
+                    .iter()
+                    .any(|i| matches!(i, model::Item::FunctionCallOutput)),
+            "empty final answer"
+        );
         Ok(text)
     }
 }

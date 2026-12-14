@@ -1,20 +1,34 @@
 //! All recall is scoped to the conversation. Never infer DM visibility from a display name.
 use super::*;
-use sqlx::Row;
 
-// Keep the stored key of a legacy /path note. Its leading slash is optional
-// when reading or writing. The cutoff protects concurrent foreground edits.
-const SAVE_NOTE: &str = "insert into samebot.notes(channel,name,body,source,embedding)
-    values ($1, coalesce((select name from samebot.notes where channel=$1 and ltrim(name,'/')=$2
-        order by updated desc,name limit 1),$2),$3,$4,$5::text::vector)
-    on conflict(channel,name) do update set body=excluded.body,source=excluded.source,
-      embedding=excluded.embedding,updated=now()
-    where $6::text is null or samebot.notes.updated <= $6::text::timestamptz";
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Consolidation {
+    summary: String,
+    notes: Vec<Note>,
+    idea: Option<Idea>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Note {
+    name: String,
+    text: String,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Idea {
+    topic: String,
+    at: String,
+}
 
 impl Bot {
-    async fn vector(&self, text: &str) -> Result<String> {
+    async fn vector(&self, text: &str) -> Option<String> {
+        optional(Log::EmbeddingFailed, self.embedding(text).await)
+    }
+    async fn embedding(&self, text: &str) -> Result<String> {
         if self.test {
             return Ok(format!("[1{}]", ",0".repeat(511)));
+        }
+        #[derive(Deserialize)]
+        struct Vector {
+            embedding: Vec<f64>,
         }
         let response = self
             .model
@@ -26,46 +40,48 @@ impl Bot {
             .send()
             .await?
             .error_for_status()?
-            .json::<Value>()
+            .json::<Page<Vector>>()
             .await?;
-        Ok(response["data"][0]["embedding"].to_string())
+        Ok(serde_json::to_string(
+            &response
+                .data
+                .first()
+                .context("missing embedding")?
+                .embedding,
+        )?)
     }
     pub async fn remember(&self, ch: &str, name: &str, text: &str, source: &str) -> Result<()> {
         let name = name.trim().trim_start_matches('/');
         ensure!(valid(name, text), "invalid or oversized note");
-        let vector = self.vector(text).await.ok();
-        sqlx::query(SAVE_NOTE)
-            .bind(ch)
-            .bind(name)
-            .bind(text)
-            .bind(source)
-            .bind(vector)
-            .bind(None::<String>)
-            .execute(&self.db)
-            .await?;
+        let vector = self.vector(text).await;
+        sqlx::query_file!(
+            "rust/save_note.sql",
+            ch,
+            name,
+            text,
+            source,
+            vector,
+            None::<String>
+        )
+        .execute(&self.db)
+        .await?;
         Ok(())
     }
 
     pub async fn recall(&self, ch: &str, q: &str) -> Result<String> {
         let q = q.trim().trim_start_matches('/');
-        if let Some(body) = sqlx::query_scalar::<_, String>(
-            "select body from samebot.notes where channel=$1 and ltrim(name,'/')=$2 order by updated desc,name limit 1",
-        )
-        .bind(ch)
-        .bind(q)
+        if let Some(body) = sqlx::query_scalar!("select body from samebot.notes where channel=$1 and ltrim(name,'/')=$2 order by updated desc,name limit 1",ch,q)
         .fetch_optional(&self.db)
         .await?
         {
             return Ok(body);
         }
-        let mut matches:Vec<String>=sqlx::query_scalar("select author||': '||left(body,500) from samebot.chat
-           where channel=$1 and to_tsvector('simple',body) @@ websearch_to_tsquery('simple',$2) order by created desc,seq desc limit 6")
-            .bind(ch).bind(q).fetch_all(&self.db).await?;
-        let vector = self.vector(q).await.ok();
-        let notes:Vec<String>=sqlx::query_scalar("select name||': '||left(body,2500) from samebot.notes
+        let mut matches:Vec<String>=sqlx::query_scalar!(r#"select author||': '||left(body,500) as "value!" from samebot.chat
+           where channel=$1 and to_tsvector('simple',body) @@ websearch_to_tsquery('simple',$2) order by created desc,seq desc limit 6"#,ch,q).fetch_all(&self.db).await?;
+        let vector = self.vector(q).await;
+        let notes:Vec<String>=sqlx::query_scalar!(r#"select name||': '||left(body,2500) as "value!" from samebot.notes
             where channel=$1 and (strpos(lower(name||' '||body),lower($2))>0 or embedding is not null and $3::text is not null)
-            order by (strpos(lower(name||' '||body),lower($2))>0) desc,embedding <=> $3::text::vector,updated desc limit 4")
-            .bind(ch).bind(q).bind(vector).fetch_all(&self.db).await?;
+            order by (strpos(lower(name||' '||body),lower($2))>0) desc,embedding <=> $3::text::vector,updated desc limit 4"#,ch,q,vector).fetch_all(&self.db).await?;
         matches.extend(notes);
         Ok(if matches.is_empty() {
             "nothing found".into()
@@ -76,9 +92,8 @@ impl Bot {
 
     async fn notes(&self, ch: &str) -> Result<Vec<(String, String)>> {
         Ok(
-            sqlx::query_as("select distinct on (ltrim(name,'/')) ltrim(name,'/'),body from samebot.notes where channel=$1
-                    order by ltrim(name,'/'),updated desc,name")
-                .bind(ch)
+            sqlx::query!(r#"select distinct on (ltrim(name,'/')) ltrim(name,'/') as "name!",body from samebot.notes where channel=$1
+                    order by ltrim(name,'/'),updated desc,name"#,ch).map(|r|(r.name,r.body))
                 .fetch_all(&self.db)
                 .await?,
         )
@@ -92,24 +107,24 @@ impl Bot {
         aliases: &Value,
         vector: Option<&str>,
     ) -> Result<Vec<Vec<String>>> {
-        Ok(sqlx::query_scalar(
-            "select array(select body from samebot.notes where channel=$1 and
+        Ok(sqlx::query_scalar!(
+            r#"select array(select body from samebot.notes where channel=$1 and
                (names ? lower(ltrim(name,'/')) or names ? lower(source))
-               order by embedding <=> $3::text::vector, updated desc limit 3)
-             from jsonb_array_elements($2) with ordinality as speakers(names,pos) order by pos",
+               order by embedding <=> $3::text::vector, updated desc limit 3) as "value!"
+             from jsonb_array_elements($2) with ordinality as speakers(names,pos) order by pos"#,
+            ch,
+            aliases,
+            vector
         )
-        .bind(ch)
-        .bind(aliases)
-        .bind(vector)
         .fetch_all(&self.db)
         .await?)
     }
 
-    async fn relevant(&self, ch: &str, rows: &[sqlx::postgres::PgRow]) -> Result<String> {
+    async fn relevant(&self, ch: &str, rows: &[input::HistoryRow]) -> Result<String> {
         let recent: Vec<_> = rows
             .iter()
             .take(30)
-            .map(|r| (r.get("author"), r.get("body")))
+            .map(|r| (r.author.clone(), r.body.clone()))
             .collect();
         let (speakers, query) = speakers(&recent);
         if speakers.is_empty() || query.is_empty() {
@@ -130,7 +145,7 @@ impl Bot {
         let mut facts = self.facts(ch, &aliases, None).await?;
         // With zero or one fact per speaker no vector can change the order.
         if facts.iter().any(|list| list.len() > 1)
-            && let Ok(vector) = self.vector(&query).await
+            && let Some(vector) = self.vector(&query).await
         {
             facts = self.facts(ch, &aliases, Some(&vector)).await?;
         }
@@ -139,22 +154,19 @@ impl Bot {
         ))
     }
 
-    async fn recent(&self, ch: &str) -> Result<Vec<sqlx::postgres::PgRow>> {
+    async fn recent(&self, ch: &str) -> Result<Vec<input::HistoryRow>> {
         // Recall includes the trigger. History excludes it, so read one extra row.
-        Ok(sqlx::query(
-            "select id,author,body,reply,images,extract(epoch from now()-created)::float8 as seconds
-             from samebot.chat where channel=$1 order by created desc,seq desc limit 51",
-        )
-        .bind(ch)
+        Ok(sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,reply,images as "images!: _",extract(epoch from now()-created)::float8 as "seconds!", (created at time zone 'America/Los_Angeles')::date::text as "day!"
+             from samebot.chat where channel=$1 order by created desc,seq desc limit 51"#,ch)
         .fetch_all(&self.db)
         .await?)
     }
 
-    fn history(rows: &[sqlx::postgres::PgRow], exclude: &str) -> String {
+    fn history(rows: &[input::HistoryRow], exclude: &str) -> String {
         let mut remaining = 24000;
         let mut recent = rows
             .iter()
-            .filter(|r| r.get::<&str, _>("id") != exclude)
+            .filter(|r| r.id != exclude)
             .take(50)
             .map(input::history_line)
             .take_while(|row| {
@@ -170,11 +182,10 @@ impl Bot {
         ch: &str,
         id: &str,
         trigger: &str,
-        v: &Value,
+        v: Option<&wire::Message>,
     ) -> Result<Vec<Value>> {
         let summary =
-            sqlx::query_scalar::<_, String>("select body from samebot.summaries where channel=$1")
-                .bind(ch)
+            sqlx::query_scalar!("select body from samebot.summaries where channel=$1", ch)
                 .fetch_optional(&self.db);
         let (mut notes, summary, rows) = tokio::try_join!(
             self.notes(ch),
@@ -217,7 +228,10 @@ impl Bot {
             trigger.push_str(&timely(self.relevant(ch, &rows)).await);
         }
         let mut content = vec![json!({"type":"input_text","text":trigger})];
-        for message in [v, &v["referenced_message"]] {
+        for message in v
+            .into_iter()
+            .chain(v.and_then(|m| m.referenced_message.as_deref()))
+        {
             content.extend(self.vision_inputs(message).await);
         }
         items.push(json!({"role":"user","content":content}));
@@ -225,10 +239,10 @@ impl Bot {
     }
 
     pub async fn consolidate(&self) -> Result<()> {
-        let active: Vec<(String,i64, String, i64)> = sqlx::query_as("select c.channel,coalesce(s.through,0),coalesce(s.body,''),max(c.seq)
+        let active: Vec<(String,i64, String, i64)> = sqlx::query!(r#"select c.channel,coalesce(s.through,0) as "cursor!",coalesce(s.body,'') as "body!",max(c.seq) as "last!"
             from samebot.chat c left join samebot.summaries s using(channel)
             where c.seq>coalesce(s.through,0) and not exists (select from samebot.jobs where thread=c.channel and thread<>samebot.jobs.channel)
-            group by 1,2,3").fetch_all(&self.db).await?;
+            group by 1,2,3"#).map(|r|(r.channel,r.cursor,r.body,r.last)).fetch_all(&self.db).await?;
         for (ch, mut cursor, mut summary, limit) in active {
             while cursor < limit {
                 match self.summarize(&ch, cursor, limit, &summary).await {
@@ -238,8 +252,7 @@ impl Bot {
                     }
                     Err(e) => {
                         log(
-                            40,
-                            "memory consolidation failed",
+                            Log::MemoryConsolidationFailed,
                             json!({"error":e.to_string()}),
                         );
                         break;
@@ -258,10 +271,9 @@ impl Bot {
         limit: i64,
         previous: &str,
     ) -> Result<(i64, String)> {
-        let rows=sqlx::query("select seq,id,author,body,images,reply,extract(epoch from now()-created)::float8 as seconds,
-            (created at time zone 'America/Los_Angeles')::date::text as day from samebot.chat
-            where channel=$1 and seq>$2 and seq<=$3 order by seq limit 1500")
-            .bind(ch).bind(cursor).bind(limit).fetch_all(&self.db).await?;
+        let rows=sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,images as "images!: _",reply,extract(epoch from now()-created)::float8 as "seconds!",
+            (created at time zone 'America/Los_Angeles')::date::text as "day!" from samebot.chat
+            where channel=$1 and seq>$2 and seq<=$3 order by seq limit 1500"#,ch,cursor,limit).fetch_all(&self.db).await?;
         let mut through = cursor;
         let mut transcript = String::new();
         let mut day = "";
@@ -270,18 +282,27 @@ impl Bot {
             if !transcript.is_empty() && transcript.len() + line.len() > 240000 {
                 break;
             }
-            day = row.get("day");
-            through = row.get("seq");
+            day = &row.day;
+            through = row.seq;
             transcript.push_str(&line);
             transcript.push('\n');
         }
         ensure!(through > cursor, "empty memory batch");
         let label = self.channel_info(ch).await.label;
-        let cutoff: String = sqlx::query_scalar("select now()::text")
+        let cutoff: String = sqlx::query_scalar!(r#"select now()::text as "value!""#)
             .fetch_one(&self.db)
             .await?;
         let notes = self.notes(ch).await?;
-        let system = include_str!("consolidate.md").replace("{day}", day);
+        let system = include_str!("consolidate.md")
+            .replace("{day}", day)
+            .replace(
+                "{now}",
+                &self
+                    .clock()
+                    .with_timezone(&chrono_tz::America::Los_Angeles)
+                    .format("%Y-%m-%dT%H:%M")
+                    .to_string(),
+            );
         let mut info = format!("Previous summary: {previous}\n");
         let mut supplied = std::collections::HashSet::new();
         for (name, text) in &notes {
@@ -294,45 +315,53 @@ impl Bot {
             "instructions":system,
             "input":[{"role":"user","content":format!("{info}\n\n{label}:\n{transcript}")}],
             "max_output_tokens":8000,
-            "text":{"format":{"type":"json_schema","name":"memory","strict":true,"schema":{
-                "type":"object","additionalProperties":false,"required":["summary","notes"],"properties":{
-                    "summary":{"type":"string"},"notes":{"type":"array","items":{"type":"object","additionalProperties":false,
-                        "required":["name","text"],"properties":{"name":{"type":"string"},"text":{"type":"string"}}}}
-                }}}}
+            "text":{"format":{"type":"json_schema","name":"memory","strict":true,"schema":contract::output_schema::<Consolidation>()?}}
         });
         let lane = format!("summary-{through}");
         let response = self.response(ch, &lane, request, None).await?;
-        let result: Value = serde_json::from_str(&model::text(&response))?;
-        let body = s(&result, "summary");
+        let result: Consolidation = serde_json::from_str(&model::text(&response.output)?)?;
+        let body = result.summary;
         ensure!(!body.trim().is_empty(), "missing summary");
         let mut writes = vec![];
-        for update in result["notes"].as_array().context("missing notes")? {
-            let name = s(update, "name").trim_start_matches('/');
-            let text = s(update, "text");
+        for update in &result.notes {
+            let name = update.name.trim_start_matches('/');
+            let text = update.text.as_str();
             ensure!(valid(name, text), "invalid memory update");
             if let Some((_, old)) = notes.iter().find(|(path, _)| path == name)
                 && (!supplied.contains(name) || old == text)
             {
                 continue;
             }
-            writes.push((name, text, self.vector(text).await.ok()));
+            writes.push((name, text, self.vector(text).await));
         }
         let mut tx = self.db.begin().await?;
         for (name, text, embedding) in writes {
-            sqlx::query(SAVE_NOTE)
-                .bind(ch)
-                .bind(name)
-                .bind(text)
-                .bind(&lane)
-                .bind(embedding)
-                .bind(&cutoff)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query_file!(
+                "rust/save_note.sql",
+                ch,
+                name,
+                text,
+                &lane,
+                embedding,
+                &cutoff
+            )
+            .execute(&mut *tx)
+            .await?;
         }
-        sqlx::query("insert into samebot.summaries values ($1,$2,$3) on conflict(channel) do update set through=excluded.through,body=excluded.body")
-            .bind(ch).bind(through).bind(body).execute(&mut *tx).await?;
+        // A suggestion can only enter the same channel's backlog. The bot owns it.
+        if let Some(idea) = result.idea
+            && !idea.topic.trim().is_empty()
+            && !idea.topic.contains("sk-ant-")
+            && let Some(at) = automation::idea_time(&idea.at, self.clock())
+        {
+            let topic = idea.topic.trim();
+            sqlx::query!("insert into samebot.schedules(channel,creator,task,zone,cadence,due,remaining,anchor_day)
+                select $1,$2,$3,'America/Los_Angeles','once',$4,1,1 where not exists
+                (select from samebot.schedules where channel=$1 and task=$3 and creator=$2 and due is not null)",ch,&self.discord.id,topic,at).execute(&mut *tx).await?;
+        }
+        sqlx::query!("insert into samebot.summaries values ($1,$2,$3) on conflict(channel) do update set through=excluded.through,body=excluded.body",ch,through,body).execute(&mut *tx).await?;
         tx.commit().await?;
-        Ok((through, body.into()))
+        Ok((through, body))
     }
 }
 
@@ -451,11 +480,12 @@ fn round_robin(notes: &[(&str, Vec<String>)]) -> String {
 }
 
 async fn timely(f: impl Future<Output = Result<String>>) -> String {
-    tokio::time::timeout(Duration::from_secs(2), f)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default()
+    let result = tokio::time::timeout(Duration::from_secs(2), f).await;
+    optional(
+        Log::MemoryLookupFailed,
+        result.map_err(anyhow::Error::from).and_then(|r| r),
+    )
+    .unwrap_or_default()
 }
 fn cache(body: &str, ttl: &str) -> Value {
     json!({"role":"user","content":[{"type":"input_text","text":body,"prompt_cache_breakpoint":{"mode":"explicit","ttl":ttl}}]})

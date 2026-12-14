@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.events(id,channel,kind,data) values ($1,$2,'CODING_LINKED',$3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3f50f8a499c882c68914240c404e4e0026e6928034f1909b225a5178369336a9"
+}

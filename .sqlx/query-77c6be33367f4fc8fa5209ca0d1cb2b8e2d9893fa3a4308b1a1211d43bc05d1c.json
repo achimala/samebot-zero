@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select creator,channel,zone,remaining,due as \"due!\",cadence as \"cadence!: Cadence\",anchor_day\n            from samebot.schedules where id=$1 and due <= $2 for update skip locked",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "creator",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "channel",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "zone",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "remaining",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 4,
+        "name": "due!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "cadence!: Cadence",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "anchor_day",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "77c6be33367f4fc8fa5209ca0d1cb2b8e2d9893fa3a4308b1a1211d43bc05d1c"
+}

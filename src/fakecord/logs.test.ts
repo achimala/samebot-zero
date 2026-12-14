@@ -1,11 +1,13 @@
+import type { Logs } from "./tools.generated";
 import { expect, it } from "vitest";
 import { startBot, stopBot } from "./bot";
 import { Fakecord } from "./server";
 
+const defaults: Logs = { kind: "logs", level: "all", minutes: null, start: null, end: null, query: null, limit: null };
 it("explains a missing key without contacting Render", async () => {
   const server = new Fakecord({
     brainScript: {
-      replies: [{ steps: [{ tool: "read_logs", input: {} }, { say: "$result" }] }],
+      replies: [{ steps: [{ tool: "read_logs", input: defaults }, { say: "$result" }] }],
     },
   });
   await server.start();
@@ -39,9 +41,9 @@ it("shares filtered diagnostics with members, filters the worker logs and reads 
   await server.startDb();
   const child = startBot(server, { brain: "scripted" });
   const calls = () => server.trace.events.filter((e) => e.kind === "render");
-  const ask = async (actor: string, input: Record<string, unknown>) => {
+  const ask = async (actor: string, input: Partial<Logs>) => {
     server.brain.setScript({
-      replies: [{ steps: [{ tool: "read_logs", input }, { say: "$result" }] }],
+      replies: [{ steps: [{ tool: "read_logs", input: { ...defaults, ...input } }, { say: "$result" }] }],
     });
     const replies = () => server.read("general").filter((m) => m.author.bot && m.content);
     const count = replies().length;

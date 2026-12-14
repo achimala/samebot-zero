@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id,author,body,stamp as \"stamp!\" from (select seq,id,author,body,(extract(epoch from created)*1000)::bigint as stamp\n            from samebot.chat where channel=$1 and seq <= (select seq from samebot.chat where id=$2)\n            order by created desc,seq desc limit 50) recent where author<>'samebot' order by stamp,seq",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "author",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "body",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "stamp!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "e6506a54d899ebfceb9afe1b26e0e5b3a433f30b88bdc754c6de84d349c36fe5"
+}

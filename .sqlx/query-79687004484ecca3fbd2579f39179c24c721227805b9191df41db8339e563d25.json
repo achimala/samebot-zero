@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select result from samebot.actions where id=$1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "result",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "79687004484ecca3fbd2579f39179c24c721227805b9191df41db8339e563d25"
+}

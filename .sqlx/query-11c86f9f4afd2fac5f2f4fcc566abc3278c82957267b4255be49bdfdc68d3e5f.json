@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select pr,sha,requester from samebot.jobs where thread=$1 and thread<>channel\n             and branch is not null and status not in ('merged','superseded') order by created desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pr",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "sha",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "requester",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "11c86f9f4afd2fac5f2f4fcc566abc3278c82957267b4255be49bdfdc68d3e5f"
+}

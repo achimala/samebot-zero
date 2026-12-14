@@ -3,11 +3,53 @@
 use super::*;
 use async_openai::types::responses::websocket::ResponsesClientEvent;
 use futures_util::SinkExt;
+use serde::Deserialize;
 use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 
-type Answer = oneshot::Sender<Result<Value>>;
+#[derive(Deserialize, Debug, PartialEq)]
+enum FrameKind {
+    #[serde(rename = "response.completed")]
+    Completed,
+    #[serde(rename = "response.failed")]
+    Failed,
+    #[serde(rename = "response.incomplete")]
+    Incomplete,
+    #[serde(rename = "error")]
+    Error,
+    #[serde(other)]
+    Other,
+}
+#[derive(Deserialize)]
+struct Event {
+    #[serde(rename = "type")]
+    kind: FrameKind,
+    stream_id: Option<String>,
+    #[serde(default)]
+    response: Value,
+    error: Option<ProviderError>,
+}
+#[derive(Deserialize, Default)]
+struct ProviderError {
+    code: Option<String>,
+    param: Option<String>,
+    message: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Completed,
+    #[serde(other)]
+    Other,
+}
+#[derive(Deserialize)]
+struct ResponseStatus {
+    status: Option<Status>,
+    error: Option<ProviderError>,
+}
+type Answer = oneshot::Sender<Result<Event>>;
+type Pending = (String, ResponsesClientEvent, Answer);
 
 // Provider messages can quote private input. Keep only paths from our request schema.
 pub fn parameter(path: &str) -> Option<&str> {
@@ -23,13 +65,8 @@ pub fn parameter(path: &str) -> Option<&str> {
         .then_some(path)
 }
 
-fn rejection(body: &Value, status: Option<u16>) -> (&str, Option<&str>) {
-    let err = if body["error"].is_object() {
-        &body["error"]
-    } else {
-        &body["response"]["error"]
-    };
-    let code = s(err, "code");
+fn rejection(err: &ProviderError, status: Option<u16>) -> (&str, Option<&str>) {
+    let code = err.code.as_deref().unwrap_or_default();
     let code = if !code.is_empty()
         && code.len() <= 64
         && code
@@ -40,8 +77,11 @@ fn rejection(body: &Value, status: Option<u16>) -> (&str, Option<&str>) {
     } else {
         "unknown"
     };
-    let param = parameter(s(err, "param")).or_else(|| {
-        let msg = s(err, "message").strip_prefix("Unsupported parameter: '")?;
+    let param = err.param.as_deref().and_then(parameter).or_else(|| {
+        let msg = err
+            .message
+            .as_deref()?
+            .strip_prefix("Unsupported parameter: '")?;
         parameter(msg.split_once('\'')?.0)
     });
     let transport = if status.is_some() {
@@ -50,8 +90,7 @@ fn rejection(body: &Value, status: Option<u16>) -> (&str, Option<&str>) {
         "websocket"
     };
     log(
-        40,
-        "model request rejected",
+        Log::ModelRequestRejected,
         json!({"transport":transport,"status":status,"code":code,"param":param}),
     );
     (code, param)
@@ -78,20 +117,55 @@ fn omit_cache_hints(request: &mut Value) {
 
 #[derive(Clone)]
 pub struct Model {
-    tx: mpsc::Sender<(Value, Answer)>,
+    tx: mpsc::Sender<Pending>,
     base: String,
     key: String,
     http: reqwest::Client,
 }
-fn dollars(u: &Value) -> f64 {
-    let d = &u["input_tokens_details"];
-    let n = |v: &Value| v.as_f64().unwrap_or_default();
-    let hit = n(&d["cached_tokens"]);
-    let write = n(&d["cache_write_tokens"]);
-    let long = n(&d["cache_write_tokens_details"]["ttl_12h_tokens"]);
-    let input = n(&u["input_tokens"]);
-    let output = n(&u["output_tokens"]);
-    ((input - hit - write).max(0.) * 8. + hit * 0.4 + write * 10. + long * 10. + output * 40.) / 1e6
+#[derive(serde::Deserialize)]
+pub struct Completion {
+    pub id: String,
+    pub output: Vec<Value>,
+    // Keep the entire provider record, including fields that don't affect this price.
+    usage: Value,
+}
+
+#[derive(serde::Deserialize)]
+struct Usage {
+    input_tokens: u64,
+    output_tokens: u64,
+    #[serde(default)]
+    input_tokens_details: InputDetails,
+}
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct InputDetails {
+    cached_tokens: u64,
+    cache_write_tokens: u64,
+    cache_write_tokens_details: Option<CacheWrites>,
+}
+#[derive(serde::Deserialize)]
+struct CacheWrites {
+    ttl_12h_tokens: Option<u64>,
+}
+
+fn dollars(u: &Value) -> Result<f64> {
+    let usage = Usage::deserialize(u)?;
+    let d = usage.input_tokens_details;
+    let long = d
+        .cache_write_tokens_details
+        .and_then(|v| v.ttl_12h_tokens)
+        .unwrap_or(0);
+    let fresh = usage
+        .input_tokens
+        .saturating_sub(d.cached_tokens)
+        .saturating_sub(d.cache_write_tokens);
+    Ok((fresh as f64 * 8.
+        + d.cached_tokens as f64 * 0.4
+        + d.cache_write_tokens as f64 * 10.
+        + long as f64 * 10.
+        + usage.output_tokens as f64 * 40.)
+        / 1e6)
 }
 impl Model {
     pub fn new(http: reqwest::Client, test: bool) -> Result<Self> {
@@ -107,7 +181,7 @@ impl Model {
         tokio::spawn(async move {
             while let Some(first) = rx.recv().await {
                 if let Err(e) = Self::socket(&endpoint, &token, first, &mut rx).await {
-                    log(40, "socket reset", json!({"error":e.to_string()}));
+                    log(Log::SocketReset, json!({"error":e.to_string()}));
                 }
             }
         });
@@ -121,8 +195,8 @@ impl Model {
     async fn socket(
         endpoint: &str,
         key: &str,
-        first: (Value, Answer),
-        rx: &mut mpsc::Receiver<(Value, Answer)>,
+        first: Pending,
+        rx: &mut mpsc::Receiver<Pending>,
     ) -> Result<()> {
         let mut req = endpoint.into_client_request()?;
         let mut header: reqwest::header::HeaderValue = format!("Bearer {key}").parse()?;
@@ -133,15 +207,17 @@ impl Model {
         let mut pending = HashMap::<String, Answer>::new();
         let mut send = Some(first);
         loop {
-            if let Some((body, reply)) = send.take() {
-                let lane = s(&body, "stream_id").to_owned();
+            if let Some((lane, body, reply)) = send.take() {
                 if pending.contains_key(&lane) {
                     let _ = reply.send(Err(anyhow::anyhow!("busy lane")));
                     continue;
                 }
                 pending.insert(lane, reply);
-                tokio::time::timeout(Duration::from_secs(10), ws.send(body.to_string().into()))
-                    .await??;
+                tokio::time::timeout(
+                    Duration::from_secs(10),
+                    ws.send(serde_json::to_string(&body)?.into()),
+                )
+                .await??;
             }
             tokio::select! {
                 message=rx.recv()=>send=Some(message.context("shutdown")?),
@@ -149,13 +225,10 @@ impl Model {
                     let frame=frame.context("socket ended")??;
                     if frame.is_close(){return Ok(())}
                     if !frame.is_text(){continue}
-                    let v:Value=serde_json::from_str(frame.to_text()?)?;
-                    match s(&v,"type"){
-                        "response.completed"|"response.failed"|"response.incomplete"|"error"=>{
-                            let reply=pending.remove(s(&v,"stream_id")).context("unroutable terminal event")?;
+                    let v:Event=serde_json::from_str(frame.to_text()?)?;
+                    if v.kind != FrameKind::Other {
+                            let reply=v.stream_id.as_ref().and_then(|id|pending.remove(id)).context("unroutable terminal event")?;
                             let _=reply.send(Ok(v));
-                        }
-                        _=>{}
                     }
                 }
                 _=tokio::time::sleep(Duration::from_secs(100))=>return Ok(())
@@ -188,44 +261,49 @@ impl Model {
         let typed: ResponsesClientEvent = serde_json::from_value(body)?;
         let (tx, rx) = oneshot::channel();
         self.tx
-            .send((serde_json::to_value(typed)?, tx))
+            .send((lane.to_string(), typed, tx))
             .await
             .map_err(|_| anyhow::anyhow!("reader stopped"))?;
         match tokio::time::timeout(Duration::from_secs(90), rx).await {
             Ok(Ok(event)) => {
                 let v = event?;
-                if v["type"] == "response.completed" {
-                    return Ok(v["response"].clone());
+                if v.kind == FrameKind::Completed {
+                    return Ok(v.response);
                 }
-                let (code, param) = rejection(&v, None);
+                let error = v
+                    .error
+                    .or_else(|| ResponseStatus::deserialize(v.response).ok()?.error)
+                    .unwrap_or_default();
+                let (code, param) = rejection(&error, None);
                 match code {
                     "previous_response_not_found"
                     | "websocket_connection_limit_reached"
                     | "previous_response_id_not_found" => {}
-                    "unsupported_parameter" if v["type"] == "error" => {
+                    "unsupported_parameter" if v.kind == FrameKind::Error => {
                         if param.is_none_or(|p| p.contains("prompt_cache_")) {
                             omit_cache_hints(&mut request);
                         }
                     }
                     _ => anyhow::bail!(
-                        "model {} {code} param={}",
-                        v["type"],
+                        "model {:?} {code} param={}",
+                        v.kind,
                         param.unwrap_or("unknown")
                     ),
                 }
             }
-            _ => log(
-                40,
-                "lost socket, replaying full request over HTTP",
-                json!({"lane":lane}),
-            ),
+            _ => log(Log::SocketReplay, json!({"lane":lane})),
         }
         request["stream"] = json!(false);
         let response = self.post("responses").json(&request).send().await?;
         let status = response.status();
-        let r = response.json::<Value>().await.unwrap_or(Value::Null);
-        if !status.is_success() || r["status"] != "completed" {
-            let (code, param) = rejection(&r, Some(status.as_u16()));
+        let r = response
+            .json::<Value>()
+            .await
+            .with_context(|| format!("model HTTP {status} invalid JSON"))?;
+        let meta = ResponseStatus::deserialize(&r).context("invalid model response")?;
+        if !status.is_success() || !matches!(meta.status, Some(Status::Completed)) {
+            let error = meta.error.unwrap_or_default();
+            let (code, param) = rejection(&error, Some(status.as_u16()));
             anyhow::bail!(
                 "model HTTP {status} {code} param={}",
                 param.unwrap_or("unknown")
@@ -235,15 +313,15 @@ impl Model {
     }
 }
 impl Bot {
-    pub async fn structured(
+    pub async fn structured<T: schemars::JsonSchema + serde::de::DeserializeOwned>(
         &self,
         ch: &str,
         id: &str,
         system: &str,
         user: &str,
         images: &[String],
-        schema: Value,
-    ) -> Result<Value> {
+    ) -> Result<T> {
+        let schema = contract::output_schema::<T>()?;
         let mut content = vec![json!({"type":"input_text","text":user})];
         content.extend(
             images
@@ -257,13 +335,22 @@ impl Bot {
             "max_output_tokens":2000
         });
         let result = self.response(ch, id, request, None).await?;
-        Ok(serde_json::from_str(&text(&result))?)
+        Ok(serde_json::from_str(&text(&result.output)?)?)
     }
-    pub async fn check_budget(&self) -> Result<()> {
-        let limit: f64 = env_or("MONTHLY_USD", "180").parse()?;
-        let spent:f64=sqlx::query_scalar("select coalesce(sum(usd),0) from samebot.usage where created>=date_trunc('month',now())").fetch_one(&self.db).await?;
-        ensure!(spent < limit, "monthly model limit reached");
-        Ok(())
+    pub async fn spending(&self) -> Result<(f64, f64)> {
+        let row = sqlx::query!(r#"select coalesce(sum(usd),0) as "spent!",coalesce(sum(usd) filter(where scheduled),0) as "automatic!"
+            from samebot.usage where created>=date_trunc('month',now())"#).fetch_one(&self.db).await?;
+        Ok((row.spent, row.automatic))
+    }
+    pub async fn check_budget(&self, scheduled: bool) -> Result<f64> {
+        let (spent, automatic) = self.spending().await?;
+        let mut remaining = env_or("MONTHLY_USD", "180").parse::<f64>()? - spent;
+        ensure!(remaining > 0., "monthly model limit reached");
+        if scheduled {
+            remaining = remaining.min(automation::monthly_pool()? - automatic);
+            ensure!(remaining > 0., "monthly automation limit reached");
+        }
+        Ok(remaining)
     }
     pub async fn response(
         &self,
@@ -271,39 +358,137 @@ impl Bot {
         lane: &str,
         mut body: Value,
         prev: Option<(&str, &[Value])>,
-    ) -> Result<Value> {
+    ) -> Result<Completion> {
         let model = "gpt-6.3-astra";
         body["model"] = json!(model);
         body["store"] = json!(false);
         body["prompt_cache_options"] = json!({"mode":"explicit","ttl":"30m"});
         let start = std::time::Instant::now();
-        self.check_budget().await?;
+        self.check_budget(self.origin == Origin::Scheduled).await?;
         let request = std::time::Instant::now();
-        let r = self.model.generate(lane, body, prev).await?;
+        let r: Completion = serde_json::from_value(self.model.generate(lane, body, prev).await?)?;
+        ensure!(!r.id.is_empty(), "empty response id");
         let received = std::time::Instant::now();
-        let cost = dollars(&r["usage"]);
-        sqlx::query("insert into samebot.usage(id,channel,model,tokens,usd) values($1,$2,$3,$4,$5) on conflict do nothing")
- .bind(s(&r,"id")).bind(channel).bind(model).bind(&r["usage"]).bind(cost).execute(&self.db).await?;
+        let cost = dollars(&r.usage)?;
+        sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,$3,$4,$5,$6) on conflict do nothing",r.id,channel,model,&r.usage,cost,self.origin==Origin::Scheduled).execute(&self.db).await?;
         log(
-            30,
-            "model usage",
-            json!({"channel":channel,"cost":cost,"usage":r["usage"],"id":lane,
+            Log::ModelUsage,
+            json!({"channel":channel,"cost":cost,"usage":r.usage,"id":lane,
                 "budget_ms":(request-start).as_millis(),"model_ms":(received-request).as_millis(),
                 "usage_write_ms":received.elapsed().as_millis()}),
         );
         Ok(r)
     }
 }
-pub fn text(r: &Value) -> String {
-    r["output"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|v| v["type"] == "message")
-        .flat_map(|v| v["content"].as_array().into_iter().flatten())
-        .map(|v| s(v, "text"))
-        .collect::<Vec<_>>()
-        .join("\n")
+// Replay the original items verbatim (including encrypted reasoning and future
+// provider fields). Decode only the fields the worker actually acts on.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Item {
+    FunctionCall {
+        name: String,
+        call_id: String,
+        arguments: String,
+    },
+    FunctionCallOutput,
+    CodeInterpreterCall {
+        container_id: String,
+    },
+    Message {
+        role: String,
+        phase: Option<String>,
+        content: Vec<Part>,
+    },
+    #[serde(other)]
+    Other,
+}
+#[derive(Deserialize)]
+pub struct Part {
+    text: Option<String>,
+    #[serde(default)]
+    pub annotations: Vec<Annotation>,
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Annotation {
+    ContainerFileCitation {
+        container_id: String,
+        file_id: String,
+        filename: String,
+    },
+    #[serde(other)]
+    Other,
+}
+impl Item {
+    pub fn final_message(&self) -> bool {
+        matches!(self, Self::Message{role,phase,..} if role == "assistant" && phase.as_deref()!=Some("commentary"))
+    }
+    pub fn parts(&self) -> &[Part] {
+        match self {
+            Self::Message { content, .. } => content,
+            _ => &[],
+        }
+    }
+    pub fn container(&self) -> Option<&str> {
+        match self {
+            Self::CodeInterpreterCall { container_id } => Some(container_id),
+            _ => None,
+        }
+    }
+    pub fn text(&self) -> String {
+        self.parts()
+            .iter()
+            .filter_map(|p| p.text.as_deref())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+pub enum Turn<'a> {
+    Calls(&'a [Item]),
+    Answer(String),
+    Resume,
+}
+pub fn next_turn(items: &[Item]) -> Result<Turn<'_>> {
+    let latest = items
+        .rsplit(|i| matches!(i, Item::FunctionCallOutput))
+        .next()
+        .unwrap_or_default();
+    if latest
+        .iter()
+        .any(|i| matches!(i, Item::FunctionCall { .. }))
+    {
+        Ok(Turn::Calls(latest))
+    } else if let Some(answer) = latest.iter().rev().find(|i| i.final_message()) {
+        Ok(Turn::Answer(answer.text()))
+    } else if matches!(items.last(), Some(Item::FunctionCallOutput)) {
+        Ok(Turn::Resume)
+    } else {
+        anyhow::bail!("missing final answer")
+    }
+}
+pub fn text(output: &[Value]) -> Result<String> {
+    let mut lines = vec![];
+    for raw in output {
+        if let Item::Message { content, .. } = Item::deserialize(raw)? {
+            lines.extend(content.into_iter().filter_map(|p| p.text));
+        }
+    }
+    Ok(lines.join("\n"))
+}
+pub fn turn_items(items: &[Value]) -> Result<Vec<Item>> {
+    #[derive(Deserialize)]
+    struct Header {
+        role: Option<String>,
+    }
+    let mut output = vec![];
+    for item in items.iter().rev() {
+        if Header::deserialize(item)?.role.as_deref() == Some("user") {
+            break;
+        }
+        output.push(Item::deserialize(item)?)
+    }
+    output.reverse();
+    Ok(output)
 }
 #[test]
 fn isolates_cache_hints_from_tool_replay() {
@@ -322,10 +507,20 @@ fn isolates_cache_hints_from_tool_replay() {
 
 #[test]
 fn reads_rejection_paths_without_logging_provider_prose() {
+    let inspect = |body: &Value| {
+        let event = Event::deserialize(body).unwrap();
+        event
+            .error
+            .or_else(|| ResponseStatus::deserialize(event.response).ok()?.error)
+            .unwrap()
+    };
     let err = json!({"code":"unsupported_parameter","param":"input[2].content[0].prompt_cache_breakpoint.ttl","message":"private"});
-    for body in [json!({"error":err}), json!({"response":{"error":err}})] {
+    for body in [
+        json!({"type":"error","error":err}),
+        json!({"type":"response.failed","response":{"error":err}}),
+    ] {
         assert_eq!(
-            rejection(&body, None),
+            rejection(&inspect(&body), None),
             (
                 "unsupported_parameter",
                 Some("input[2].content[0].prompt_cache_breakpoint.ttl")
@@ -334,7 +529,7 @@ fn reads_rejection_paths_without_logging_provider_prose() {
     }
     assert_eq!(
         rejection(
-            &json!({"error":{"message":"Unsupported parameter: 'stream_id'. Hidden input"}}),
+            &inspect(&json!({"type":"error","error":{"message":"Unsupported parameter: 'stream_id'. Hidden input"}})),
             Some(400)
         )
         .1,
@@ -342,7 +537,9 @@ fn reads_rejection_paths_without_logging_provider_prose() {
     );
     assert_eq!(
         rejection(
-            &json!({"error":{"code":"user text", "param":"input.private", "message":"hidden"}}),
+            &inspect(
+                &json!({"type":"error","error":{"code":"user text", "param":"input.private", "message":"hidden"}})
+            ),
             None
         ),
         ("unknown", None)
@@ -352,5 +549,43 @@ fn reads_rejection_paths_without_logging_provider_prose() {
 #[test]
 fn cache_prices_are_not_additive() {
     let u = json!({"input_tokens":10000,"output_tokens":500,"input_tokens_details":{"cached_tokens":6000,"cache_write_tokens":3000,"cache_write_tokens_details":{"ttl_12h_tokens":1000}}});
-    assert!((dollars(&u) - 0.0704).abs() < 1e-8);
+    assert!((dollars(&u).unwrap() - 0.0704).abs() < 1e-8);
+}
+
+#[test]
+fn incomplete_accounting_is_not_free() {
+    assert!(dollars(&json!({"input_tokens":200})).is_err());
+    assert!(dollars(&json!({"input_tokens":"200","output_tokens":10})).is_err());
+    assert!(serde_json::from_value::<Completion>(json!({"output":[],"usage":{}})).is_err());
+}
+
+#[test]
+fn replay_keeps_unknown_provider_items_and_requires_complete_tool_calls() {
+    let mut raw = vec![
+        json!({"role":"developer","content":"instructions"}),
+        json!({"role":"user","content":[]}),
+        json!({"type":"reasoning","encrypted_content":"opaque"}),
+        json!({"type":"function_call","call_id":"a","name":"schedule","arguments":"{}"}),
+        json!({"type":"function_call_output","call_id":"a","output":"ok"}),
+        json!({"type":"message","role":"assistant","content":[{"text":"done"}]}),
+    ];
+    let items = turn_items(&raw).unwrap();
+    assert!(matches!(
+        items.as_slice(),
+        [
+            Item::Other,
+            Item::FunctionCall { .. },
+            Item::FunctionCallOutput,
+            Item::Message { .. }
+        ]
+    ));
+    assert!(matches!(next_turn(&items[..2]), Ok(Turn::Calls(_))));
+    assert!(matches!(next_turn(&items[..3]), Ok(Turn::Resume)));
+    raw.push(json!({"type":"message","role":"assistant","phase":"commentary","content":[{"text":"thinking"}]}));
+    raw.push(json!({"type":"reasoning","summary":[]}));
+    assert!(matches!(next_turn(&turn_items(&raw).unwrap()),Ok(Turn::Answer(text)) if text=="done"));
+    raw.remove(5);
+    assert!(next_turn(&turn_items(&raw).unwrap()).is_err());
+    raw.push(json!({"type":"function_call","name":"schedule","arguments":"{}"}));
+    assert!(turn_items(&raw).is_err());
 }

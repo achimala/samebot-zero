@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select pr as \"pr!\" from samebot.jobs where thread=$1 and thread<>channel\n            and pr is not null and branch is not null and status not in ('merged','superseded') order by created desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pr!",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "6b1cf961da1cdc46e0082b83bfbd93e9965fb1603e059c0550ddb2422b65db1c"
+}

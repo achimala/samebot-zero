@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into public.samebot_runtime_locks (lock_name,owner_id,expires_at)\n             values('samebot-zero.discord',$1,now()+interval '90 seconds')\n             on conflict(lock_name) do update set owner_id=excluded.owner_id,expires_at=excluded.expires_at,updated_at=now()\n             where samebot_runtime_locks.expires_at<now()\n                or ($2<>'' and split_part(samebot_runtime_locks.owner_id,':',1)=$2)\n             returning xmax<>0 as \"value!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3bac1fa690ee24d592b882da6f9b6aa159f6b275af12d1abbfdc889f20425443"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select distinct on (ltrim(name,'/')) ltrim(name,'/') as \"name!\",body from samebot.notes where channel=$1\n                    order by ltrim(name,'/'),updated desc,name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "body",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "c3f38d56c33450b53c1bfb92f7e2bcd5441f5f645e94d6fa06ba23fb3bf3f60f"
+}
