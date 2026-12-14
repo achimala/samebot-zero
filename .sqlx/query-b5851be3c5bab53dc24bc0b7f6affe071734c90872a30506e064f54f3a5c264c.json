@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select exists(select from samebot.schedules\n            where builtin->>'task'=$1::jsonb->>'task' and builtin<>$1) as \"stale!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stale!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b5851be3c5bab53dc24bc0b7f6affe071734c90872a30506e064f54f3a5c264c"
+}

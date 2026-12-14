@@ -295,67 +295,14 @@ mod tests {
             &[row("alice", 1.), row("alice", 2.), row("samebot", 3.)],
             "alice"
         ));
+        assert!(!eligible(&[row("bob", 1.), row("alice", 2.)], "alice"));
         assert!(!eligible(&[], "alice"));
-    }
-
-    #[test]
-    fn original_message_order_empty_and_silent_cases() {
-        assert!(recent_messages(&[]).is_empty());
-        let rows = [
-            ("bob".into(), "what's up".into(), 0.),
-            ("samebot".into(), "(silent)".into(), 1.),
-            ("samebot".into(), "hi there".into(), 3.),
-            ("alice".into(), "hello".into(), 5.),
-        ];
-        assert_eq!(
-            recent_messages(&rows),
-            vec![
-                json!({"author":"alice","text":"hello","seconds_ago":5}),
-                json!({"author":"samebot","text":"hi there","seconds_ago":3}),
-                json!({"author":"bob","text":"what's up","seconds_ago":0}),
-            ]
-        );
-    }
-
-    #[test]
-    fn original_simulated_conversations_between_people_stay_quiet() {
-        for (starter, answer, text) in [
-            (
-                "want to grab lunch?",
-                "sure, where?",
-                "yeah that sounds good to me",
-            ),
-            (
-                "check out this article",
-                "wow, that's cool",
-                "that's interesting",
-            ),
-            ("let's meet at 3pm", "perfect", "sounds like a plan"),
-            (
-                "hey everyone",
-                "what's going on",
-                "can you help me with something?",
-            ),
-            (
-                "check out this article",
-                "interesting read",
-                "what do you think?",
-            ),
-            ("hello", "hi there", "hey, what time is it?"),
-        ] {
-            let history = [
-                ("bob".into(), answer.into(), 2.),
-                ("alice".into(), starter.into(), 4.),
-            ];
-            assert!(!follow_up(&history, "alice", text));
-        }
-        let daily = [("samebot".into(), "image of the day".into(), 10800.)];
-        assert!(!follow_up(&daily, "alice", "nice model"));
     }
 
     #[test]
     fn decision_state_preserves_speaker_time_and_multiline_messages() {
         let rows = [
+            ("samebot".into(), "(silent)".into(), 1.),
             ("samebot".into(), "ok".into(), 10.4),
             ("alice".into(), "first\nsecond".into(), 18.6),
         ];

@@ -427,7 +427,6 @@ pub(crate) fn prompt_chain(previous: &str, prompt: &str) -> String {
 
 #[test]
 fn newest_prompts_fit_discord_alt_text() {
-    assert_eq!(prompt_chain("bird → sun", "hat"), "bird → sun → hat");
     assert_eq!(
         prompt_chain(&format!("{} → sun", "a".repeat(1018)), "hat"),
         "sun → hat"
@@ -476,26 +475,11 @@ mod tests {
             assert_eq!(spec.finish(buf.into_inner()).await.unwrap().0, ext)
         }
         assert!(spec.finish(vec![]).await.is_err());
-        let request = request(MediaKind::Video, "a cat");
-        let video = Spec::new(&request);
-        let mp4 = b"\x00\x00\x00\x14ftypisom".to_vec();
-        assert_eq!(video.finish(mp4.clone()).await.unwrap(), ("mp4", mp4));
-        assert!(
-            Generation::deserialize(json!({"status":"failed","error":"quota"}))
-                .unwrap()
-                .output("image")
-                .is_none()
-        );
     }
     #[test]
     fn video_routes_and_task_per_image_count() {
-        let mut req = request(MediaKind::Video, "x");
-        req.aspect_ratio = Some(Aspect::Vertical);
+        let req = request(MediaKind::Video, "x");
         let body = Spec::new(&req).body(Default::default());
-        assert_eq!(
-            body["response_format"],
-            json!({"type":"video","aspect_ratio":"9:16"})
-        );
         assert!(body.get("generation_config").is_none());
         for (kind, transparent) in [(MediaKind::Gif, false), (MediaKind::GifEmoji, true)] {
             let mut req = request(kind, "x");

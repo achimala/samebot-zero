@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select jsonb_build_object('id',id,'proactive',creator=$3,'task',task,'repeat',cadence,'remaining',remaining,'timezone',zone,'next',to_timestamp(due) at time zone zone,'mine',creator=$2)\n                as \"value!\" from samebot.schedules where channel=$1 and builtin is null and due is not null order by due,id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value!",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "41297216be32de59527d7896522948a8a77f5c14ef4ff2535930d006382a7ee8"
+}

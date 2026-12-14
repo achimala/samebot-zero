@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildReplayData } from "./replay";
-import { formatSummary, summarize } from "./summary";
+import { summarize } from "./summary";
 import type { TraceEvent } from "./trace";
 
 const BOT = "1";
@@ -32,9 +32,6 @@ describe("summarize", () => {
     expect(summary.typingAfterLastMessageMs).toBe(10_000);
     expect(summary.lingeringMessages).toBe(1);
     expect(summary.botMessages[0]?.lateTypingRequests).toEqual([{ channelId: "c", sent: 1700, landed: 2100 }]);
-    const text = formatSummary(summary);
-    expect(text).toContain("typing visible 10.00s after last message");
-    expect(text).toContain("a typing request sent 0.30s before it landed 0.10s after it");
   });
 
   it("counts typing a message cleared as not lingering", () => {

@@ -84,6 +84,13 @@ create table if not exists samebot.schedules (
  due bigint, remaining int check(remaining>0), cancelled boolean not null default false,
  anchor_day int not null, created timestamptz not null default now()
 );
+-- One durable timer per built-in task. Existing agent schedules have no built-in payload.
+alter table samebot.schedules add column if not exists builtin jsonb
+ check (builtin is null or (
+   (cadence='daily' and builtin in ('{"task":"daily"}','{"task":"summary"}'))
+   or (cadence='once' and builtin->>'task'='idle' and jsonb_typeof(builtin->'last')='string')
+ ) is true);
+create unique index if not exists builtin_timer on samebot.schedules ((builtin->>'task'));
 create index if not exists due_schedules on samebot.schedules(due) where due is not null;
 alter table samebot.usage add column if not exists scheduled boolean not null default false;
 alter table samebot.jobs add column if not exists scheduled boolean not null default false;

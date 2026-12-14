@@ -42,17 +42,20 @@ it("runs normal tools on a wake, can reschedule silently, and keeps the original
       repeat: "weekly",
       count: 4,
     };
-    expect(await ask({ action: "create", plan: weekly })).toContain('"saved":1');
+    const create = async (plan: Plan) => {
+      const { saved } = JSON.parse(await ask({ action: "create", plan }));
+      expect(saved).toBeTypeOf("number");
+      return saved as number;
+    };
+    const award = await create(weekly);
     expect(await ask({ action: "list" })).toContain("weekly award");
-    expect(await ask({ action: "cancel", id: 1 }, "bob")).toContain("No matching");
+    expect(await ask({ action: "cancel", id: award }, "bob")).toContain("No matching");
     expect(await ask({ action: "list" }, "alice", "other")).not.toContain("weekly award");
-    expect(await ask({ action: "replace", id: 1, plan: { ...weekly, at: "2000-01-01T10:00" } })).toContain("future");
-    expect(await ask({ action: "create", plan: idea })).toContain('"saved":2');
-    expect(await ask({ action: "create", plan: { ...idea, proactive: false, task: "take out the cake" } })).toContain(
-      '"saved":3',
-    );
-    expect(await ask({ action: "create", plan: idea })).toContain('"saved":4');
-    expect(await ask({ action: "cancel", id: 4 }, "bob")).toContain("Cancelled");
+    expect(await ask({ action: "replace", id: award, plan: { ...weekly, at: "2000-01-01T10:00" } })).toContain("future");
+    await create(idea);
+    await create({ ...idea, proactive: false, task: "take out the cake" });
+    const duplicate = await create(idea);
+    expect(await ask({ action: "cancel", id: duplicate }, "bob")).toContain("Cancelled");
     await stopBot(child);
     const n = posts().length;
     server.brain.setScript({
@@ -75,8 +78,12 @@ it("runs normal tools on a wake, can reschedule silently, and keeps the original
         { match: "Task: follow up later", steps: [{ say: "how was the demo?" }] },
       ],
     });
-    child = launch("2030-01-06T07:01:00Z");
+    const idle = async () =>
+      (await db.query("select due from samebot.schedules where builtin->>'task'='idle'")).rows[0].due;
+    child = launch("2030-01-06T08:01:00Z");
     await wait(async () => (await wakes()) === 1);
+    // The human reminder fired, but the overdue scrapbook stays armed through the night.
+    expect(await idle()).toBe(String(Date.parse("2030-01-06T08:00:00Z") / 1000));
     expect(
       posts()
         .slice(n)
@@ -85,6 +92,7 @@ it("runs normal tools on a wake, can reschedule silently, and keeps the original
     await stopBot(child);
     child = launch("2030-01-06T18:01:00Z");
     await wait(async () => (await wakes()) === 3);
+    expect(await idle()).toBeNull();
     expect(
       posts()
         .slice(n + 1)
@@ -102,7 +110,7 @@ it("runs normal tools on a wake, can reschedule silently, and keeps the original
         ])
       ).rows[0]?.body,
     ).toBe("the demo moved");
-    const row = (await db.query("select remaining,due from samebot.schedules where id=1")).rows[0];
+    const row = (await db.query("select remaining,due from samebot.schedules where id=$1", [award])).rows[0];
     expect(row.remaining).toBe(3);
     expect(Number(row.due)).toBe(Date.parse("2030-01-13T18:00Z") / 1000);
     await stopBot(child);
@@ -112,10 +120,10 @@ it("runs normal tools on a wake, can reschedule silently, and keeps the original
     await stopBot(child);
     child = launch("2030-01-27T18:01:00Z");
     await wait(async () => (await wakes()) === 5);
-    expect((await db.query("select due from samebot.schedules where id=1")).rows[0].due).toBeNull();
+    expect((await db.query("select due from samebot.schedules where id=$1", [award])).rows[0].due).toBeNull();
     expect(posts().flatMap((m) => m.attachments)).toHaveLength(2);
     expect(JSON.parse(await ask({ action: "usage" })).automation_month_usd).toBeCloseTo(7 * 0.00028, 6);
-    expect(await ask({ action: "create", plan: { ...weekly, at: "2030-01-28T09:00" } })).toContain('"saved":6');
+    await create({ ...weekly, at: "2030-01-28T09:00" });
     await stopBot(child);
     const calls = () => server.trace.events.filter((e) => e.kind === "brain.request").length;
     const before = calls();

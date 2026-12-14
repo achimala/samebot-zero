@@ -17,6 +17,12 @@ The minute tick queues a turn in the original conversation. Samebot gets its nor
 
 Samebot can leave itself a task during chat or nightly memory review. Its own wakes wait from 10 pm to 8 am Pacific. User requests keep their scheduled times. A turn or background job already underway can finish after quiet hours start.
 
+## Built-in timers
+
+The same scheduler runs private memory review and cleanup at 4 am Pacific and the morning image at 8 am. Each runs once in its hour. A late restart skips a missed window. A human message in the main channel sets a single scrapbook timer for 90 minutes later. New activity resets it, quiet hours defer it, and a restart preserves it.
+
+These timers run their existing handlers directly. Checking the clock costs no model calls. The schedule tool lists and changes conversation tasks. Reactions, quote detection and crash recovery still respond to events.
+
 ## Cost
 
 Idle ticks make no model calls. Scheduled turns and their OpenAI background jobs count toward both AUTOMATION_MONTHLY_USD (default $15) and MONTHLY_USD (default $180). The worker checks recorded spend before each request. When exhausted, a due occurrence fails without retrying. The estimate excludes separately billed media and can lag in-flight requests. Concurrent calls can exceed the threshold.
