@@ -1,0 +1,48 @@
+{
+  "scenario": "Member checks filtered diagnostics",
+  "passed": true,
+  "expectations": [],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "trace.jsonl",
+  "summary": {
+    "scenario": "Member checks filtered diagnostics",
+    "durationMs": 5137,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1581934827601395732",
+        "channelId": "1100000000000000003",
+        "t": 3534,
+        "text": "Tool failed or was interrupted. Do not retry automatically.",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 1,
+    "typingRequests": [
+      {
+        "channelId": "1100000000000000003",
+        "sent": 3514,
+        "landed": 3514
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 3514,
+        "end": 3534,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [],
+    "expectations": []
+  },
+  "summaryText": "scenario Member checks filtered diagnostics: 5.14s, 1 user messages, 1 samebot messages, 1 typing requests\nsamebot message 1 at 3.53s \"Tool failed or was interrupted. Do not retry autom\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 1 messages",
+  "replayPath": "/Users/anshu/Code/samebot-zero/fakecord-out/setup14/before/replay.html"
+}

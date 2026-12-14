@@ -1,0 +1,48 @@
+{
+  "scenario": "Member checks filtered diagnostics",
+  "passed": true,
+  "expectations": [],
+  "unknownRoutes": [],
+  "botExitedEarly": false,
+  "tracePath": "trace.jsonl",
+  "summary": {
+    "scenario": "Member checks filtered diagnostics",
+    "durationMs": 4419,
+    "latency": {},
+    "botMessages": [
+      {
+        "id": "1581935393853407252",
+        "channelId": "1100000000000000003",
+        "t": 2827,
+        "text": "\"1 log lines, oldest first, 2026-12-14T06:26:28.826443+00:00 to 2026-12-14T07:26:28.826443+00:00:\\n2026-12-14T07:23:28.827Z ERROR job failed — Missing Access\"",
+        "typingAfterMs": 0,
+        "lateTypingRequests": []
+      }
+    ],
+    "userMessages": 1,
+    "typingRequests": [
+      {
+        "channelId": "1100000000000000003",
+        "sent": 2806,
+        "landed": 2806
+      }
+    ],
+    "typingIntervals": [
+      {
+        "channelId": "1100000000000000003",
+        "userId": "1100000000000000001",
+        "start": 2806,
+        "end": 2826,
+        "reason": "message"
+      }
+    ],
+    "typingAfterLastMessageMs": 0,
+    "maxTypingAfterMessageMs": 0,
+    "lingeringMessages": 0,
+    "unknownRoutes": [],
+    "botErrors": [],
+    "expectations": []
+  },
+  "summaryText": "scenario Member checks filtered diagnostics: 4.42s, 1 user messages, 1 samebot messages, 1 typing requests\nsamebot message 1 at 2.83s \"\"1 log lines, oldest first, 2026-12-14T06:26:28.82\": typing visible 0.00s after it ✓\ntyping visible 0.00s after last message\nmax typing after a samebot message: 0.00s; lingering after 0 of 1 messages",
+  "replayPath": "/Users/anshu/Code/samebot-zero/fakecord-out/setup14/after/replay.html"
+}

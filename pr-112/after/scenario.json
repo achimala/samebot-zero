@@ -1,0 +1,1 @@
+{"name":"Member checks filtered diagnostics","as":"eve","renderLogs":[{"minutesAgo":3,"level":50,"msg":"job failed","err":"Missing Access"}],"brain":{"replies":[{"steps":[{"tool":"read_logs","input":{"kind":"logs"}},{"say":"$result"}]}]},"steps":[{"say":"@samebot check logs"},{"waitIdle":true}]}

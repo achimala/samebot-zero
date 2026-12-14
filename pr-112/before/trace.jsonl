@@ -1,0 +1,37 @@
+{"t":6,"at":1797233050300,"kind":"channel.create","channel":{"id":"1100000000000000003","type":0,"name":"general","guild_id":"1100000000000000002","position":0,"parent_id":null,"permission_overwrites":[],"nsfw":false,"topic":null,"last_message_id":null,"rate_limit_per_user":0}}
+{"t":6,"at":1797233050300,"kind":"fakecord.start","url":"http://127.0.0.1:53918","latency":{},"botId":"1100000000000000001","guildId":"1100000000000000002","mainChannelId":"1100000000000000003"}
+{"t":699,"at":1797233050993,"kind":"scenario.start","name":"Member checks filtered diagnostics","latency":{}}
+{"t":1469,"at":1797233051763,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":1469,"ms":0}
+{"t":2478,"at":1797233052772,"kind":"gateway.connect"}
+{"t":2480,"at":1797233052774,"kind":"gateway","dir":"in","op":2,"event":"IDENTIFY"}
+{"t":2480,"at":1797233052774,"kind":"gateway","dir":"out","op":0,"event":"READY","s":1}
+{"t":2481,"at":1797233052775,"kind":"gateway","dir":"out","op":0,"event":"GUILD_CREATE","s":2}
+{"t":2482,"at":1797233052776,"kind":"bot.log","level":30,"msg":"Connected to Discord"}
+{"t":2483,"at":1797233052777,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":2483,"ms":0}
+{"t":3497,"at":1797233053791,"kind":"scenario.ready"}
+{"t":3497,"at":1797233053791,"kind":"scenario.step","index":0,"label":"user: @samebot check logs","step":{"say":"@samebot check logs"}}
+{"t":3498,"at":1797233053792,"kind":"user.say","channelId":"1100000000000000003","user":"eve","content":"@samebot check logs"}
+{"t":3498,"at":1797233053792,"kind":"message.create","message":{"id":"1581934827450400787","channelId":"1100000000000000003","author":{"id":"1581934827450400786","name":"eve","bot":false},"content":"<@1100000000000000001> check logs","display":"@samebot check logs","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":3498,"at":1797233053792,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":3}
+{"t":3499,"at":1797233053793,"kind":"scenario.step","index":1,"label":"wait until idle","step":{"waitIdle":true}}
+{"t":3508,"at":1797233053802,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":3508,"ms":0}
+{"t":3509,"at":1797233053803,"kind":"rest","method":"GET","path":"/channels/1100000000000000003","route":"channel","status":200,"latencyMs":0,"sentAt":3509,"ms":0}
+{"t":3509,"at":1797233053803,"kind":"rest","method":"GET","path":"/guilds/1100000000000000002/emojis","route":"emojis","status":200,"latencyMs":0,"sentAt":3509,"ms":0}
+{"t":3514,"at":1797233053808,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":3514,"at":1797233053808,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1797233063808}
+{"t":3514,"at":1797233053808,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":4}
+{"t":3515,"at":1797233053809,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":0,"sentAt":3514,"ms":1}
+{"t":3521,"at":1797233053815,"kind":"bot.log","level":30,"msg":"chat prepared","data":{"age_ms":23,"id":"1581934827450400787","prepare_ms":8,"queue_ms":3}}
+{"t":3525,"at":1797233053819,"kind":"brain.request","http":false,"lane":"1581934827450400787","items":2,"images":0,"text":"#general, messages since you last looked:\n[msg 1581934827450400787] [just now] eve: @samebot check logs\n→ reply to this","context":["#general, messages since you last looked:\n[msg 1581934827450400787] [just now] eve: @samebot check logs\n→ reply to this"],"computer":{"type":"auto"}}
+{"t":3527,"at":1797233053821,"kind":"bot.log","level":30,"msg":"model usage","data":{"budget_ms":1,"channel":"1100000000000000003","cost":0.00028,"id":"1581934827450400787","model_ms":3,"usage":{"input_tokens":10,"output_tokens":5},"usage_write_ms":0}}
+{"t":3528,"at":1797233053822,"kind":"bot.log","level":40,"msg":"tool failed","data":{"error":"tool unavailable in this channel","tool":"read_logs"}}
+{"t":3530,"at":1797233053824,"kind":"brain.request","http":false,"lane":"1581934827450400787","previous":"resp_1","items":1,"images":0,"text":"","context":[],"computer":{"type":"auto"}}
+{"t":3531,"at":1797233053825,"kind":"bot.log","level":30,"msg":"model usage","data":{"budget_ms":0,"channel":"1100000000000000003","cost":0.00028,"id":"1581934827450400787","model_ms":0,"usage":{"input_tokens":10,"output_tokens":5},"usage_write_ms":0}}
+{"t":3534,"at":1797233053828,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":3534,"at":1797233053828,"kind":"message.create","message":{"id":"1581934827601395732","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"Tool failed or was interrupted. Do not retry automatically.","display":"Tool failed or was interrupted. Do not retry automatically.","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":3534,"at":1797233053828,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":5}
+{"t":3534,"at":1797233053828,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":3533,"ms":1}
+{"t":5131,"at":1797233055425,"kind":"scenario.end"}
+{"t":5133,"at":1797233055427,"kind":"gateway.close","code":1006}
+{"t":5136,"at":1797233055430,"kind":"bot.exit","code":0,"signal":null}
+{"t":5137,"at":1797233055431,"kind":"fakecord.stop"}

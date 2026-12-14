@@ -1,0 +1,37 @@
+{"t":5,"at":1797233186012,"kind":"channel.create","channel":{"id":"1100000000000000003","type":0,"name":"general","guild_id":"1100000000000000002","position":0,"parent_id":null,"permission_overwrites":[],"nsfw":false,"topic":null,"last_message_id":null,"rate_limit_per_user":0}}
+{"t":5,"at":1797233186012,"kind":"fakecord.start","url":"http://127.0.0.1:54050","latency":{},"botId":"1100000000000000001","guildId":"1100000000000000002","mainChannelId":"1100000000000000003"}
+{"t":697,"at":1797233186704,"kind":"scenario.start","name":"Member checks filtered diagnostics","latency":{}}
+{"t":759,"at":1797233186766,"kind":"rest","method":"PUT","path":"/applications/1100000000000000001/guilds/1100000000000000002/commands","route":"commands","status":200,"latencyMs":0,"sentAt":758,"ms":1}
+{"t":1764,"at":1797233187771,"kind":"gateway.connect"}
+{"t":1766,"at":1797233187773,"kind":"gateway","dir":"in","op":2,"event":"IDENTIFY"}
+{"t":1766,"at":1797233187773,"kind":"gateway","dir":"out","op":0,"event":"READY","s":1}
+{"t":1767,"at":1797233187774,"kind":"gateway","dir":"out","op":0,"event":"GUILD_CREATE","s":2}
+{"t":1767,"at":1797233187774,"kind":"bot.log","level":30,"msg":"Connected to Discord"}
+{"t":1769,"at":1797233187776,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":1768,"ms":1}
+{"t":2787,"at":1797233188794,"kind":"scenario.ready"}
+{"t":2788,"at":1797233188795,"kind":"scenario.step","index":0,"label":"user: @samebot check logs","step":{"say":"@samebot check logs"}}
+{"t":2789,"at":1797233188796,"kind":"user.say","channelId":"1100000000000000003","user":"eve","content":"@samebot check logs"}
+{"t":2790,"at":1797233188797,"kind":"message.create","message":{"id":"1581935393698218003","channelId":"1100000000000000003","author":{"id":"1581935393698218002","name":"eve","bot":false},"content":"<@1100000000000000001> check logs","display":"@samebot check logs","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":2790,"at":1797233188797,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":3}
+{"t":2790,"at":1797233188797,"kind":"scenario.step","index":1,"label":"wait until idle","step":{"waitIdle":true}}
+{"t":2800,"at":1797233188807,"kind":"rest","method":"GET","path":"/channels/1100000000000000003/messages","route":"messages.list","status":200,"latencyMs":0,"sentAt":2800,"ms":0}
+{"t":2800,"at":1797233188807,"kind":"rest","method":"GET","path":"/channels/1100000000000000003","route":"channel","status":200,"latencyMs":0,"sentAt":2800,"ms":0}
+{"t":2801,"at":1797233188808,"kind":"rest","method":"GET","path":"/guilds/1100000000000000002/emojis","route":"emojis","status":200,"latencyMs":0,"sentAt":2801,"ms":0}
+{"t":2806,"at":1797233188813,"kind":"typing.request","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot"}
+{"t":2806,"at":1797233188813,"kind":"typing.start","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","until":1797233198813}
+{"t":2806,"at":1797233188813,"kind":"gateway","dir":"out","op":0,"event":"TYPING_START","s":4}
+{"t":2806,"at":1797233188813,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/typing","route":"typing","status":204,"latencyMs":0,"sentAt":2806,"ms":0}
+{"t":2813,"at":1797233188820,"kind":"bot.log","level":30,"msg":"chat prepared","data":{"age_ms":24,"id":"1581935393698218003","prepare_ms":7,"queue_ms":4}}
+{"t":2816,"at":1797233188823,"kind":"brain.request","http":false,"lane":"1581935393698218003","items":2,"images":0,"text":"#general, messages since you last looked:\n[msg 1581935393698218003] [just now] eve: @samebot check logs\n→ reply to this","context":["#general, messages since you last looked:\n[msg 1581935393698218003] [just now] eve: @samebot check logs\n→ reply to this"],"computer":{"type":"auto"}}
+{"t":2817,"at":1797233188824,"kind":"bot.log","level":30,"msg":"model usage","data":{"budget_ms":0,"channel":"1100000000000000003","cost":0.00028,"id":"1581935393698218003","model_ms":2,"usage":{"input_tokens":10,"output_tokens":5},"usage_write_ms":0}}
+{"t":2820,"at":1797233188827,"kind":"render","path":"/logs","query":{"direction":"backward","limit":"100","startTime":"2026-12-14T06:26:28.826443+00:00","endTime":"2026-12-14T07:26:28.826443+00:00","ownerId":"tea-d4gjus95pdvs738l6vv0","resource":"srv-d4gk1v95pdvs738l9160"}}
+{"t":2823,"at":1797233188830,"kind":"brain.request","http":false,"lane":"1581935393698218003","previous":"resp_1","items":1,"images":0,"text":"","context":[],"computer":{"type":"auto"}}
+{"t":2824,"at":1797233188831,"kind":"bot.log","level":30,"msg":"model usage","data":{"budget_ms":0,"channel":"1100000000000000003","cost":0.00028,"id":"1581935393698218003","model_ms":1,"usage":{"input_tokens":10,"output_tokens":5},"usage_write_ms":0}}
+{"t":2826,"at":1797233188833,"kind":"typing.stop","channelId":"1100000000000000003","userId":"1100000000000000001","user":"samebot","reason":"message"}
+{"t":2827,"at":1797233188834,"kind":"message.create","message":{"id":"1581935393853407252","channelId":"1100000000000000003","author":{"id":"1100000000000000001","name":"samebot","bot":true},"content":"\"1 log lines, oldest first, 2026-12-14T06:26:28.826443+00:00 to 2026-12-14T07:26:28.826443+00:00:\\n2026-12-14T07:23:28.827Z ERROR job failed — Missing Access\"","display":"\"1 log lines, oldest first, 2026-12-14T06:26:28.826443+00:00 to 2026-12-14T07:26:28.826443+00:00:\\n2026-12-14T07:23:28.827Z ERROR job failed — Missing Access\"","attachments":[],"embeds":[],"components":[],"edited":false}}
+{"t":2827,"at":1797233188834,"kind":"gateway","dir":"out","op":0,"event":"MESSAGE_CREATE","s":5}
+{"t":2827,"at":1797233188834,"kind":"rest","method":"POST","path":"/channels/1100000000000000003/messages","route":"message.create","status":200,"latencyMs":0,"sentAt":2826,"ms":1}
+{"t":4412,"at":1797233190419,"kind":"scenario.end"}
+{"t":4415,"at":1797233190422,"kind":"gateway.close","code":1006}
+{"t":4419,"at":1797233190426,"kind":"bot.exit","code":0,"signal":null}
+{"t":4419,"at":1797233190426,"kind":"fakecord.stop"}
