@@ -5,6 +5,10 @@ if ! command -v cargo >/dev/null; then
     curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
     . "$HOME/.cargo/env"
 fi
+# Render replaces the checkout on deploy, but restores Cargo's home.
+if [ "${RENDER:-}" = true ]; then
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${CARGO_HOME:-$HOME/.cargo}/samebot-target}"
+fi
 cargo build --release --locked
 mkdir -p dist
 cp "${CARGO_TARGET_DIR:-target}/release/samebot" dist/samebot
