@@ -55,6 +55,12 @@ impl Bot {
         }
         self.run_chat(id, ch, &trigger, v).await
     }
+    // A wake has no incoming Discord message to type against or react to.
+    pub async fn wake_turn(&self, id: &str, ch: &str, trigger: &str, v: &Value) -> Result<()> {
+        let (items, prev) = self.begin(id, ch, trigger, v).await?;
+        let msg = self.turn(id, ch, v, items, prev).await?;
+        self.say(id, ch, &msg).await
+    }
     async fn run_chat(&self, id: &str, ch: &str, trigger: &str, v: &Value) -> Result<()> {
         // Skip renewals while the initial typing request is still in flight.
         let path = tokio::sync::Mutex::new(format!("/channels/{ch}/typing"));
@@ -168,7 +174,12 @@ impl Bot {
             {
                 return self.answer(ch, id, &items).await;
             }
+            let mut silent = false;
             for call in calls.iter().rev() {
+                if s(call, "name") == "stay_silent" && automation::scheduled(id) {
+                    silent = true;
+                    continue;
+                }
                 let name = s(call, "name");
                 let action = self.tool(ch, id, v, call);
                 // Reads can run again after a restart. Only external effects need a receipt.
@@ -204,6 +215,9 @@ impl Bot {
                 };
                 items.push(json!({"type":"function_call_output","call_id":call["call_id"],"output":output}));
             }
+            if silent {
+                return Ok(String::new());
+            }
             ensure!(step < 8, "turn limit");
             let continuation = prev.as_deref().map(|p| (p, start));
             prev = Some(
@@ -223,6 +237,9 @@ impl Bot {
         computer: Value,
     ) -> Result<String> {
         let mut tools = crate::tools::definitions(ch == self.home);
+        if automation::scheduled(id) {
+            tools.as_array_mut().unwrap().push(json!({"type":"function","name":"stay_silent","description":"Finish this wake without a Discord reply.","strict":true,"parameters":{"type":"object","properties":{},"additionalProperties":false,"required":[]}}));
+        }
         tools.as_array_mut().unwrap().push(computer);
         let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":tools});
         let r = self

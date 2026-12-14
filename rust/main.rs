@@ -73,6 +73,8 @@ impl Bot {
         if kind == "CODING_LINKED" {
             self.post_proposal(channel, s(&v, "actor"), &v["request"])
                 .await?;
+        } else if kind == "WAKE" {
+            self.wake(id, channel, &v).await?;
         } else if kind == "SCHEDULE" {
             self.scheduled(id, channel, &v).await?;
         } else if kind == "MESSAGE_CREATE" {

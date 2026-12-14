@@ -6,6 +6,7 @@ use sqlx::Row;
 #[derive(Clone)]
 pub struct Channel {
     pub label: String,
+    pub guild_id: String,
     pub seed: String,
     pub parent: Option<String>,
 }
@@ -311,6 +312,7 @@ impl Bot {
             seed = format!("(custom emoji here: {})\n\n{seed}", names.join(", "));
         }
         let info = Channel {
+            guild_id: s(&channel, "guild_id").into(),
             label,
             seed,
             parent: parent_id,

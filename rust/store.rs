@@ -71,17 +71,19 @@ impl Bot {
             }
             if tasks.len() < 16 {
                 let rows = sqlx::query(
-                    "update samebot.events set state='running', updated=now()
-                     where seq in (
-                         select e.seq from samebot.events e
-                         where e.state='queued' and not exists (
-                             select 1 from samebot.events x
-                             where x.channel=e.channel and x.seq<e.seq
-                                 and x.state in ('running','queued')
-                         ) order by e.seq limit $1
-                     ) returning *",
+                    // A wake queued before nightfall or a restart can wait without blocking chat.
+                    "with active as (
+                        select distinct on (channel) seq,state from samebot.events
+                        where state in ('running','queued')
+                          and not ($2 and state='queued' and kind='WAKE' and data @> '{\"proactive\":true}')
+                        order by channel, (state='running') desc, seq
+                     )
+                     update samebot.events set state='running', updated=now()
+                     where seq in (select seq from active where state='queued' order by seq limit $1)
+                     returning *",
                 )
                 .bind((16 - tasks.len()) as i64)
+                .bind(automation::quiet(self.clock()))
                 .fetch_all(&self.db)
                 .await?;
                 for row in rows {

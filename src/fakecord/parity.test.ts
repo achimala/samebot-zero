@@ -244,8 +244,8 @@ it("consolidates a busy day, protects concurrent edits and puts core notes befor
     await until(
       async () => (await db.query("select state from samebot.events where id='night'")).rows[0]?.state === "done",
     );
-    expect((await db.query("select kind,task,channel from samebot.schedules")).rows).toEqual([
-      { kind: "idea", task: "did the apple trees bloom?", channel },
+    expect((await db.query("select task,channel from samebot.schedules")).rows).toEqual([
+      { task: "did the apple trees bloom?", channel },
     ]);
     expect(requests()[0]!.text).toMatch(/orchard 1\n[\s\S]*orchard 175/);
     expect((await db.query("select through from samebot.summaries")).rows[0]?.through).toBe("176");

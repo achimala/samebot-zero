@@ -339,16 +339,16 @@ impl Bot {
                 .execute(&mut *tx)
                 .await?;
         }
-        // A suggestion can only enter the same channel's backlog. It cannot run tools.
+        // A suggestion can only enter the same channel's backlog. The bot owns it.
         let idea = &result["idea"];
         let topic = s(idea, "topic").trim();
         if !topic.is_empty()
             && !topic.contains("sk-ant-")
             && let Some(at) = automation::idea_time(s(idea, "at"), self.clock())
         {
-            sqlx::query("insert into samebot.schedules(channel,creator,kind,task,zone,cadence,due,remaining,anchor_day)
-                select $1,$2,'idea',$3,'America/Los_Angeles','once',$4,1,1 where not exists
-                (select from samebot.schedules where channel=$1 and task=$3 and kind='idea')")
+            sqlx::query("insert into samebot.schedules(channel,creator,task,zone,cadence,due,remaining,anchor_day)
+                select $1,$2,$3,'America/Los_Angeles','once',$4,1,1 where not exists
+                (select from samebot.schedules where channel=$1 and task=$3 and creator=$2 and due is not null)")
                 .bind(ch).bind(&self.discord.id).bind(topic).bind(at).execute(&mut *tx).await?;
         }
         sqlx::query("insert into samebot.summaries values ($1,$2,$3) on conflict(channel) do update set through=excluded.through,body=excluded.body")
