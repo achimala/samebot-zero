@@ -2,6 +2,32 @@
 use super::*;
 use reqwest::{Method, multipart};
 
+use jobs::Artifact;
+#[derive(Deserialize)]
+pub struct Session {
+    pub status: String,
+    usage: Option<Usage>,
+}
+#[derive(Deserialize)]
+struct Usage {
+    list_cost: Option<Price>,
+}
+#[derive(Deserialize)]
+struct Price {
+    amount: String,
+    currency: String,
+}
+impl Session {
+    pub fn cents(&self) -> Option<i32> {
+        let price = self.usage.as_ref()?.list_cost.as_ref()?;
+        price
+            .amount
+            .parse()
+            .ok()
+            .filter(|n| *n >= 0 && price.currency == "USD")
+    }
+}
+
 pub struct Client {
     http: reqwest::Client,
     base: String,
@@ -67,7 +93,7 @@ impl Client {
         let part = multipart::Part::bytes(archive)
             .file_name("source.tgz")
             .mime_str("application/gzip")?;
-        let file: Value = self
+        let file: wire::Id = self
             .request(Method::POST, "files")
             .multipart(multipart::Form::new().part("file", part))
             .send()
@@ -75,7 +101,7 @@ impl Client {
             .error_for_status()?
             .json()
             .await?;
-        let file_id = file["id"].as_str().context("missing file id")?;
+        let file_id = file.id;
         let system=include_str!("job.md")
             .replace("Inspect /workspace/logs.json first.", "No production logs or credentials are available. Use only the supplied public checkout and synthetic fixtures. Use the following paths instead of the repository defaults. Chromium can be installed with npx playwright install chromium.")
             .replace("/workspace/source.tgz","/mnt/session/uploads/source.tgz")
@@ -114,23 +140,28 @@ impl Client {
             .await;
         Ok(session)
     }
-    pub async fn poll(&self, session: &str) -> Result<Value> {
+    pub async fn poll(&self, session: &str) -> Result<Session> {
         Ok(self.get(&format!("sessions/{session}")).await?)
     }
-    pub async fn artifacts(&self, session: &str) -> Result<Value> {
-        let files: Value = self
+    pub async fn artifacts(&self, session: &str) -> Result<Page<Artifact>> {
+        #[derive(Deserialize)]
+        struct File {
+            id: String,
+            filename: String,
+        }
+        let files: Page<File> = self
             .get(&format!("files?scope_id={session}&limit=100"))
             .await?;
-        let items = files["data"]
-            .as_array()
-            .context("file list")?
-            .iter()
-            .map(|item| {
-                let name = s(item, "filename");
-                json!({"id":item["id"],"path":format!("/workspace/outputs/{name}")})
-            })
-            .collect::<Vec<_>>();
-        Ok(json!({"data":items}))
+        Ok(Page {
+            data: files
+                .data
+                .into_iter()
+                .map(|file| Artifact {
+                    id: file.id,
+                    path: format!("/workspace/outputs/{}", file.filename),
+                })
+                .collect(),
+        })
     }
     pub fn download(&self, id: &str) -> reqwest::RequestBuilder {
         self.request(Method::GET, &format!("files/{id}/content"))
@@ -178,25 +209,21 @@ async fn live_claude_artifacts() -> Result<()> {
     for _ in 0..100 {
         tokio::time::sleep(Duration::from_secs(10)).await;
         let info = c.poll(&session).await?;
-        println!(
-            "{} {} cents",
-            info["status"], info["usage"]["list_cost"]["amount"]
-        );
-        if info["status"] != "idle" {
+        println!("{} {:?} cents", info.status, info.cents());
+        if info.status != "idle" {
             continue;
         }
         let files = c.artifacts(&session).await?;
         let out = std::path::Path::new("fakecord-out/claude-probe");
         std::fs::create_dir_all(out)?;
         for name in ["before.mp4", "after.mp4", "change.json"] {
-            let item = files["data"]
-                .as_array()
-                .context("files")?
+            let item = files
+                .data
                 .iter()
-                .find(|f| f["path"] == format!("/workspace/outputs/{name}"))
+                .find(|f| f.path == format!("/workspace/outputs/{name}"))
                 .context("missing output")?;
             let data = c
-                .download(s(item, "id"))
+                .download(&item.id)
                 .send()
                 .await?
                 .error_for_status()?
@@ -206,7 +233,7 @@ async fn live_claude_artifacts() -> Result<()> {
                 if name.ends_with("mp4") {
                     data.get(4..8) == Some(b"ftyp")
                 } else {
-                    serde_json::from_slice::<Value>(&data)?["files"].is_array()
+                    serde_json::from_slice::<github::Change>(&data).is_ok()
                 },
                 "bad artifact"
             );

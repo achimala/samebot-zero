@@ -76,10 +76,15 @@ Skip surrealism by default. Prefer concrete, readable images. Literal or stylize
 
 Keep the prompt concise (under 80 words). Describe what the image shows, not the conversation."#;
 
+#[derive(Deserialize)]
+struct Line {
+    author: String,
+    content: String,
+}
 struct Memory {
     key_message: String,
     author: String,
-    context: Value,
+    context: sqlx::types::Json<Vec<Line>>,
 }
 
 impl Memory {
@@ -89,10 +94,8 @@ impl Memory {
 
     fn context_text(&self) -> String {
         self.context
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|m| format!("<{}> {}", s(m, "author"), s(m, "content")))
+            .iter()
+            .map(|m| format!("<{}> {}", m.author, m.content))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -108,7 +111,7 @@ impl Memory {
 }
 
 impl Bot {
-    pub async fn scrapbook_activity(&self, ch: &str, id: &str, v: &Value) -> Result<()> {
+    pub async fn scrapbook_activity(&self, ch: &str, id: &str, v: &wire::Message) -> Result<()> {
         if ch == self.home && input::regular(v) && self.scrapbook_state.lock().unwrap().message(id)
         {
             // Keep the detection request off the critical path of the triggering turn.
@@ -133,11 +136,13 @@ impl Bot {
             return Ok(());
         }
         let result = self.decisions(&key, detection(&messages)).await;
-        let answer = &result["key_message"];
-        if answer["type"] != "choice" || answer["confidence"].as_f64().unwrap_or_default() < 0.7 {
+        let Some(decisions::Selection::Choice { choice, confidence }) = result.key_message else {
+            return Ok(());
+        };
+        if confidence < 0.7 {
             return Ok(());
         }
-        let Some(i) = messages.iter().position(|m| m.id == s(answer, "choice")) else {
+        let Some(i) = messages.iter().position(|m| m.id == choice) else {
             return Ok(());
         };
         let m = &messages[i];
@@ -174,13 +179,13 @@ impl Bot {
             .await?;
         let prompt = idea.prompt.trim();
         ensure!(!prompt.is_empty(), "missing illustration prompt");
-        let (ext, bytes) = self.still(prompt, "16:9", quality).await?;
+        let (ext, bytes) = self.still(prompt, contract::Aspect::Wide, quality).await?;
         Ok((prompt.to_owned(), ext, bytes))
     }
 
     async fn random_memory(&self) -> Result<Option<Memory>> {
         Ok(
-            sqlx::query_as!(Memory,"select key_message,author,context from public.scrapbook_memories order by random() limit 1")
+            sqlx::query_as!(Memory,"select key_message,author,context as \"context!: _\" from public.scrapbook_memories order by random() limit 1")
                 .fetch_optional(&self.db)
                 .await?,
         )
@@ -278,7 +283,7 @@ impl Bot {
             }
             ScrapAction::Search => {
                 let results:Vec<Memory>=sqlx::query_as!(Memory,"with terms as (select replace(plainto_tsquery('english',$1)::text,' & ',' | ')::tsquery q)
-                    select key_message,author,context from public.scrapbook_memories m,terms
+                    select key_message,author,context as \"context!: _\" from public.scrapbook_memories m,terms
                     where to_tsvector('english',key_message) @@ q
                     order by ts_rank(to_tsvector('english',key_message),q) desc limit 5",query).fetch_all(&self.db).await?;
                 if results.is_empty() {
@@ -294,9 +299,9 @@ impl Bot {
             ScrapAction::Context | ScrapAction::Delete => {
                 ensure!(!query.is_empty(), "missing quote");
                 let memory = if matches!(action, ScrapAction::Delete) {
-                    sqlx::query_as!(Memory,"delete from public.scrapbook_memories where id=(select id from public.scrapbook_memories where key_message=$1 limit 1) returning key_message,author,context",query).fetch_optional(&self.db).await?
+                    sqlx::query_as!(Memory,"delete from public.scrapbook_memories where id=(select id from public.scrapbook_memories where key_message=$1 limit 1) returning key_message,author,context as \"context!: _\"",query).fetch_optional(&self.db).await?
                 } else {
-                    sqlx::query_as!(Memory,"select key_message,author,context from public.scrapbook_memories where key_message=$1 limit 1",query).fetch_optional(&self.db).await?
+                    sqlx::query_as!(Memory,"select key_message,author,context as \"context!: _\" from public.scrapbook_memories where key_message=$1 limit 1",query).fetch_optional(&self.db).await?
                 };
                 let Some(m) = memory else {
                     return Ok(json!("couldn't find that quote"));

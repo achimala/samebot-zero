@@ -3,7 +3,7 @@ use contract::{Caller, ChannelId, Schedule, Tool, UserId};
 use reqwest::Method;
 
 impl Bot {
-    pub async fn chat(&self, id: &str, ch: &str, mut message: Value) -> Result<()> {
+    pub async fn chat(&self, id: &str, ch: &str, mut message: wire::Message) -> Result<()> {
         self.fill_reply(ch, &mut message).await;
         let v = &message;
         if !input::regular(v) {
@@ -15,8 +15,8 @@ impl Bot {
             log(40, "backfill failed", json!({"error":e.to_string()}));
         }
         let label = self.channel_info(ch).await.label;
-        let text = s(v, "content");
-        let reference = &v["referenced_message"];
+        let text = v.content.as_str();
+        let reference = &v.referenced_message;
         let line = self.record_message(ch, v).await?;
         let trigger = format!(
             "{label}, current Pacific time {now}, messages since you last looked:\n{line}\n→ reply to this",
@@ -32,7 +32,7 @@ impl Bot {
                 json!({"error":e.to_string()}),
             );
         }
-        if !s(v, "guild_id").is_empty()
+        if !v.guild_id.is_empty()
             && let Err(e) = self.special(ch, id, text).await
         {
             log(
@@ -43,9 +43,9 @@ impl Bot {
         }
         if !direct(v, &self.discord.id) {
             // A dedicated code review is already a conversation with the requester.
-            if !reference.is_object()
+            if reference.is_none()
                 && self.review_pr(ch).await?.is_some()
-                && self.can_review(ch, s(&v["author"], "id")).await?
+                && self.can_review(ch, v.author.id.as_str()).await?
             {
                 return self.run_chat(id, ch, &trigger, v).await;
             }
@@ -59,15 +59,15 @@ impl Bot {
     // A wake has no incoming Discord message to type against or react to.
     pub async fn wake_turn(&self, id: &str, caller: Caller<'_>, trigger: &str) -> Result<()> {
         let ch = caller.channel.0;
-        let (items, prev) = self.begin(id, ch, trigger, &Value::Null).await?;
+        let (items, prev) = self.begin(id, ch, trigger, None).await?;
         let msg = self.turn(id, caller, items, prev).await?;
         self.say(id, ch, &msg).await
     }
-    async fn run_chat(&self, id: &str, ch: &str, trigger: &str, v: &Value) -> Result<()> {
+    async fn run_chat(&self, id: &str, ch: &str, trigger: &str, v: &wire::Message) -> Result<()> {
         let caller = Caller {
             channel: ChannelId(ch),
-            user: UserId(v["author"]["id"].as_str().context("missing author")?),
-            guild: s(v, "guild_id"),
+            user: UserId(&v.author.id),
+            guild: v.guild_id.as_str(),
         };
         // Skip renewals while the initial typing request is still in flight.
         let path = tokio::sync::Mutex::new(format!("/channels/{ch}/typing"));
@@ -81,7 +81,7 @@ impl Bot {
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let future = async {
             // Finish typing before any tool or reply can clear the indicator.
-            let (initial, _) = tokio::join!(self.begin(id, ch, trigger, v), typing());
+            let (initial, _) = tokio::join!(self.begin(id, ch, trigger, Some(v)), typing());
             let (items, prev) = initial?;
             self.turn(id, caller, items, prev).await
         };
@@ -108,7 +108,8 @@ impl Bot {
             let chunk = discord::chunk_message(rest);
             let nonce = nonce(&format!("{id}-{index}"));
             let post=self.once(&format!("reply-{nonce}"),self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),json!({"content":chunk,"allowed_mentions":{"parse":[]},"nonce":nonce,"enforce_nonce":true}))).await?;
-            self.record_message(ch, &post).await?;
+            self.record_message(ch, &serde_json::from_value(post)?)
+                .await?;
             rest = rest[chunk.len()..].trim_start();
             index += 1;
         }
@@ -119,7 +120,7 @@ impl Bot {
         id: &str,
         ch: &str,
         trigger: &str,
-        v: &Value,
+        v: Option<&wire::Message>,
     ) -> Result<(Vec<Value>, Option<String>)> {
         let preparing = std::time::Instant::now();
         // While running, the event's updated timestamp is its claim time.
@@ -144,9 +145,13 @@ impl Bot {
             items.insert(1,json!({"role":"developer","content":format!("This is the review thread for PR #{pr}. For requested changes, use start_fix with the feedback and issue=null to revise this PR in place. Do not file a new issue. For a question about capabilities explain how to request revisions.")}));
         }
 
-        let age = s(v, "timestamp")
-            .parse::<chrono::DateTime<chrono::Utc>>()
-            .ok()
+        let age = v
+            .and_then(|m| {
+                m.timestamp
+                    .as_deref()?
+                    .parse::<chrono::DateTime<chrono::Utc>>()
+                    .ok()
+            })
             .map(|sent| (chrono::Utc::now() - sent).num_milliseconds());
         log(
             30,
@@ -167,26 +172,31 @@ impl Bot {
         let used = usize::from(prev.is_some());
         for step in used..=8 {
             let start = items.len();
-            let mut calls = vec![];
-            for item in items
+            use model::Item;
+            let output = model::turn_items(&items)?;
+            let latest = output
+                .rsplit(|i| matches!(i, Item::FunctionCallOutput))
+                .next()
+                .unwrap_or_default();
+            if !latest
                 .iter()
-                .rev()
-                .take_while(|x| x["role"] != "user" && x["type"] != "function_call_output")
+                .any(|item| matches!(item, Item::FunctionCall { .. }))
+                && (prev.is_some()
+                    || matches!(output.last(),Some(Item::Message{role,..}) if role=="assistant"))
             {
-                if item["type"] == "function_call" {
-                    calls.push(item.clone())
-                }
-            }
-            if calls.is_empty()
-                && (prev.is_some() || items.last().is_some_and(|i| i["role"] == "assistant"))
-            {
-                return self.answer(ch, id, &items).await;
+                return self.answer(ch, id, &output).await;
             }
             let mut silent = false;
-            for call in calls.iter().rev() {
-                let name = call["name"].as_str().context("missing tool name")?;
-                let call_id = call["call_id"].as_str().context("missing tool call id")?;
-                let tool = match Tool::decode(name, &call["arguments"]) {
+            for item in latest {
+                let Item::FunctionCall {
+                    name,
+                    call_id,
+                    arguments,
+                } = item
+                else {
+                    continue;
+                };
+                let tool = match Tool::decode(name, arguments) {
                     Ok(tool) => tool,
                     Err(_) => {
                         items.push(json!({"type":"function_call_output","call_id":call_id,"output":"Invalid tool or arguments. Check the tool schema."}));
@@ -241,7 +251,8 @@ impl Bot {
                         format!("{name}: {reason}").into()
                     }
                 };
-                items.push(json!({"type":"function_call_output","call_id":call["call_id"],"output":output}));
+                items
+                    .push(json!({"type":"function_call_output","call_id":call_id,"output":output}));
             }
             if silent {
                 return Ok(String::new());
@@ -271,12 +282,11 @@ impl Bot {
             .response(ch, id, req, prev.map(|(p, start)| (p, &items[start..])))
             .await?;
         let output = r.output;
-        if let Some(container) = output
+        let decoded = output
             .iter()
-            .rev()
-            .find(|v| v["type"] == "code_interpreter_call")
-            .and_then(|v| v["container_id"].as_str())
-        {
+            .map(model::Item::deserialize)
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(container) = decoded.iter().rev().find_map(model::Item::container) {
             sqlx::query!("insert into samebot.computers(channel,container) values($1,$2) on conflict(channel) do update set container=$2,used=now()",ch,container).execute(&self.db).await?;
         }
         items.extend(output);
@@ -285,16 +295,16 @@ impl Bot {
     }
 }
 
-fn direct(v: &Value, bot: &str) -> bool {
-    let text = s(v, "content");
-    s(v, "guild_id").is_empty()
+fn direct(v: &wire::Message, bot: &str) -> bool {
+    let text = v.content.as_str();
+    v.guild_id.is_empty()
         || text.to_lowercase().contains("samebot")
         || text.contains(&format!("<@{bot}>"))
         || text.contains(&format!("<@!{bot}>"))
-        || v["mentions"]
-            .as_array()
-            .is_some_and(|ms| ms.iter().any(|m| m["id"] == bot))
-        || v["referenced_message"]["author"]["id"] == bot
+        || v.mentions.iter().any(|m| m.id == bot)
+        || v.referenced_message
+            .as_ref()
+            .is_some_and(|m| m.author.id == bot)
 }
 fn normalize_ascii(text: &str) -> String {
     let normalized = text.replace("\r\n", "\n");
@@ -328,7 +338,7 @@ impl Bot {
                     {"role":"user","content":format!("Recent conversation context:\n{context}")},
                     {"role":"user","content":user}
                 ],"max_output_tokens":1200});
-                let result=model::text(&self.response(ch,id,request,None).await?.output);
+                let result=model::text(&self.response(ch,id,request,None).await?.output)?;
                 let mut post=json!({"allowed_mentions":{"parse":[],"replied_user":false},"content":result.trim()});
                 if trigger=="usa" {
                     post["content"]=json!(format!("```\n{}\n```",normalize_ascii(&result)));
@@ -346,13 +356,16 @@ fn direct_triggers() {
         json!({}),
         json!({"guild_id":"1","content":"SameBot?"}),
         json!({"guild_id":"1","content":"samebot"}),
-        json!({"guild_id":"1","mentions":[{"id":"9"}]}),
+        json!({"guild_id":"1","mentions":[{"id":"9","username":"bot"}]}),
         json!({"guild_id":"1","content":"<@!9>"}),
-        json!({"guild_id":"1","referenced_message":{"author":{"id":"9"}}}),
+        json!({"guild_id":"1","referenced_message":{"id":"4","channel_id":"2","content":"","author":{"id":"9","username":"bot"}}}),
     ] {
-        assert!(direct(&v, "9"));
+        assert!(direct(&input::tests::fixture(v), "9"));
     }
-    assert!(!direct(&json!({"guild_id":"1","content":"anyone?"}), "9"));
+    assert!(!direct(
+        &input::tests::fixture(json!({"guild_id":"1","content":"anyone?"})),
+        "9"
+    ));
 }
 #[test]
 fn preserve_and_unwrap_cowboys() {

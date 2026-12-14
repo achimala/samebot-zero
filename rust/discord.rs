@@ -1,5 +1,12 @@
 use super::*;
 use reqwest::Method;
+use wire::{CommandName, Interaction, Message};
+#[derive(Deserialize, serde::Serialize)]
+struct Registration {
+    name: CommandName,
+    #[serde(flatten)]
+    fields: serde_json::Map<String, Value>,
+}
 #[derive(Clone)]
 pub struct Discord {
     http: reqwest::Client,
@@ -20,6 +27,11 @@ impl Discord {
             id: required("DISCORD_APP_ID")?,
         })
     }
+    pub async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
+        Ok(serde_json::from_value(
+            self.api(Method::GET, path, Value::Null).await?,
+        )?)
+    }
     pub async fn api(&self, method: Method, path: &str, data: Value) -> Result<Value> {
         let mut retries = 3;
         loop {
@@ -34,10 +46,12 @@ impl Discord {
             let status = response.status();
             if status.as_u16() == 429 && retries > 0 {
                 retries -= 1;
-                let body: Value = response.json().await.map_err(reqwest::Error::without_url)?;
-                let delay = body["retry_after"]
-                    .as_f64()
-                    .context("missing Discord retry_after")?;
+                #[derive(Deserialize)]
+                struct RateLimit {
+                    retry_after: f64,
+                }
+                let body: RateLimit = response.json().await.map_err(reqwest::Error::without_url)?;
+                let delay = body.retry_after;
                 tokio::time::sleep(Duration::try_from_secs_f64(delay)?).await;
                 continue;
             }
@@ -52,7 +66,7 @@ impl Discord {
         }
     }
     pub async fn register(&self, guild: &str, emoji_guild: &str) -> Result<()> {
-        let commands: Vec<Value> = serde_json::from_str(include_str!("commands.json"))?;
+        let commands: Vec<Registration> = serde_json::from_str(include_str!("commands.json"))?;
         self.api(
             Method::PUT,
             &format!("/applications/{}/guilds/{guild}/commands", self.id),
@@ -60,12 +74,15 @@ impl Discord {
         )
         .await?;
         if guild != emoji_guild {
-            let media = commands.into_iter().filter(media_interaction).collect();
+            let media = commands
+                .into_iter()
+                .filter(|c| media_interaction(Some(c.name), ""))
+                .collect::<Vec<_>>();
             if let Err(e) = self
                 .api(
                     Method::PUT,
                     &format!("/applications/{}/guilds/{emoji_guild}/commands", self.id),
-                    Value::Array(media),
+                    json!(media),
                 )
                 .await
             {
@@ -103,8 +120,8 @@ impl Discord {
         .await
     }
 
-    pub fn original(&self, v: &Value) -> String {
-        format!("/webhooks/{}/{}/messages/@original", self.id, s(v, "token"))
+    pub fn original(&self, v: &Interaction) -> String {
+        format!("/webhooks/{}/{}/messages/@original", self.id, v.token)
     }
 
     pub async fn send_file(
@@ -149,13 +166,15 @@ impl Discord {
             .map_err(|e| e.without_url())?;
         Ok(res.json().await?)
     }
-    pub async fn show_media_form(&self, v: &Value) -> Result<bool> {
+    pub async fn show_media_form(&self, v: &Interaction) -> Result<bool> {
         // Modal submissions may also carry the original message and share the button prefix.
-        if v["type"] != 3 {
+        if v.kind != 3 {
             return Ok(false);
         }
-        let key = s(&v["data"], "custom_id");
-        let msg = &v["message"];
+        let key = v.data.custom_id.as_str();
+        let Some(msg) = &v.message else {
+            return Ok(false);
+        };
         let is_scrapbook = key == "scrapbook:edit" || key.starts_with("scrapbook-edit-");
         let modal = if is_scrapbook || key == "image:edit" || key.starts_with("img-edit-") {
             let Some(file) = image_attachment(msg) else {
@@ -163,7 +182,10 @@ impl Discord {
                 self.edit(v, "This message has no image to edit.").await?;
                 return Ok(true);
             };
-            let last = s(file, "description")
+            let last = file
+                .description
+                .as_deref()
+                .unwrap_or_default()
                 .rsplit(" → ")
                 .map(str::trim)
                 .find(|part| !part.is_empty())
@@ -173,7 +195,7 @@ impl Discord {
                 input["value"] = json!(truncate(last, 1000));
             }
             let prefix = if is_scrapbook { "scrapbook" } else { "image" };
-            json!({"custom_id":format!("{prefix}:submit:{}",s(msg,"id")),
+            json!({"custom_id":format!("{prefix}:submit:{}",msg.id),
                 "title":if is_scrapbook{"Edit Scrapbook Image"}else{"Edit Image"},
                 "components":[{"type":1,"components":[input]}]})
         } else if let Some(modal) = Self::reroll_modal(msg, key) {
@@ -183,23 +205,23 @@ impl Discord {
         };
         self.api(
             Method::POST,
-            &format!("/interactions/{}/{}/callback", s(v, "id"), s(v, "token")),
+            &format!("/interactions/{}/{}/callback", v.id, v.token),
             json!({"type":9,"data":modal}),
         )
         .await?;
         Ok(true)
     }
 
-    pub async fn acknowledge(&self, v: &Value) -> Result<()> {
+    pub async fn acknowledge(&self, v: &Interaction) -> Result<()> {
         self.api(
             Method::POST,
-            &format!("/interactions/{}/{}/callback", s(v, "id"), s(v, "token")),
-            json!({"type":5,"data":{"flags":if matches!(s(&v["data"],"name"),"img"|"video"|"gif"){0}else{64}}}),
+            &format!("/interactions/{}/{}/callback", v.id, v.token),
+            json!({"type":5,"data":{"flags":if matches!(v.data.name,Some(CommandName::Media(kind)) if !kind.emoji()){0}else{64}}}),
         )
         .await?;
         Ok(())
     }
-    pub async fn edit(&self, v: &Value, text: &str) -> Result<()> {
+    pub async fn edit(&self, v: &Interaction, text: &str) -> Result<()> {
         if text.is_empty() {
             return Ok(());
         } // The handler already sent the attachment or cleared the reply.
@@ -216,35 +238,30 @@ impl Discord {
 pub enum Upload<'a> {
     Post(&'a str),
     Update(&'a str, &'a str),
-    Reply(&'a Value),
+    Reply(&'a Interaction),
 }
 
 pub fn emoji_action(key: &str) -> bool {
     key.starts_with("emoji-") || key.starts_with("gifemoji-") || key.starts_with("emoji:")
 }
 
-pub fn media_interaction(data: &Value) -> bool {
-    let key = s(data, "custom_id");
-    matches!(
-        s(data, "name"),
-        "img" | "gif" | "video" | "emoji" | "gifemoji"
-    ) || emoji_action(key)
+pub fn media_interaction(name: Option<CommandName>, key: &str) -> bool {
+    matches!(name, Some(CommandName::Media(_)))
+        || emoji_action(key)
         || key == "image:edit"
         || key.starts_with("image:submit:")
         || key.starts_with("img-edit-")
 }
 
-pub fn image_attachment(message: &Value) -> Option<&Value> {
-    message["attachments"].as_array()?.iter().find(|file| {
-        s(file, "content_type").starts_with("image/")
-            || s(file, "filename")
-                .rsplit_once('.')
-                .is_some_and(|(_, ext)| {
-                    matches!(
-                        ext.to_ascii_lowercase().as_str(),
-                        "png" | "jpg" | "jpeg" | "gif" | "webp"
-                    )
-                })
+pub fn image_attachment(message: &Message) -> Option<&wire::Attachment> {
+    message.attachments.iter().find(|file| {
+        file.image()
+            || file.filename.rsplit_once('.').is_some_and(|(_, ext)| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "gif" | "webp"
+                )
+            })
     })
 }
 
@@ -298,11 +315,13 @@ mod tests {
     }
     #[test]
     fn only_media_controls_are_registered_and_routed_in_the_emoji_guild() {
-        let list: Vec<Value> = serde_json::from_str(include_str!("commands.json")).unwrap();
+        let raw = include_str!("commands.json");
+        let list: Vec<Registration> = serde_json::from_str(raw).unwrap();
+        assert_eq!(json!(list), serde_json::from_str::<Value>(raw).unwrap());
         assert_eq!(
             list.iter()
-                .filter(|c| media_interaction(c))
-                .map(|v| s(v, "name"))
+                .filter(|c| media_interaction(Some(c.name), ""))
+                .map(|c| json!(c.name))
                 .collect::<Vec<_>>(),
             ["img", "emoji", "gifemoji", "video", "gif"]
         );
@@ -312,10 +331,10 @@ mod tests {
             "img-edit-12",
             "emoji:save",
         ] {
-            assert!(media_interaction(&json!({"custom_id":key})));
+            assert!(media_interaction(None, key));
         }
         for key in ["coding:account", "selffix:ship:5", "scrapbook:edit"] {
-            assert!(!media_interaction(&json!({"custom_id":key})));
+            assert!(!media_interaction(None, key));
         }
     }
 }

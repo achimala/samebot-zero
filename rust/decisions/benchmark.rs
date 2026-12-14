@@ -117,7 +117,7 @@ async fn live_jev() -> Result<()> {
 }
 
 async fn live_score(client: &reqwest::Client, request: &Value) -> Result<f64> {
-    let result: Value = client
+    let result: Response = client
         .post("https://openrouter.ai/api/alpha/decisions")
         .bearer_auth(required("OPENROUTER_API_KEY")?)
         .json(request)
@@ -127,8 +127,10 @@ async fn live_score(client: &reqwest::Client, request: &Value) -> Result<f64> {
         .error_for_status()?
         .json()
         .await?;
-    result["answers"]["should_respond"]["noul"]
-        .as_f64()
+    result
+        .answers
+        .should_respond
+        .map(|s| s.noul)
         .context("missing score")
 }
 

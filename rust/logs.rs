@@ -8,21 +8,59 @@ const ACCOUNTS: &str = "srv-dceaht59el5s73a2crb0";
 const OWNER: &str = "tea-d4gjus95pdvs738l6vv0";
 
 use contract::{Level, LogKind, Logs};
-// These are literal event names emitted by the application. Other log sources
-// (including old releases, build scripts and arbitrary upstream errors) may
-// contain user data. Never pass them through, even under an innocuous key.
-fn diagnostic(row: &Value) -> Option<Value> {
-    let record: Value = match s(row, "message") {
-        "==> Build successful" => json!({"msg":"==> Build successful"}),
-        raw => serde_json::from_str(raw).ok()?,
-    };
-    let msg = s(&record, "msg");
-    if msg == "account setup failed" {
-        let failure: accounts::Failure = serde_json::from_value(record["reason"].clone()).ok()?;
-        return Some(
-            json!({"time":row["timestamp"],"msg":msg,"level":40,"error":failure.message()}),
-        );
+#[derive(Deserialize)]
+struct LogPage {
+    logs: Vec<Row>,
+    #[serde(rename = "hasMore", default)]
+    has_more: bool,
+}
+#[derive(Deserialize)]
+struct Row {
+    timestamp: String,
+    message: String,
+}
+#[derive(Deserialize)]
+struct Record {
+    msg: String,
+    level: Option<u64>,
+    error: Option<String>,
+    err: Option<Detail>,
+    code: Option<String>,
+    param: Option<String>,
+    reason: Option<accounts::Failure>,
+}
+#[derive(Deserialize)]
+struct Detail {
+    message: Option<String>,
+}
+#[derive(serde::Serialize)]
+struct Diagnostic<'a> {
+    time: &'a str,
+    msg: String,
+    level: u64,
+    error: Option<String>,
+}
+fn diagnostic(row: &Row) -> Option<Diagnostic<'_>> {
+    let time = &row.timestamp;
+    if row.message == "==> Build successful" {
+        return Some(Diagnostic {
+            time,
+            msg: row.message.clone(),
+            level: 30,
+            error: None,
+        });
     }
+    let record: Record = serde_json::from_str(&row.message).ok()?;
+    let msg = record.msg.as_str();
+    if msg == "account setup failed" {
+        return Some(Diagnostic {
+            time,
+            msg: record.msg,
+            level: 40,
+            error: Some(record.reason?.message().into()),
+        });
+    }
+    // Unknown messages can contain private chat or credentials.
     if !matches!(
         msg,
         "Connected to Discord"
@@ -58,12 +96,20 @@ fn diagnostic(row: &Value) -> Option<Value> {
     ) {
         return None;
     }
-    let error = record["error"]
-        .as_str()
-        .unwrap_or_else(|| s(&record["err"], "message"));
+    let error = record
+        .error
+        .as_deref()
+        .or_else(|| record.err.as_ref()?.message.as_deref())
+        .unwrap_or_default();
     let reason = match error {
-        _ if msg == "model request rejected" && record["code"] == "unsupported_parameter" => {
-            let param = model::parameter(s(&record, "param")).unwrap_or("unknown");
+        _ if msg == "model request rejected"
+            && record.code.as_deref() == Some("unsupported_parameter") =>
+        {
+            let param = record
+                .param
+                .as_deref()
+                .and_then(model::parameter)
+                .unwrap_or("unknown");
             Some(format!("unsupported_parameter {param}"))
         }
         "" => None,
@@ -80,9 +126,12 @@ fn diagnostic(row: &Value) -> Option<Value> {
             .find(|code| (400..600).contains(code))
             .map(|code| format!("status {code}")),
     };
-    Some(
-        json!({"time":row["timestamp"],"msg":msg,"level":record["level"].as_u64().unwrap_or(30),"error":reason}),
-    )
+    Some(Diagnostic {
+        time,
+        msg: record.msg,
+        level: record.level.unwrap_or(30),
+        error: reason,
+    })
 }
 
 fn time(arg: Option<&str>, default: DateTime<Utc>) -> Result<DateTime<Utc>> {
@@ -91,17 +140,17 @@ fn time(arg: Option<&str>, default: DateTime<Utc>) -> Result<DateTime<Utc>> {
         Some(t) => Ok(t.parse()?),
     }
 }
-fn format_line(row: &Value) -> String {
-    let level = match row["level"].as_u64() {
-        Some(10) => "TRACE",
-        Some(20) => "DEBUG",
-        Some(40) => "WARN",
-        Some(50) => "ERROR",
-        Some(60) => "FATAL",
+fn format_line(row: &Diagnostic) -> String {
+    let level = match row.level {
+        10 => "TRACE",
+        20 => "DEBUG",
+        40 => "WARN",
+        50 => "ERROR",
+        60 => "FATAL",
         _ => "INFO",
     };
-    let mut line = format!("{} {level} {}", s(row, "time"), s(row, "msg"));
-    if let Some(error) = row["error"].as_str() {
+    let mut line = format!("{} {level} {}", row.time, row.msg);
+    if let Some(error) = row.error.as_deref() {
         line.push_str(" — ");
         line.push_str(error)
     }
@@ -109,7 +158,11 @@ fn format_line(row: &Value) -> String {
 }
 
 impl Bot {
-    async fn render_data(&self, kind: LogKind, params: &[(&str, &str)]) -> Result<Value> {
+    async fn render_data<T: serde::de::DeserializeOwned>(
+        &self,
+        kind: LogKind,
+        params: &[(&str, &str)],
+    ) -> Result<T> {
         let (base, key) = if self.test {
             (
                 format!("{}/render/v1", required("FAKECORD_URL")?),
@@ -156,14 +209,9 @@ impl Bot {
     }
 
     pub async fn logs(&self) -> Result<Value> {
-        let body = self.render_data(LogKind::Logs, &[("limit", "100")]).await?;
-        Ok(Value::Array(
-            body["logs"]
-                .as_array()
-                .context("invalid Render response")?
-                .iter()
-                .filter_map(diagnostic)
-                .collect(),
+        let body: LogPage = self.render_data(LogKind::Logs, &[("limit", "100")]).await?;
+        Ok(json!(
+            body.logs.iter().filter_map(diagnostic).collect::<Vec<_>>()
         ))
     }
 
@@ -180,18 +228,34 @@ impl Bot {
             .clamp(1, 100)
             .to_string();
         if events {
-            let data = self
+            #[derive(Deserialize)]
+            struct Entry {
+                event: Event,
+            }
+            #[derive(Deserialize)]
+            struct Event {
+                timestamp: String,
+                r#type: String,
+                details: Option<Details>,
+            }
+            #[derive(Deserialize)]
+            struct Details {
+                status: Option<String>,
+            }
+            let data: Vec<Entry> = self
                 .render_data(LogKind::Events, &[("limit", &limit)])
                 .await?;
             let lines = data
-                .as_array()
-                .context("invalid Render response")?
-                .iter()
+                .into_iter()
                 .rev()
                 .map(|entry| {
-                    let event = &entry["event"];
-                    let status = s(&event["details"], "status");
-                    format!("{} {} {}", s(event, "timestamp"), s(event, "type"), status)
+                    let e = entry.event;
+                    format!(
+                        "{} {} {}",
+                        e.timestamp,
+                        e.r#type,
+                        e.details.and_then(|d| d.status).unwrap_or_default()
+                    )
                 })
                 .collect::<Vec<_>>();
             return Ok(if lines.is_empty() {
@@ -231,11 +295,10 @@ impl Bot {
         }
         let query = args.query.as_deref().unwrap_or("");
         // Match only public fields. Render text search would expose matches in private fields.
-        let data = self.render_data(args.kind, &params).await?;
+        let data: LogPage = self.render_data(args.kind, &params).await?;
         let query = query.to_lowercase();
-        let mut lines = data["logs"]
-            .as_array()
-            .context("invalid Render log response")?
+        let mut lines = data
+            .logs
             .iter()
             .filter_map(diagnostic)
             .map(|r| format_line(&r))
@@ -247,7 +310,7 @@ impl Bot {
             )));
         }
         lines.sort();
-        let more = if data["hasMore"] == true {
+        let more = if data.has_more {
             " (more before these; narrow the window)"
         } else {
             ""
@@ -262,15 +325,19 @@ impl Bot {
 
 #[test]
 fn excludes_private_data_and_arbitrary_errors() {
-    let row = |msg: &str, err: &str| json!({"timestamp":"t","message":json!({"msg":msg,"level":50,"error":err,"channel":"hidden","content":"private"}).to_string()});
+    let row = |msg: &str, err: &str| {
+        Row::deserialize(json!({"timestamp":"t","message":json!({"msg":msg,"level":50,"error":err,"channel":"hidden","content":"private"}).to_string()})).unwrap()
+    };
     assert!(diagnostic(&row("private message", "")).is_none());
-    let entry = diagnostic(&row(
+    let source = row(
         "event failed",
         "bad request https://example.org/?token=secret",
-    ))
-    .unwrap();
+    );
+    let entry = diagnostic(&source).unwrap();
     assert_eq!(format_line(&entry), "t ERROR event failed");
-    let rejected = |param: &str| json!({"timestamp":"t","message":json!({"msg":"model request rejected","level":40,"code":"unsupported_parameter","param":param,"message":"private"}).to_string()});
+    let rejected = |param: &str| {
+        Row::deserialize(json!({"timestamp":"t","message":json!({"msg":"model request rejected","level":40,"code":"unsupported_parameter","param":param,"message":"private"}).to_string()})).unwrap()
+    };
     assert_eq!(
         format_line(&diagnostic(&rejected("tools[0].type")).unwrap()),
         "t WARN model request rejected — unsupported_parameter tools[0].type"
@@ -287,28 +354,33 @@ fn excludes_private_data_and_arbitrary_errors() {
 
 #[test]
 fn formats_pino_without_hostname_stack_or_channel() {
-    let row = json!({
+    let row = Row::deserialize(json!({
         "timestamp":"2026-12-09T10:00:00Z",
         "message":json!({
             "level":50,"time":1,"pid":2,"hostname":"x","channelId":"3",
             "msg":"Failed to send message","other":"unknown sensitive field",
             "err":{"message":"Missing Access","stack":"Error: Missing Access\n    at send (/app/src/discord/messenger.ts:40:5)"}
         }).to_string(),
-    });
+    })).unwrap();
     let clean = diagnostic(&row).unwrap();
     assert_eq!(
         format_line(&clean),
         "2026-12-09T10:00:00Z ERROR Failed to send message — Missing Access"
     );
     assert_eq!(
-        clean,
+        json!(clean),
         json!({"time":"2026-12-09T10:00:00Z","level":50,"msg":"Failed to send message","error":"Missing Access"})
     );
 }
 
 #[test]
 fn recognizes_the_build_marker_without_exposing_raw_build_logs() {
-    let row = |message: &str| json!({"timestamp":"t","message":message,"labels":[{"name":"level","value":"info"}]});
+    let row = |message: &str| {
+        Row::deserialize(
+            json!({"timestamp":"t","message":message,"labels":[{"name":"level","value":"info"}]}),
+        )
+        .unwrap()
+    };
     assert_eq!(
         format_line(&diagnostic(&row("==> Build successful")).unwrap()),
         "t INFO ==> Build successful"

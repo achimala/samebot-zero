@@ -10,27 +10,20 @@ impl Bot {
         )
     }
 
-    pub async fn answer(&self, ch: &str, id: &str, items: &[Value]) -> Result<String> {
-        let mut text = model::text(items.last_chunk::<1>().context("missing response")?);
+    pub async fn answer(&self, ch: &str, id: &str, items: &[model::Item]) -> Result<String> {
+        let mut text = items.last().context("missing response")?.text();
         let mut count = 0;
-        for part in items
-            .iter()
-            .rev()
-            .take_while(|item| item["role"] != "user")
-            .flat_map(|v| v["content"].as_array().into_iter().flatten())
-        {
-            for citation in part["annotations"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|a| a["type"] == "container_file_citation")
-            {
-                let container = s(citation, "container_id");
-                let file = s(citation, "file_id");
-                let name = s(citation, "filename")
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or_default();
+        for part in items.iter().rev().flat_map(model::Item::parts) {
+            for citation in &part.annotations {
+                let model::Annotation::ContainerFileCitation {
+                    container_id: container,
+                    file_id: file,
+                    filename,
+                } = citation
+                else {
+                    continue;
+                };
+                let name = filename.rsplit('/').next().unwrap_or_default();
                 if count >= 10
                     || name.is_empty()
                     || ![container, file].iter().all(|id| {
@@ -42,7 +35,7 @@ impl Bot {
                 {
                     continue;
                 }
-                let owned=items.iter().any(|x|x["type"]=="code_interpreter_call"&&x["container_id"]==container)
+                let owned=items.iter().any(|x|x.container()==Some(container.as_str()))
                     || sqlx::query_scalar!(r#"select exists(select from samebot.computers where channel=$1 and container=$2) as "value!""#,ch,container).fetch_one(&self.db).await?;
                 if !owned {
                     continue;

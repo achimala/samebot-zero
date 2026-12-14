@@ -1,6 +1,20 @@
 //! An authenticated click authorizes exactly one run, including each revision.
 use super::*;
 
+#[derive(Deserialize, serde::Serialize)]
+pub struct Proposal {
+    pub id: String,
+    pub channel: String,
+    task: String,
+    pr: Option<i32>,
+    revision: Option<String>,
+}
+#[derive(Deserialize, serde::Serialize)]
+pub struct Linked {
+    pub actor: String,
+    pub request: Proposal,
+}
+
 impl Bot {
     // The owner may choose a personal account for new work. An existing
     // review stays on its original route, even after a disconnect.
@@ -58,8 +72,8 @@ impl Bot {
             (Some(pr), job.sha)
         } else {
             if let Some(n) = args.issue {
-                let info = self.gh(&format!("issues/{n}"), Value::Null).await?;
-                task = format!("Fix #{n}: {}. {task}", s(&info, "title"));
+                let info: github::Issue = self.gh(&format!("issues/{n}"), Value::Null).await?;
+                task = format!("Fix #{n}: {}. {task}", info.title);
             }
             (None, None)
         };
@@ -69,7 +83,13 @@ impl Bot {
         if task.is_empty() || task.encode_utf16().count() > 1500 {
             return Ok(json!("Please provide a shorter, specific request."));
         }
-        let request = json!({"id":id,"channel":ch,"task":task,"pr":pr,"revision":revision});
+        let request = Proposal {
+            id: id.into(),
+            channel: ch.into(),
+            task,
+            pr,
+            revision,
+        };
         if !self.post_proposal(ch, actor, &request).await? {
             return self.connect_for(ch, actor, request).await;
         }
@@ -78,13 +98,13 @@ impl Bot {
         ))
     }
 
-    pub async fn post_proposal(&self, ch: &str, actor: &str, request: &Value) -> Result<bool> {
-        let id = s(request, "id");
-        let task = s(request, "task");
+    pub async fn post_proposal(&self, ch: &str, actor: &str, request: &Proposal) -> Result<bool> {
+        let id = &request.id;
+        let task = &request.task;
         let cap=sqlx::query_scalar!("insert into samebot.coding_runs(id,actor,provider,version,channel,task,pr,revision,cap)
-             select $1,actor,provider,version,$3,$4,($5::jsonb->>'pr')::int,$5::jsonb->>'revision',job_limit
+             select $1,actor,provider,version,$3,$4,$5,$6,job_limit
              from samebot.coding_accounts where actor=$2 and provider='claude'
-             on conflict do nothing returning cap",id,actor,ch,task,request).fetch_optional(&self.db).await?;
+             on conflict do nothing returning cap",id,actor,ch,task,request.pr,request.revision).fetch_optional(&self.db).await?;
         let Some(cap) = cap else { return Ok(false) };
         let dollars = accounts::usd(cap);
         let text = format!(
@@ -125,7 +145,7 @@ impl Bot {
                     json!({"name":format!("fix: {}",clip(&task.replace('\n'," "),70))}),
                 )
                 .await?;
-            let target = thread["id"].as_str().context("missing dedicated thread")?;
+            let target = wire::Id::deserialize(thread)?.id;
             sqlx::query!(
                 "insert into samebot.jobs(id,channel,thread,task,status,branch,requester,run_id)
                  values($1,$2,$3,$4,'queued','main',$5,$1)",

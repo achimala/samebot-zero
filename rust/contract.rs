@@ -95,7 +95,7 @@ impl MediaKind {
     }
 }
 
-#[derive(Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub enum Aspect {
     #[serde(rename = "1:1")]
@@ -259,21 +259,40 @@ pub fn output_schema<T: JsonSchema>() -> Value {
     schema
 }
 pub fn definitions(home: bool, scheduled: bool) -> Vec<Value> {
-    static TOOLS: std::sync::LazyLock<Vec<Value>> = std::sync::LazyLock::new(|| {
-        schema::<Tool>()["oneOf"]
-            .as_array()
-            .expect("Tool is a tagged enum")
-            .iter()
+    // Schemars emits one branch per tagged variant. Validate its structure once
+    // so a generator change can't silently advertise null names or arguments.
+    #[derive(Deserialize)]
+    struct Root {
+        #[serde(rename = "oneOf")]
+        variants: Vec<Variant>,
+    }
+    #[derive(Deserialize)]
+    struct Variant {
+        description: String,
+        properties: Properties,
+    }
+    #[derive(Deserialize)]
+    struct Properties {
+        tool: Tag,
+        input: serde_json::Map<String, Value>,
+    }
+    #[derive(Deserialize)]
+    struct Tag {
+        r#const: String,
+    }
+    static TOOLS: std::sync::LazyLock<Vec<(String, Value)>> = std::sync::LazyLock::new(|| {
+        let root = Root::deserialize(schema::<Tool>()).expect("tagged Tool schema");
+        root.variants
+            .into_iter()
             .map(|variant| {
-                let properties = &variant["properties"];
-                let mut parameters = properties["input"].clone();
+                let name = variant.properties.tool.r#const;
+                let mut parameters = Value::Object(variant.properties.input);
                 strict(&mut parameters);
-                json!({
-                    "type":"function", "strict":true,
-                    "name":properties["tool"]["const"],
-                    "description":variant["description"],
-                    "parameters":parameters
-                })
+                let tool = json!({
+                    "type":"function","strict":true,"name":name,
+                    "description":variant.description,"parameters":parameters
+                });
+                (name, tool)
             })
             .collect()
     });
@@ -281,11 +300,10 @@ pub fn definitions(home: bool, scheduled: bool) -> Vec<Value> {
         .chain(
             TOOLS
                 .iter()
-                .filter(|tool| {
-                    (home || tool["name"] != "scrapbook")
-                        && (scheduled || tool["name"] != "stay_silent")
+                .filter(|(name, _)| {
+                    (home || name != "scrapbook") && (scheduled || name != "stay_silent")
                 })
-                .cloned(),
+                .map(|(_, tool)| tool.clone()),
         )
         .collect()
 }
@@ -327,9 +345,8 @@ fn fakecord_contract() {
 }
 
 impl Tool {
-    pub fn decode(name: &str, arguments: &Value) -> Result<Self> {
-        let input: Value =
-            serde_json::from_str(arguments.as_str().context("missing tool arguments")?)?;
+    pub fn decode(name: &str, arguments: &str) -> Result<Self> {
+        let input: Value = serde_json::from_str(arguments)?;
         Ok(serde_json::from_value(json!({"tool":name,"input":input}))?)
     }
 }
@@ -347,13 +364,7 @@ fn strict_tool_schemas() {
         assert!(!p.to_string().contains("$ref"));
     }
     assert_eq!(tools.len(), definitions(false, false).len() + 2);
-    assert!(Tool::decode("schedule", &json!(r#"{"request":{"action":"cancel"}}"#)).is_err());
-    assert!(
-        Tool::decode(
-            "schedule",
-            &json!(r#"{"request":{"action":"cancel","id":1}}"#)
-        )
-        .is_ok()
-    );
-    assert!(Tool::decode("remember", &json!(r#"{"name":"missing"}"#)).is_err());
+    assert!(Tool::decode("schedule", r#"{"request":{"action":"cancel"}}"#).is_err());
+    assert!(Tool::decode("schedule", r#"{"request":{"action":"cancel","id":1}}"#).is_ok());
+    assert!(Tool::decode("remember", r#"{"name":"missing"}"#).is_err());
 }

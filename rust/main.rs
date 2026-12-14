@@ -19,8 +19,10 @@ mod schedule;
 mod scrapbook;
 mod store;
 mod tools;
+mod wire;
 use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::{env, time::Duration};
@@ -39,9 +41,6 @@ fn required(key: &str) -> Result<String> {
         .ok()
         .filter(|s| !s.is_empty())
         .with_context(|| format!("missing {key}"))
-}
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v[k].as_str().unwrap_or_default()
 }
 fn clip(t: &str, limit: usize) -> String {
     t.chars().take(limit).collect()
@@ -69,6 +68,10 @@ enum Origin {
     Chat,
     Scheduled,
 }
+#[derive(Deserialize)]
+struct Page<T> {
+    data: Vec<T>,
+}
 #[derive(Clone)]
 struct Bot {
     origin: Origin,
@@ -91,7 +94,8 @@ impl Bot {
     async fn process(&self, id: &str, channel: &str, kind: &str, v: Value) -> Result<()> {
         match serde_json::from_value::<EventKind>(kind.into())? {
             EventKind::CodingLinked => {
-                self.post_proposal(channel, s(&v, "actor"), &v["request"])
+                let linked = funding::Linked::deserialize(v)?;
+                self.post_proposal(channel, &linked.actor, &linked.request)
                     .await?;
             }
             EventKind::Wake => {
@@ -107,25 +111,27 @@ impl Bot {
                     .await?;
             }
             EventKind::MessageCreate => {
+                let v = serde_json::from_value(v)?;
                 if !self.handle_feedback(id, channel, &v).await? {
                     self.chat(id, channel, v).await?;
                 }
             }
             EventKind::MessageReactionAdd => {
                 self.once(id, async {
-                    self.reaction(channel, &v).await?;
+                    self.reaction(channel, &serde_json::from_value(v)?).await?;
                     Ok(json!(true))
                 })
                 .await?;
             }
             EventKind::InteractionCreate => {
-                let request = s(&v["data"], "custom_id").strip_prefix("coding:connect:");
+                let v: wire::Interaction = serde_json::from_value(v)?;
+                let request = v.data.custom_id.strip_prefix("coding:connect:");
                 if request.is_some()
-                    || v["data"]["custom_id"] == "coding:account"
-                    || v["data"]["name"] == "coding"
+                    || v.data.custom_id == "coding:account"
+                    || v.data.name == Some(wire::CommandName::Coding)
                 {
                     let link = self
-                        .invite(s(&v["member"]["user"], "id"), channel, request)
+                        .invite(&v.actor()?.id, channel, request)
                         .await
                         .unwrap_or_else(|_| "Account setup unavailable.".into());
                     return self.discord.edit(&v, &link).await;
@@ -147,17 +153,17 @@ impl Bot {
         }
         Ok(())
     }
-    async fn interact(&self, ch: &str, v: &Value) -> Result<String> {
-        let actor = s(&v["member"]["user"], "id");
-        let data = &v["data"];
-        let button = s(data, "custom_id");
+    async fn interact(&self, ch: &str, v: &wire::Interaction) -> Result<String> {
+        let actor = &v.actor()?.id;
+        let data = &v.data;
+        let button = data.custom_id.as_str();
         if let Some(run) = button.strip_prefix("coding:run:") {
             return self.approve(run, ch, actor).await;
         }
         if button.starts_with("selffix:") {
             return self.ship(ch, v).await;
         }
-        if data["name"] == "debug" {
+        if data.name == Some(wire::CommandName::Debug) {
             let (count, context) = self.recent_context(ch, false).await?;
             if count == 0 {
                 return Ok("no context yet".into());
@@ -213,8 +219,15 @@ impl Bot {
                     continue;
                 }
             };
-            let event: Value = serde_json::from_str(&raw)?;
-            let kind = s(&event, "t");
+            #[derive(Deserialize)]
+            struct Frame {
+                t: Option<String>,
+                d: Value,
+            }
+            let event: Frame = serde_json::from_str(&raw)?;
+            let Some(kind) = event.t.as_deref() else {
+                continue;
+            };
             match kind {
                 "READY" if !ready => {
                     ready = true;
@@ -240,11 +253,8 @@ impl Bot {
                     });
                 }
                 "MESSAGE_CREATE" | "INTERACTION_CREATE" | "MESSAGE_REACTION_ADD" => {
-                    tx.send((
-                        serde_json::from_value(event["t"].clone())?,
-                        event["d"].clone(),
-                    ))
-                    .await?;
+                    tx.send((serde_json::from_value(kind.into())?, event.d))
+                        .await?;
                 }
                 _ => {}
             }

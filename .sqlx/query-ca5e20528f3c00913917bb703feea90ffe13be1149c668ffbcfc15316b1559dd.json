@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select images as \"images!: sqlx::types::Json<Vec<String>>\" from (\n                 select seq,created,images from samebot.chat where channel=$1 order by created desc,seq desc limit 50\n               ) recent where images<>'[]'::jsonb order by created desc,seq desc limit 4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "images!: sqlx::types::Json<Vec<String>>",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ca5e20528f3c00913917bb703feea90ffe13be1149c668ffbcfc15316b1559dd"
+}

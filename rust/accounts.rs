@@ -112,9 +112,14 @@ impl Bot {
             "Posted a button. Click it to get a private setup link."
         ))
     }
-    pub async fn connect_for(&self, ch: &str, actor: &str, request: Value) -> Result<Value> {
-        let id = s(&request, "id");
-        ticket(&self.db, actor, "request", id, Some(&request)).await?;
+    pub async fn connect_for(
+        &self,
+        ch: &str,
+        actor: &str,
+        request: funding::Proposal,
+    ) -> Result<Value> {
+        let id = &request.id;
+        ticket(&self.db, actor, "request", id, Some(&json!(request))).await?;
         self.discord.api(reqwest::Method::POST, &format!("/channels/{ch}/messages"), json!({
             "content":"Connect Claude to run this change. Sign in with Discord and add a Claude Console API key on the private page. Come back here to review the cost and approve. Never paste a key in chat.",
             "components":[{"type":1,"components":[{"type":2,"style":1,"label":"Connect Claude","custom_id":format!("coding:connect:{id}")}]}]
@@ -299,7 +304,10 @@ struct Callback {
     state: String,
     code: String,
 }
-async fn discord_json(req: reqwest::RequestBuilder, stage: Failure) -> Result<Value, Failure> {
+async fn discord_json<T: serde::de::DeserializeOwned>(
+    req: reqwest::RequestBuilder,
+    stage: Failure,
+) -> Result<T, Failure> {
     req.send()
         .await
         .and_then(reqwest::Response::error_for_status)
@@ -311,7 +319,11 @@ async fn discord_json(req: reqwest::RequestBuilder, stage: Failure) -> Result<Va
 async fn callback(State(w): State<Web>, headers: HeaderMap, Query(q): Query<Callback>) -> Page {
     let session = browser(&headers, w.test)?;
     let (actor, request) = consume(&w.db, "oauth", &format!("{session}.{}", q.state)).await?;
-    let tokens = discord_json(
+    #[derive(Deserialize)]
+    struct Tokens {
+        access_token: String,
+    }
+    let tokens: Tokens = discord_json(
         w.http
             .post(format!("{}/api/v10/oauth2/token", w.discord))
             .form(&[
@@ -324,20 +336,20 @@ async fn callback(State(w): State<Web>, headers: HeaderMap, Query(q): Query<Call
         DiscordToken,
     )
     .await?;
-    let user = discord_json(
+    let user: wire::User = discord_json(
         w.http
             .get(format!("{}/api/v10/users/@me", w.discord))
-            .bearer_auth(tokens["access_token"].as_str().ok_or(DiscordToken)?),
+            .bearer_auth(tokens.access_token),
         DiscordUser,
     )
     .await?;
-    if user["id"].as_str().ok_or(DiscordUser)? != actor {
+    if user.id != actor {
         return Err(WrongAccount);
     }
     let csrf = w
         .challenge(&actor, "form", session, request.as_ref())
         .await?;
-    account_page(&w, &actor, s(&user, "username"), &csrf, None, None).await
+    account_page(&w, &actor, &user.username, &csrf, None, None).await
 }
 async fn account_page(
     w: &Web,
@@ -522,14 +534,18 @@ async fn save(State(w): State<Web>, headers: HeaderMap, Form(f): Form<Save>) -> 
         .await?;
     }
     if let Some(request) = request {
+        let request = funding::Proposal::deserialize(request).map_err(|_| RequestClaimed)?;
         // The worker posts a proposal only. The browser can never approve a run.
         // Multiple tabs may have started setup. Only one can save this request.
-        sqlx::query!("delete from samebot.link_tickets where digest=$1 and actor=$2 and phase='request' returning actor",digest(s(&request,"id")),&actor).fetch_optional(&mut *tx).await?.ok_or(RequestClaimed)?;
+        sqlx::query!("delete from samebot.link_tickets where digest=$1 and actor=$2 and phase='request' returning actor",digest(&request.id),&actor).fetch_optional(&mut *tx).await?.ok_or(RequestClaimed)?;
         sqlx::query!(
             "insert into samebot.events(id,channel,kind,data) values ($1,$2,'CODING_LINKED',$3)",
-            format!("linked-{}", s(&request, "id")),
-            s(&request, "channel"),
-            json!({"actor":actor,"request":request})
+            format!("linked-{}", request.id),
+            request.channel.clone(),
+            json!(funding::Linked {
+                actor: actor.clone(),
+                request
+            })
         )
         .execute(&mut *tx)
         .await?;

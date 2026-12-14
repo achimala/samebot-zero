@@ -91,11 +91,15 @@ fn gif_button(key: &str) -> [u64; 3] {
     }
     gif_settings(&value.replace('.', ","))
 }
-fn preview_buttons(data: &Value) -> Value {
-    let kind = s(data, "name");
+fn preview_buttons(data: &Request) -> Value {
+    let kind = if data.kind == MediaKind::GifEmoji {
+        "gifemoji"
+    } else {
+        "emoji"
+    };
     let mut reroll = format!("{kind}-reroll");
-    if kind == "gifemoji" {
-        let [frames, fps, delay] = ["frames", "fps", "loop_delay"].map(|k| opt(data, k).as_u64());
+    if data.kind == MediaKind::GifEmoji {
+        let [frames, fps, delay] = [data.frames, data.fps, data.loop_delay];
         reroll += &format!(
             "-{}.{}.{}",
             frames.unwrap_or(25),
@@ -111,12 +115,12 @@ fn preview_buttons(data: &Value) -> Value {
 }
 
 impl Discord {
-    pub fn reroll_modal(msg: &Value, key: &str) -> Option<Value> {
+    pub fn reroll_modal(msg: &wire::Message, key: &str) -> Option<Value> {
         let gif = key.starts_with("gifemoji-reroll");
         if !(gif || key.starts_with("emoji-reroll")) {
             return None;
         }
-        let (name, prompt) = parse_preview(s(msg, "content"))?;
+        let (name, prompt) = parse_preview(msg.content.as_str())?;
         let kind = if gif { "gifemoji" } else { "emoji" };
         let mut components = vec![
             json!({"type":18,"label":"Generation Mode","component":{
@@ -136,63 +140,59 @@ impl Discord {
                 "component":{"type":4,"custom_id":"gif-settings","style":1,"placeholder":"e.g. 25,12,0 (frames, fps, loop_delay)",
                 "required":true,"max_length":20,"value":format!("{frames},{fps},{delay}")}}));
         }
-        Some(
-            json!({"custom_id":format!("{kind}-reroll-modal-{}",s(msg,"id")),
-            "title":if gif{"Reroll GIF Emoji"}else{"Reroll Emoji"},"components":components}),
-        )
+        Some(json!({"custom_id":format!("{kind}-reroll-modal-{}",msg.id),
+            "title":if gif{"Reroll GIF Emoji"}else{"Reroll Emoji"},"components":components}))
     }
 }
 
-fn field<'a>(data: &'a Value, id: &str) -> &'a str {
-    data["components"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|row| {
-            if row["type"] == 18 {
-                &row["component"]
-            } else {
-                &row["components"][0]
-            }
-        })
-        .find(|c| c["custom_id"] == id)
-        .and_then(|c| c["value"].as_str().or_else(|| c["values"][0].as_str()))
-        .unwrap_or_default()
+fn field<'a>(data: &'a wire::Command, id: &str) -> &'a str {
+    data.components
+        .iter()
+        .filter_map(|row| row.component.as_ref().or_else(|| row.components.first()))
+        .find(|c| c.custom_id.as_deref() == Some(id))
+        .and_then(|c| c.value.as_ref().or_else(|| c.values.first()))
+        .map_or("", String::as_str)
 }
-
 impl Bot {
-    pub fn image_request(&self, kind: MediaKind, prompt: &str, source: &Value) -> Value {
+    pub fn image_request(
+        &self,
+        kind: MediaKind,
+        prompt: &str,
+        source: Option<&wire::Message>,
+    ) -> Request {
         let mut data = request(kind, prompt);
-        if source["author"]["id"] == self.discord.id
+        if let Some(source) = source
+            && source.author.id == self.discord.id
             && let Some(image) = discord::image_attachment(source)
         {
-            data["previous_prompt"] = image["description"].clone();
+            data.previous_prompt = image.description.clone().unwrap_or_default();
         }
         data
     }
 
     async fn emoji_channel(&self) -> Result<String> {
-        let channels = self
+        #[derive(Deserialize)]
+        struct Channel {
+            id: String,
+            name: String,
+            #[serde(rename = "type")]
+            kind: u8,
+        }
+        let channels: Vec<Channel> = self
             .discord
-            .api(
-                Method::GET,
-                &format!("/guilds/{}/channels", self.emoji_guild),
-                Value::Null,
-            )
+            .get(&format!("/guilds/{}/channels", self.emoji_guild))
             .await?;
-        let general = channels
-            .as_array()
+        Ok(channels
             .into_iter()
-            .flatten()
-            .find(|x| x["name"] == "general" && x["type"] == 0)
-            .context("missing emoji channel")?;
-        Ok(s(general, "id").to_owned())
+            .find(|x| x.name == "general" && x.kind == 0)
+            .context("missing emoji channel")?
+            .id)
     }
 
-    pub async fn draw(&self, ch: &str, _actor: &str, data: &Value, url: &str) -> Result<Value> {
-        let target = match s(data, "placeholder") {
-            "" => Upload::Post(ch),
-            id => Upload::Update(ch, id),
+    pub async fn draw(&self, ch: &str, _actor: &str, data: &Request, url: &str) -> Result<Value> {
+        let target = match data.placeholder.as_deref() {
+            None => Upload::Post(ch),
+            Some(id) => Upload::Update(ch, id),
         };
         self.render_media(ch, data, url, target).await
     }
@@ -200,7 +200,12 @@ impl Bot {
     // The gateway ignores our own messages. Record only the public post in its
     // original channel; emoji previews belong to the separate emoji server.
     pub async fn record_media(&self, ch: &str, message: &Value) {
-        if let Err(e) = self.record_message(ch, message).await {
+        if let Err(e) = async {
+            self.record_message(ch, &wire::Message::deserialize(message)?)
+                .await
+        }
+        .await
+        {
             log(40, "image history failed", json!({"error": e.to_string()}));
         }
     }
@@ -208,15 +213,15 @@ impl Bot {
     async fn render_media(
         &self,
         ch: &str,
-        data: &Value,
+        data: &Request,
         url: &str,
         target: Upload<'_>,
     ) -> Result<Value> {
-        let kind: MediaKind = serde_json::from_value(data["name"].clone())?;
-        let prompt = opt(data, "prompt").as_str().context("missing prompt")?;
+        let kind = data.kind;
+        let prompt = data.prompt.as_str();
         let posted = if kind.emoji() {
             let name = async {
-                if let Some(name) = data["emoji_name"].as_str() {
+                if let Some(name) = data.emoji_name.as_deref() {
                     return Ok(sanitize(name));
                 }
                 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -251,7 +256,7 @@ impl Bot {
                 .context("failed to post preview")?
         } else {
             let (ext, bytes) = self.generate(ch, data, url).await?;
-            let scrapbook = data["scrapbook"] == true;
+            let scrapbook = data.scrapbook;
             let base = match kind {
                 MediaKind::Gif => "samebot-gif",
                 MediaKind::Video => "samebot-video",
@@ -269,20 +274,20 @@ impl Bot {
                     target,
                     &format!("{base}.{ext}"),
                     bytes,
-                    s(data, "caption"),
-                    &prompt_chain(s(data, "previous_prompt"), prompt),
+                    &data.caption,
+                    &prompt_chain(&data.previous_prompt, prompt),
                     components,
                 )
                 .await?;
             self.record_media(ch, &message).await;
             message
         };
-        Ok(json!({"posted":posted["id"]}))
+        Ok(json!({"posted":wire::Id::deserialize(posted)?.id}))
     }
 
-    pub async fn media(&self, ch: &str, actor: &str, v: &Value) -> Result<String> {
-        let data = &v["data"];
-        let key = s(data, "custom_id");
+    pub async fn media(&self, ch: &str, actor: &str, v: &wire::Interaction) -> Result<String> {
+        let data = &v.data;
+        let key = data.custom_id.as_str();
         if let Some(id) = key
             .strip_prefix("image:submit:")
             .or_else(|| key.strip_prefix("scrapbook:submit:"))
@@ -293,7 +298,7 @@ impl Bot {
                 return Ok("Couldn't find the original image to edit.".into());
             };
             let Some(file) = discord::image_attachment(&original)
-                .filter(|_| original["author"]["id"] == self.discord.id)
+                .filter(|_| original.author.id == self.discord.id)
             else {
                 return Ok("Couldn't find the original image to edit.".into());
             };
@@ -305,55 +310,72 @@ impl Bot {
                     "prompt"
                 },
             );
-            let url = s(file, "url");
+            let url = file.url.as_str();
             ensure!(
                 !url.is_empty() && !prompt.is_empty(),
                 "missing image or prompt"
             );
-            let mut edit = self.image_request(MediaKind::Img, prompt, &original);
+            let mut edit = self.image_request(MediaKind::Img, prompt, Some(&original));
             if key.starts_with("scrapbook") {
-                edit["aspect_ratio"] = json!("16:9");
-                edit["scrapbook"] = json!(true);
+                edit.aspect_ratio = Some(Aspect::Wide);
+                edit.scrapbook = true;
             }
             // Private Edit requests are visible on the resulting image. Chat requests already are public.
-            edit["caption"] = json!(prompt);
+            edit.caption = prompt.into();
             if self.draw(ch, actor, &edit, url).await.is_err() {
                 return Ok("Failed to edit image. Please try again.".into());
             }
         } else if discord::emoji_action(key) {
             self.preview_action(ch, v).await?;
         } else {
-            let kind = s(data, "name");
-            let upload = kind == "rememberimage";
-            let file = opt(data, if upload { "image" } else { "reference" })
-                .as_str()
-                .unwrap_or_default();
-            let source = &data["resolved"]["attachments"][file];
-            let url = if s(source, "content_type").starts_with("image/") {
-                s(source, "url")
-            } else {
-                ""
-            };
+            use wire::OptionValue::*;
+            let upload = data.name == Some(wire::CommandName::RememberImage);
+            let mut file = None;
+            let mut label = None;
+            let mut prompt = None;
+            for option in &data.options {
+                match option {
+                    Image(id) if upload => file = Some(id),
+                    Reference(id) if !upload => file = Some(id),
+                    Name(n) => label = Some(n),
+                    Prompt(p) => prompt = Some(p),
+                    _ => {}
+                }
+            }
+            let url = file
+                .and_then(|id| data.resolved.as_ref()?.attachments.get(id))
+                .filter(|a| a.image())
+                .map_or("", |a| a.url.as_str());
             if upload {
-                if ch != self.home || v["guild_id"] != self.guild {
+                if ch != self.home || v.guild_id != self.guild {
                     return Ok("Use the main channel to add a shared reference image.".into());
                 }
                 if url.is_empty() {
                     return Ok("Please provide a valid image file".into());
                 }
                 return self
-                    .remember_image(
-                        opt(data, "name").as_str().unwrap_or_default(),
-                        url,
-                        s(v, "id"),
-                    )
+                    .remember_image(label.context("missing image name")?, url, &v.id)
                     .await;
             }
-            if matches!(kind, "emoji" | "gifemoji") {
-                if s(v, "guild_id").is_empty() {
+            let Some(wire::CommandName::Media(kind)) = data.name else {
+                anyhow::bail!("unknown command")
+            };
+            let mut data_request = request(kind, prompt.context("missing prompt")?);
+            for option in &data.options {
+                match option {
+                    Frames(n) => data_request.frames = Some(*n),
+                    Fps(n) => data_request.fps = Some(*n),
+                    LoopDelay(n) => data_request.loop_delay = Some(*n),
+                    AspectRatio(r) => data_request.aspect_ratio = Some(*r),
+                    _ => {}
+                }
+            }
+            let data = &data_request;
+            if data.kind.emoji() {
+                if v.guild_id.is_empty() {
                     return Ok("This command can only be used in a server".into());
                 }
-                let label = if kind == "gifemoji" {
+                let label = if kind == MediaKind::GifEmoji {
                     "GIF emoji"
                 } else {
                     "Emoji"
@@ -363,7 +385,7 @@ impl Bot {
                         "failed to post preview" | "missing emoji channel" => "post",
                         _ => "generate",
                     };
-                    let name = if kind == "gifemoji" {
+                    let name = if kind == MediaKind::GifEmoji {
                         "GIF emoji"
                     } else {
                         "emoji"
@@ -375,9 +397,9 @@ impl Bot {
                 ));
             }
             let failure = match kind {
-                "img" => "couldn't draw that, sorry",
-                "gif" => "Failed to generate GIF",
-                "video" => "Failed to generate video",
+                MediaKind::Img => "couldn't draw that, sorry",
+                MediaKind::Gif => "Failed to generate GIF",
+                MediaKind::Video => "Failed to generate video",
                 _ => anyhow::bail!("unknown command"),
             };
             return Ok(
@@ -398,26 +420,28 @@ impl Bot {
         Ok(String::new())
     }
 
-    async fn preview_action(&self, ch: &str, v: &Value) -> Result<()> {
-        let data = &v["data"];
-        let key = s(data, "custom_id");
+    async fn preview_action(&self, ch: &str, v: &wire::Interaction) -> Result<()> {
+        let data = &v.data;
+        let key = data.custom_id.as_str();
         let modal = key.contains("-reroll-modal-");
         let id = if modal {
             key.rsplit('-').next().unwrap_or_default()
         } else {
-            s(&v["message"], "id")
+            &v.message.as_ref().context("missing preview")?.id
         };
         let _: u64 = id.parse()?;
         let path = format!("/channels/{ch}/messages/{id}");
         // Always re-read the preview. A second queued click can arrive after Save or Cancel.
-        let msg = self.discord.api(Method::GET, &path, Value::Null).await?;
-        let buttons = msg["components"][0]["components"]
-            .as_array()
-            .context("preview no longer active")?;
+        let msg: wire::Message = self.discord.get(&path).await?;
+        let buttons = &msg
+            .components
+            .first()
+            .context("preview no longer active")?
+            .components;
         ensure!(
-            msg["author"]["id"] == self.discord.id
+            msg.author.id == self.discord.id
                 && buttons.iter().any(|button| {
-                    let existing = s(button, "custom_id");
+                    let existing = button.custom_id.as_deref().unwrap_or_default();
                     if modal {
                         existing.starts_with(&format!(
                             "{}-reroll",
@@ -429,23 +453,32 @@ impl Bot {
                 }),
             "invalid preview"
         );
-        let source = &msg["attachments"][0];
-        let animated = s(source, "filename").ends_with(".gif");
-        let url = s(source, "url");
+        let source = msg
+            .attachments
+            .first()
+            .context("missing preview attachment")?;
+        let animated = source.filename.ends_with(".gif");
+        let url = source.url.as_str();
         // The first Rust deployment put names only in Postgres. Existing buttons can
         // consume those previews until expiry. New previews are entirely in Discord.
+        #[derive(Deserialize)]
+        struct Legacy {
+            actor: String,
+            name: String,
+        }
         let legacy;
         let (name, prompt) = if key.starts_with("emoji:") {
-            legacy = sqlx::query_scalar!("select data from samebot.assets where id=$1", id)
+            let raw = sqlx::query_scalar!("select data from samebot.assets where id=$1", id)
                 .fetch_one(&self.db)
                 .await?;
-            ensure!(
-                legacy["actor"] == v["member"]["user"]["id"],
-                "wrong requester"
-            );
-            (s(&legacy, "name"), s(source, "description").to_owned())
+            legacy = Legacy::deserialize(raw)?;
+            ensure!(legacy.actor == v.actor()?.id, "wrong requester");
+            (
+                legacy.name.as_str(),
+                source.description.clone().unwrap_or_default(),
+            )
         } else {
-            parse_preview(s(&msg, "content")).context("invalid preview")?
+            parse_preview(&msg.content).context("invalid preview")?
         };
         if matches!(key, "emoji:cancel")
             || key.starts_with("emoji-cancel")
@@ -492,22 +525,18 @@ impl Bot {
             },
             text,
         );
-        reroll["emoji_name"] = json!(if modal {
-            field(data, "emoji-name")
-        } else {
-            name
-        });
-        reroll["edit"] = json!(edit);
-        if animated {
-            for (k, n) in ["frames", "fps", "loop_delay"]
-                .into_iter()
-                .zip(gif_settings(field(data, "gif-settings")))
-            {
-                reroll["options"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"name":k,"value":n}));
+        reroll.emoji_name = Some(
+            if modal {
+                field(data, "emoji-name")
+            } else {
+                name
             }
+            .into(),
+        );
+        reroll.edit = Some(edit);
+        if animated {
+            [reroll.frames, reroll.fps, reroll.loop_delay] =
+                gif_settings(field(data, "gif-settings")).map(Some);
         }
         set_status(if edit {
             "🔄 Editing..."
@@ -537,35 +566,31 @@ impl Bot {
             "invalid emoji attachment"
         );
         let path = format!("/guilds/{}/emojis", self.emoji_guild);
-        let existing = self.discord.api(Method::GET, &path, Value::Null).await?;
-        let same_type = existing
-            .as_array()
-            .context("expected emoji list")?
-            .iter()
-            .filter(|emoji| emoji["animated"].as_bool().unwrap_or_default() == animated);
+        let existing: Vec<wire::Emoji> = self.discord.get(&path).await?;
+        let same_type = existing.iter().filter(|emoji| emoji.animated == animated);
         if same_type.clone().count() >= 50 {
             let oldest = same_type
-                .min_by_key(|e| s(e, "id").parse::<u64>().unwrap_or(u64::MAX))
+                .min_by_key(|e| e.id.parse::<u64>().unwrap_or(u64::MAX))
                 .unwrap();
-            let id: u64 = s(oldest, "id").parse()?;
+            let id: u64 = oldest.id.parse()?;
             self.discord
                 .api(Method::DELETE, &format!("{path}/{id}"), Value::Null)
                 .await?;
             let _=self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),
-                json!({"content":format!("Purged old emoji `:{}:` to make room for a new one",s(oldest,"name"))})).await;
+                json!({"content":format!("Purged old emoji `:{}:` to make room for a new one",oldest.name)})).await;
         }
         let mime = if animated { "gif" } else { "png" };
         let result=self.discord.api(Method::POST,&path,json!({"name":name,"image":format!("data:image/{mime};base64,{}",STANDARD.encode(bytes))})).await?;
-        Ok(s(&result, "id").to_owned())
+        Ok(wire::Id::deserialize(result)?.id)
     }
 
-    pub async fn reaction(&self, ch: &str, v: &Value) -> Result<()> {
-        if v["emoji"]["name"] != "🤖" {
+    pub async fn reaction(&self, ch: &str, v: &wire::Reaction) -> Result<()> {
+        if v.emoji.name.as_deref() != Some("🤖") {
             return Ok(());
         }
-        let id = s(v, "message_id");
+        let id = v.message_id.as_str();
         let progress = self.react(ch, id, "⏳").await.is_ok();
-        let result = self.robot_preview(ch, id, s(v, "user_id")).await;
+        let result = self.robot_preview(ch, id, &v.user_id).await;
         if progress {
             let _ = self
                 .discord
@@ -580,40 +605,28 @@ impl Bot {
     }
     async fn robot_preview(&self, ch: &str, id: &str, actor: &str) -> Result<()> {
         let path = format!("/channels/{ch}/messages");
-        let target = self
+        let target: wire::Message = self.discord.get(&format!("{path}/{id}")).await?;
+        let before: Vec<wire::Message> = self
             .discord
-            .api(Method::GET, &format!("{path}/{id}"), Value::Null)
-            .await?;
-        let before = self
-            .discord
-            .api(
-                Method::GET,
-                &format!("{path}?limit=5&before={id}"),
-                Value::Null,
-            )
+            .get(&format!("{path}?limit=5&before={id}"))
             .await
             .unwrap_or_default();
-        let mut lines = Vec::new();
-        let mut images = Vec::new();
-        let context = before
-            .as_array()
-            .into_iter()
-            .flatten()
-            .rev()
-            .filter(|m| m["author"]["bot"] != true);
+        let mut lines = vec![];
+        let mut images = vec![];
+        let context = before.iter().rev().filter(|m| !m.author.bot);
         for msg in context.chain([&target]) {
-            let author = &msg["author"];
-            let current = msg["id"] == id;
-            let name = msg["member"]["nick"]
-                .as_str()
+            let current = msg.id == id;
+            let name = msg
+                .member
+                .as_ref()
+                .and_then(|m| m.nick.as_deref())
                 .filter(|_| current)
-                .or_else(|| author["global_name"].as_str())
-                .unwrap_or_else(|| s(author, "username"));
+                .unwrap_or_else(|| msg.author.display());
             let prefix = if current { "[TARGET MESSAGE] " } else { "" };
-            lines.push(format!("{prefix}{name}: {}", s(msg, "content")));
-            for file in msg["attachments"].as_array().into_iter().flatten() {
-                if s(file, "content_type").starts_with("image/") {
-                    images.push(s(file, "url").to_owned())
+            lines.push(format!("{prefix}{name}: {}", msg.content.as_str()));
+            for file in &msg.attachments {
+                if file.image() {
+                    images.push(file.url.as_str().to_owned())
                 }
             }
         }
@@ -630,7 +643,7 @@ impl Bot {
             .structured(ch, id, &system, &lines.join("\n"), &images)
             .await?;
         let mut data = request(MediaKind::Emoji, &result.prompt);
-        data["references"] = json!(images);
+        data.references = images;
         self.draw(ch, actor, &data, "").await?;
         Ok(())
     }

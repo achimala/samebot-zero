@@ -10,16 +10,34 @@ use contract::MediaKind;
 use finish::Gif;
 pub use references::Subjects;
 
-fn opt<'a>(data: &'a Value, key: &str) -> &'a Value {
-    data["options"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|o| o["name"] == key)
-        .map(|o| &o["value"])
-        .unwrap_or(&Value::Null)
+use contract::Aspect;
+pub struct Request {
+    pub kind: MediaKind,
+    prompt: String,
+    pub aspect_ratio: Option<Aspect>,
+    pub edit: Option<bool>,
+    pub references: Vec<String>,
+    pub placeholder: Option<String>,
+    previous_prompt: String,
+    caption: String,
+    emoji_name: Option<String>,
+    quality: bool,
+    transparent: Option<bool>,
+    scrapbook: bool,
+    frames: Option<u64>,
+    fps: Option<u64>,
+    loop_delay: Option<u64>,
 }
-fn image_input(bytes: &[u8]) -> Result<Value> {
+struct Image {
+    mime_type: &'static str,
+    data: String,
+}
+impl Image {
+    fn part(self) -> Value {
+        json!({"type":"image","mime_type":self.mime_type,"data":self.data})
+    }
+}
+fn image_input(bytes: &[u8]) -> Result<Image> {
     ensure!(bytes.len() <= 10_000_000, "reference too large");
     let format = image::guess_format(bytes)?;
     if format == image::ImageFormat::Gif {
@@ -35,22 +53,53 @@ fn image_input(bytes: &[u8]) -> Result<Value> {
         ),
         "unsupported image"
     );
-    Ok(json!({"type":"image","mime_type":format.to_mime_type(),"data":STANDARD.encode(bytes)}))
+    Ok(Image {
+        mime_type: format.to_mime_type(),
+        data: STANDARD.encode(bytes),
+    })
 }
-fn output<'a>(response: &'a Value, kind: &str) -> Option<&'a Value> {
-    if response["status"]
-        .as_str()
-        .is_some_and(|status| status != "completed")
-    {
-        return None;
+#[derive(Deserialize)]
+struct Generation {
+    status: Option<String>,
+    id: Option<String>,
+    #[serde(default)]
+    steps: Vec<Step>,
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Step {
+    ModelOutput {
+        content: Vec<Part>,
+    },
+    #[serde(other)]
+    Other,
+}
+#[derive(Deserialize)]
+struct Part {
+    #[serde(rename = "type")]
+    kind: String,
+    data: Option<String>,
+    uri: Option<String>,
+}
+impl Generation {
+    fn output(&self, kind: &str) -> Option<&Part> {
+        if self
+            .status
+            .as_deref()
+            .is_some_and(|status| status != "completed")
+        {
+            return None;
+        }
+        self.steps
+            .iter()
+            .rev()
+            .filter_map(|step| match step {
+                Step::ModelOutput { content } => Some(content),
+                Step::Other => None,
+            })
+            .flatten()
+            .find(|part| part.kind == kind)
     }
-    response["steps"]
-        .as_array()?
-        .iter()
-        .rev()
-        .filter(|step| step["type"] == "model_output")
-        .flat_map(|step| step["content"].as_array().into_iter().flatten())
-        .find(|x| x["type"] == kind)
 }
 
 async fn limited_bytes(response: reqwest::Response) -> Result<Vec<u8>> {
@@ -69,47 +118,40 @@ async fn limited_bytes(response: reqwest::Response) -> Result<Vec<u8>> {
 struct Spec<'a> {
     kind: MediaKind,
     prompt: &'a str,
-    ratio: &'a str,
+    ratio: Aspect,
     quality: bool,
     transparent: bool,
     gif: Option<Gif>,
 }
 impl<'a> Spec<'a> {
-    fn new(data: &'a Value) -> Result<Self> {
-        let kind: MediaKind = serde_json::from_value(data["name"].clone())?;
-        let requested = data["aspect_ratio"]
-            .as_str()
-            .or_else(|| opt(data, "aspect_ratio").as_str())
-            .unwrap_or_default();
+    fn new(data: &'a Request) -> Self {
+        let kind = data.kind;
         let ratio = match kind {
-            MediaKind::Img
-                if matches!(
-                    requested,
-                    "2:3" | "3:2" | "3:4" | "4:3" | "9:16" | "16:9" | "21:9"
-                ) =>
-            {
-                requested
-            }
-            MediaKind::Img | MediaKind::Emoji => "1:1",
-            _ if requested == "9:16" => "9:16",
-            _ => "16:9",
+            MediaKind::Img => data.aspect_ratio.unwrap_or(Aspect::Square),
+            MediaKind::Emoji => Aspect::Square,
+            _ if matches!(data.aspect_ratio, Some(Aspect::Vertical)) => Aspect::Vertical,
+            _ => Aspect::Wide,
         };
-        Ok(Self {
+        Self {
             kind,
-            prompt: opt(data, "prompt").as_str().context("missing prompt")?,
+            prompt: &data.prompt,
             ratio,
-            quality: data["quality"] == true,
-            transparent: data["transparent"]
-                .as_bool()
-                .unwrap_or_else(|| kind.emoji()),
+            quality: data.quality,
+            transparent: data.transparent.unwrap_or_else(|| kind.emoji()),
             gif: kind.animated().then(|| Gif::new(data)),
-        })
+        }
     }
-
+    fn output_kind(&self) -> &'static str {
+        if self.kind == MediaKind::Video || self.gif.is_some() {
+            "video"
+        } else {
+            "image"
+        }
+    }
     fn body(&self, inputs: prompt::Inputs) -> Value {
         let parts = inputs.parts(self.kind, self.prompt, self.transparent);
         let mut body = json!({});
-        if self.kind == MediaKind::Video || self.gif.is_some() {
+        if self.output_kind() == "video" {
             body["model"] = env_or("VIDEO_MODEL", "gemini-omni-1.2-flash").into();
             let mut format = json!({"type":"video","aspect_ratio":self.ratio});
             if let Some(gif) = self.gif {
@@ -167,50 +209,41 @@ impl Bot {
     pub async fn still(
         &self,
         prompt: &str,
-        ratio: &str,
+        ratio: Aspect,
         quality: bool,
     ) -> Result<(&'static str, Vec<u8>)> {
         let mut data = request(MediaKind::Img, prompt);
-        data["quality"] = quality.into();
-        data["aspect_ratio"] = ratio.into();
+        data.quality = quality;
+        data.aspect_ratio = Some(ratio);
         self.generate(&self.home, &data, "").await
     }
 
     pub async fn generate(
         &self,
         ch: &str,
-        data: &Value,
+        data: &Request,
         url: &str,
     ) -> Result<(&'static str, Vec<u8>)> {
-        let spec = Spec::new(data)?;
+        let spec = Spec::new(data);
         let mut inputs = prompt::Inputs::default();
         let mut urls = vec![];
         if !url.is_empty() {
-            if data["edit"]
-                .as_bool()
-                .unwrap_or(spec.kind == MediaKind::Img)
-            {
-                inputs.edit = Some(image_input(&self.attachment(url).await?)?);
+            if data.edit.unwrap_or(spec.kind == MediaKind::Img) {
+                inputs.edit = Some(image_input(&self.attachment(url).await?)?.part());
             } else {
                 urls.push(url)
             }
         }
         if ch == self.home {
             inputs.subjects = self
-                .references(spec.prompt, &data["subjects"])
+                .references(spec.prompt, None)
                 .await
                 .unwrap_or_else(|_| {
                     log(40, "reference lookup failed", json!({}));
                     vec![]
                 });
         }
-        urls.extend(
-            data["references"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str),
-        );
+        urls.extend(data.references.iter().map(String::as_str));
         let slots = inputs.reference_slots();
         // Ignore expired attachments before applying the model's limit.
         for url in urls.into_iter().rev() {
@@ -220,25 +253,20 @@ impl Bot {
             if let Ok(bytes) = self.attachment(url).await
                 && let Ok(image) = image_input(&bytes)
             {
-                inputs.references.push(image);
+                inputs.references.push(image.part());
             }
         }
         inputs.references.reverse();
-        let bytes = self.gemini(spec.body(inputs)).await?;
+        let bytes = self.gemini(spec.body(inputs), spec.output_kind()).await?;
         let output = spec.finish(bytes).await?;
         ensure!(output.1.len() <= 10_000_000, "output too large for Discord");
         Ok(output)
     }
 
-    pub async fn vision_inputs(&self, message: &Value) -> Vec<Value> {
+    pub async fn vision_inputs(&self, message: &wire::Message) -> Vec<Value> {
         let mut inputs = Vec::new();
-        for file in message["attachments"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|f| s(f, "content_type").starts_with("image/"))
-        {
-            let url = s(file, "url");
+        for file in message.attachments.iter().filter(|f| f.image()) {
+            let url = file.url.as_str();
             // Fakecord's loopback files aren't accessible to hosted models.
             let image = if self.test && !url.starts_with("https://") {
                 let Ok(bytes) = self.attachment(url).await else {
@@ -247,7 +275,7 @@ impl Bot {
                 let Ok(part) = image_input(&bytes) else {
                     continue;
                 };
-                format!("data:{};base64,{}", s(&part, "mime_type"), s(&part, "data"))
+                format!("data:{};base64,{}", part.mime_type, part.data)
             } else if url.starts_with("https://cdn.discordapp.com/")
                 || url.starts_with("https://media.discordapp.net/")
             {
@@ -277,7 +305,7 @@ impl Bot {
         )
         .await
     }
-    async fn gemini(&self, body: Value) -> Result<Vec<u8>> {
+    async fn gemini(&self, body: Value, kind: &str) -> Result<Vec<u8>> {
         let base = if self.test {
             format!("{}/interactions", required("FAKECORD_URL")?)
         } else {
@@ -288,7 +316,7 @@ impl Bot {
         } else {
             required("GOOGLE_API_KEY")?
         };
-        let kind = s(&body["response_format"], "type");
+
         let mut result = self
             .http
             .post(&base)
@@ -297,16 +325,22 @@ impl Bot {
             .send()
             .await?
             .error_for_status()?
-            .json::<Value>()
+            .json::<Generation>()
             .await?;
         for _ in 0..120 {
-            if result["status"] != "in_progress" {
+            if result.status.as_deref() != Some("in_progress") {
                 break;
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
             result = self
                 .http
-                .get(format!("{base}/{}", s(&result, "id")))
+                .get(format!(
+                    "{base}/{}",
+                    result
+                        .id
+                        .as_deref()
+                        .context("missing Gemini generation id")?
+                ))
                 .header("x-goog-api-key", &key)
                 .send()
                 .await?
@@ -314,11 +348,11 @@ impl Bot {
                 .json()
                 .await?;
         }
-        let media = output(&result, kind).context("no Gemini output")?;
-        if let Some(data) = media["data"].as_str() {
+        let media = result.output(kind).context("no Gemini output")?;
+        if let Some(data) = media.data.as_deref() {
             return Ok(STANDARD.decode(data)?);
         }
-        let url = reqwest::Url::parse(s(media, "uri"))?;
+        let url = reqwest::Url::parse(media.uri.as_deref().context("missing Gemini output URI")?)?;
         ensure!(
             url.scheme() == "https" && url.host_str() == Some("generativelanguage.googleapis.com"),
             "unexpected download host"
@@ -337,8 +371,24 @@ impl Bot {
             .to_vec())
     }
 }
-pub fn request(kind: MediaKind, prompt: &str) -> Value {
-    json!({"name":kind,"options":[{"name":"prompt","value":prompt}]})
+pub fn request(kind: MediaKind, prompt: &str) -> Request {
+    Request {
+        kind,
+        prompt: prompt.into(),
+        aspect_ratio: None,
+        edit: None,
+        references: vec![],
+        placeholder: None,
+        previous_prompt: String::new(),
+        caption: String::new(),
+        emoji_name: None,
+        quality: false,
+        transparent: None,
+        scrapbook: false,
+        frames: None,
+        fps: None,
+        loop_delay: None,
+    }
 }
 // Keep whole recent edit steps. Discord counts UTF-16 code units.
 pub(crate) fn prompt_chain(previous: &str, prompt: &str) -> String {
@@ -379,30 +429,30 @@ mod tests {
     #[test]
     fn still_quality_and_transparency() {
         let mut req = request(MediaKind::Img, "a cat");
-        req["aspect_ratio"] = json!("16:9");
-        let body = Spec::new(&req).unwrap().body(Default::default());
+        req.aspect_ratio = Some(Aspect::Wide);
+        let body = Spec::new(&req).body(Default::default());
         assert_eq!(
             body["response_format"],
             json!({"type":"image","image_size":"1K","mime_type":"image/jpeg","aspect_ratio":"16:9","background":"opaque"})
         );
         assert_eq!(body["generation_config"]["thinking_level"], "minimal");
-        req["quality"] = json!(true);
-        let body = Spec::new(&req).unwrap().body(Default::default());
+        req.quality = true;
+        let body = Spec::new(&req).body(Default::default());
         assert_eq!(body["response_format"]["image_size"], "2K");
         assert_eq!(body["generation_config"]["thinking_level"], "high");
-        req["transparent"] = json!(true);
-        let body = Spec::new(&req).unwrap().body(Default::default());
+        req.transparent = Some(true);
+        let body = Spec::new(&req).body(Default::default());
         assert_eq!(body["response_format"]["mime_type"], "image/png");
-        req["name"] = json!("emoji");
-        req["transparent"] = Value::Null;
-        let body = Spec::new(&req).unwrap().body(Default::default());
+        req.kind = MediaKind::Emoji;
+        req.transparent = None;
+        let body = Spec::new(&req).body(Default::default());
         assert_eq!(body["response_format"]["aspect_ratio"], "1:1");
         assert_eq!(body["response_format"]["background"], "transparent");
     }
     #[tokio::test]
     async fn file_format_follows_provider_and_invalid_responses_fail() {
         let req = request(MediaKind::Img, "a cat");
-        let spec = Spec::new(&req).unwrap();
+        let spec = Spec::new(&req);
         for (format, ext) in [
             (image::ImageFormat::Png, "png"),
             (image::ImageFormat::Jpeg, "jpg"),
@@ -415,16 +465,21 @@ mod tests {
         }
         assert!(spec.finish(vec![]).await.is_err());
         let request = request(MediaKind::Video, "a cat");
-        let video = Spec::new(&request).unwrap();
+        let video = Spec::new(&request);
         let mp4 = b"\x00\x00\x00\x14ftypisom".to_vec();
         assert_eq!(video.finish(mp4.clone()).await.unwrap(), ("mp4", mp4));
-        assert!(output(&json!({"status":"failed","error":"quota"}), "image").is_none());
+        assert!(
+            Generation::deserialize(json!({"status":"failed","error":"quota"}))
+                .unwrap()
+                .output("image")
+                .is_none()
+        );
     }
     #[test]
     fn video_routes_and_task_per_image_count() {
         let mut req = request(MediaKind::Video, "x");
-        req["aspect_ratio"] = json!("9:16");
-        let body = Spec::new(&req).unwrap().body(Default::default());
+        req.aspect_ratio = Some(Aspect::Vertical);
+        let body = Spec::new(&req).body(Default::default());
         assert_eq!(
             body["response_format"],
             json!({"type":"video","aspect_ratio":"9:16"})
@@ -432,12 +487,10 @@ mod tests {
         assert!(body.get("generation_config").is_none());
         for (kind, transparent) in [(MediaKind::Gif, false), (MediaKind::GifEmoji, true)] {
             let mut req = request(kind, "x");
-            req["options"].as_array_mut().unwrap().extend([
-                json!({"name":"frames","value":30}),
-                json!({"name":"fps","value":6}),
-                json!({"name":"loop_delay","value":3}),
-            ]);
-            let spec = Spec::new(&req).unwrap();
+            req.frames = Some(30);
+            req.fps = Some(6);
+            req.loop_delay = Some(3);
+            let spec = Spec::new(&req);
             assert_eq!(spec.transparent, transparent);
             for (count, task) in [(1, "image_to_video"), (3, "reference_to_video")] {
                 let body = spec.body(prompt::Inputs {
@@ -452,8 +505,8 @@ mod tests {
                 assert_eq!(body["input"][count]["type"], "text");
                 assert_eq!(body["input"][0], "ref");
             }
-            req["transparent"] = json!(!transparent);
-            assert_ne!(Spec::new(&req).unwrap().transparent, transparent);
+            req.transparent = Some(!transparent);
+            assert_ne!(Spec::new(&req).transparent, transparent);
         }
     }
 }

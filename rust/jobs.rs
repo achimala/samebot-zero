@@ -28,6 +28,22 @@ struct Job {
     session: Option<String>,
     scheduled: bool,
 }
+#[derive(Deserialize)]
+pub struct Artifact {
+    pub id: String,
+    pub path: String,
+}
+#[derive(Deserialize)]
+struct Session {
+    status: String,
+    usage: Value,
+    spend_control: Option<Spend>,
+}
+#[derive(Deserialize)]
+struct Spend {
+    consumed: f64,
+}
+
 impl Bot {
     pub fn is_owner(&self, user: &str) -> bool {
         !user.is_empty() && owner_digest(user) == self.owner_digest
@@ -61,15 +77,15 @@ impl Bot {
         })
     }
 
-    pub async fn handle_feedback(&self, id: &str, ch: &str, v: &Value) -> Result<bool> {
-        if !self.is_owner(s(&v["author"], "id")) {
+    pub async fn handle_feedback(&self, id: &str, ch: &str, v: &wire::Message) -> Result<bool> {
+        if !self.is_owner(v.author.id.as_str()) {
             return Ok(false);
         }
         let pr:Option<i32> = sqlx::query_scalar!(r#"select pr as "pr!" from samebot.jobs where thread=$1
             and status='feedback' and pr is not null and updated>now()-interval '30 minutes' order by updated desc limit 1"#,ch).fetch_optional(&self.db).await?;
         let Some(pr) = pr else { return Ok(false) };
         let _ = self.react(ch, id, "👀").await;
-        let actor = s(&v["author"], "id");
+        let actor = v.author.id.as_str();
         if self.personal_run(ch, actor).await? {
             let outcome = self
                 .propose(
@@ -77,7 +93,7 @@ impl Bot {
                     ch,
                     actor,
                     &contract::Fix {
-                        task: s(v, "content").into(),
+                        task: v.content.as_str().into(),
                         issue: None,
                     },
                 )
@@ -87,7 +103,7 @@ impl Bot {
                 .await
                 .map(|_| true);
         }
-        self.revise(ch, pr, s(v, "content")).await?;
+        self.revise(ch, pr, v.content.as_str()).await?;
         self.say(id, ch, &format!("i'll update PR #{pr} here."))
             .await?;
         Ok(true)
@@ -119,11 +135,11 @@ impl Bot {
             }
             Some(issue) => {
                 ensure!(issue > 0, "invalid issue");
-                let info = self.gh(&format!("issues/{issue}"), Value::Null).await?;
+                let info: github::Issue = self.gh(&format!("issues/{issue}"), Value::Null).await?;
                 format!(
                     "Fix #{issue}: {}\n{}\n{task}",
-                    s(&info, "title"),
-                    clip(s(&info, "body"), 5000)
+                    info.title,
+                    clip(info.body.as_deref().unwrap_or_default(), 5000)
                 )
             }
         };
@@ -137,8 +153,10 @@ impl Bot {
                 ),
             )
             .await
-            .unwrap_or_default();
-        let target = thread["id"].as_str().unwrap_or(ch);
+            .ok()
+            .map(wire::Id::deserialize)
+            .transpose()?;
+        let target = thread.as_ref().map_or(ch, |t| t.id.as_str());
         self.enqueue(id, ch, target, &request, true).await?;
         Ok(json!({"status":"queued","thread":target}))
     }
@@ -182,7 +200,7 @@ impl Bot {
             .bearer_auth(key)
             .header("OpenAI-Beta", "agents=v1"))
     }
-    async fn agent_get(&self, path: &str) -> Result<Value> {
+    async fn agent_get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
         Ok(self
             .agents(Method::GET, path)?
             .send()
@@ -217,11 +235,10 @@ impl Bot {
                 self.checked_pull(pr, id, sha).await?;
                 sha.to_owned()
             } else {
-                let head = self.gh("git/ref/heads/main", Value::Null).await?;
-                head["object"]["sha"]
-                    .as_str()
-                    .context("missing main SHA")?
-                    .to_owned()
+                self.gh::<github::Reference>("git/ref/heads/main", Value::Null)
+                    .await?
+                    .object
+                    .sha
             };
             let archive = self
                 .gh_request(Method::GET, &format!("tarball/{sha}"))?
@@ -256,9 +273,9 @@ impl Bot {
             .send()
             .await?
             .error_for_status()?
-            .json::<Value>()
+            .json::<wire::Id>()
             .await?;
-        let session_id = session["id"].as_str().context("missing session id")?;
+        let session_id = session.id.as_str();
         self.running(id, session_id, parent).await
     }
     async fn running(&self, id: &str, session_id: &str, parent: Option<String>) -> Result<()> {
@@ -292,12 +309,12 @@ impl Bot {
         };
         let mut files = list().await?;
         for _ in 0..if code { 6 } else { 2 } {
-            let listed = files["data"].as_array().context("missing artifact list")?;
+            let listed = &files.data;
             let ready = if code {
                 OUTPUTS.iter().all(|name| {
                     listed
                         .iter()
-                        .any(|item| s(item, "path") == format!("/workspace/outputs/{name}"))
+                        .any(|item| item.path.as_str() == format!("/workspace/outputs/{name}"))
                 })
             } else {
                 !listed.is_empty()
@@ -308,7 +325,7 @@ impl Bot {
             tokio::time::sleep(Duration::from_millis(if self.test { 10 } else { 2000 })).await;
             files = list().await?;
         }
-        let listed = files["data"].as_array().context("missing artifact list")?;
+        let listed = &files.data;
         let mut evidence = std::collections::HashMap::new();
         let mut change = None;
         let items = if code {
@@ -317,7 +334,7 @@ impl Bot {
             &listed[..listed.len().min(8)]
         };
         for item in items {
-            let path = s(item, "path");
+            let path = item.path.as_str();
             let name = if code {
                 let Some(name) = path.strip_prefix("/workspace/outputs/") else {
                     continue;
@@ -330,10 +347,10 @@ impl Bot {
                 path.rsplit('/').next().unwrap_or("")
             };
             let request = match claude {
-                Some(c) => c.download(s(item, "id")),
+                Some(c) => c.download(&item.id),
                 None => self.agents(
                     Method::GET,
-                    &format!("/{session}/artifacts/{}/content", s(item, "id")),
+                    &format!("/{session}/artifacts/{}/content", item.id),
                 )?,
             };
             let mut response = request.send().await?.error_for_status()?;
@@ -346,7 +363,7 @@ impl Bot {
             if !code {
                 self.discord.file(ch, name, bytes.to_vec(), "").await?;
             } else if name == "change.json" {
-                change = Some(serde_json::from_slice::<Value>(&bytes)?);
+                change = Some(serde_json::from_slice::<github::Change>(&bytes)?);
             } else {
                 if name == "diagram.png" {
                     ensure!(
@@ -388,14 +405,14 @@ impl Bot {
                 links.push(format!(
                     "[{label}](https://discord.com/channels/{}/{ch}/{})",
                     self.guild,
-                    s(&message, "id")
+                    wire::Id::deserialize(message)?.id
                 ));
             }
-            change["summary"] = json!(format!(
+            change.summary = format!(
                 "{}\n\nFakecord recordings in Discord · {}",
-                s(&change, "summary"),
+                change.summary,
                 links.join(" · ")
-            ));
+            );
             let pull = self
                 .publish(
                     id,
@@ -406,19 +423,9 @@ impl Bot {
                 .await?;
             self.track_pull(id, ch, &pull).await?;
         } else {
-            let items = self.agent_get(&format!("/{session}/items")).await?;
-            let last = items["data"]
-                .as_array()
-                .context("missing job items")?
-                .iter()
-                .find(|v| v["role"] == "assistant" && v["phase"] != "commentary")
-                .context("no final result")?;
-            self.say(
-                &format!("j{id}"),
-                ch,
-                &model::text(std::slice::from_ref(last)),
-            )
-            .await?;
+            let items: Page<model::Item> = self.agent_get(&format!("/{session}/items")).await?;
+            let last=items.data.iter().find(|v|matches!(v,model::Item::Message{role,phase,..} if role=="assistant" && phase.as_deref()!=Some("commentary"))).context("no final result")?;
+            self.say(&format!("j{id}"), ch, &last.text()).await?;
             self.set_job(
                 id,
                 if code {
@@ -479,14 +486,13 @@ impl Bot {
                         }
                         Err(e) => return Err(e),
                     };
-                    if matches!(s(&info, "status"), "running" | "starting" | "rescheduling") {
+                    if matches!(
+                        info.status.as_str(),
+                        "running" | "starting" | "rescheduling"
+                    ) {
                         return Ok(());
                     }
-                    let price = &info["usage"]["list_cost"];
-                    let cost = s(price, "amount")
-                        .parse::<i32>()
-                        .ok()
-                        .filter(|n| *n >= 0 && price["currency"] == "USD");
+                    let cost = info.cents();
                     sqlx::query!(
                         "update samebot.coding_runs set state='finished',cost=$2 where id=$1",
                         run,
@@ -494,28 +500,25 @@ impl Bot {
                     )
                     .execute(&self.db)
                     .await?;
-                    ensure!(info["status"] == "idle", "Claude job stopped");
+                    ensure!(info.status == "idle", "Claude job stopped");
                     self.set_job(id, JobState::Publishing).await?;
                     let result = self.finish_job(row, session, Some(&client)).await;
                     client.archive(session).await;
                     return result;
                 }
-                let info = match self.agent_get(&format!("/{session}")).await {
+                let info: Session = match self.agent_get(&format!("/{session}")).await {
                     Ok(v) => v,
                     Err(e) => {
                         log(40, "poll failed", json!({"error":e.to_string()}));
                         return Ok(());
                     }
                 };
-                if info["status"] == "in_progress" {
+                if info.status == "in_progress" {
                     return Ok(());
                 }
-                let cost = info["spend_control"]["consumed"]
-                    .as_f64()
-                    .context("missing agent spend")?
-                    / 100.;
-                sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,'agents',$3,$4,$5) on conflict do nothing",session,&row.channel,&info["usage"],cost,row.scheduled).execute(&self.db).await?;
-                ensure!(info["status"] == "idle", "job ended: {}", info["status"]);
+                let cost = info.spend_control.context("missing agent spend")?.consumed / 100.;
+                sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,'agents',$3,$4,$5) on conflict do nothing",session,&row.channel,&info.usage,cost,row.scheduled).execute(&self.db).await?;
+                ensure!(info.status == "idle", "job ended: {}", info.status);
                 self.set_job(id, JobState::Publishing).await?;
                 self.finish_job(row, session, None).await
             }

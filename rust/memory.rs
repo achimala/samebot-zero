@@ -23,6 +23,10 @@ impl Bot {
         if self.test {
             return Ok(format!("[1{}]", ",0".repeat(511)));
         }
+        #[derive(Deserialize)]
+        struct Vector {
+            embedding: Vec<f64>,
+        }
         let response = self
             .model
             .post("embeddings")
@@ -33,9 +37,15 @@ impl Bot {
             .send()
             .await?
             .error_for_status()?
-            .json::<Value>()
+            .json::<Page<Vector>>()
             .await?;
-        Ok(response["data"][0]["embedding"].to_string())
+        Ok(serde_json::to_string(
+            &response
+                .data
+                .first()
+                .context("missing embedding")?
+                .embedding,
+        )?)
     }
     pub async fn remember(&self, ch: &str, name: &str, text: &str, source: &str) -> Result<()> {
         let name = name.trim().trim_start_matches('/');
@@ -143,7 +153,7 @@ impl Bot {
 
     async fn recent(&self, ch: &str) -> Result<Vec<input::HistoryRow>> {
         // Recall includes the trigger. History excludes it, so read one extra row.
-        Ok(sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,reply,images,extract(epoch from now()-created)::float8 as "seconds!", (created at time zone 'America/Los_Angeles')::date::text as "day!"
+        Ok(sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,reply,images as "images!: _",extract(epoch from now()-created)::float8 as "seconds!", (created at time zone 'America/Los_Angeles')::date::text as "day!"
              from samebot.chat where channel=$1 order by created desc,seq desc limit 51"#,ch)
         .fetch_all(&self.db)
         .await?)
@@ -169,7 +179,7 @@ impl Bot {
         ch: &str,
         id: &str,
         trigger: &str,
-        v: &Value,
+        v: Option<&wire::Message>,
     ) -> Result<Vec<Value>> {
         let summary =
             sqlx::query_scalar!("select body from samebot.summaries where channel=$1", ch)
@@ -215,7 +225,10 @@ impl Bot {
             trigger.push_str(&timely(self.relevant(ch, &rows)).await);
         }
         let mut content = vec![json!({"type":"input_text","text":trigger})];
-        for message in [v, &v["referenced_message"]] {
+        for message in v
+            .into_iter()
+            .chain(v.and_then(|m| m.referenced_message.as_deref()))
+        {
             content.extend(self.vision_inputs(message).await);
         }
         items.push(json!({"role":"user","content":content}));
@@ -256,7 +269,7 @@ impl Bot {
         limit: i64,
         previous: &str,
     ) -> Result<(i64, String)> {
-        let rows=sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,images,reply,extract(epoch from now()-created)::float8 as "seconds!",
+        let rows=sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,images as "images!: _",reply,extract(epoch from now()-created)::float8 as "seconds!",
             (created at time zone 'America/Los_Angeles')::date::text as "day!" from samebot.chat
             where channel=$1 and seq>$2 and seq<=$3 order by seq limit 1500"#,ch,cursor,limit).fetch_all(&self.db).await?;
         let mut through = cursor;
@@ -304,7 +317,7 @@ impl Bot {
         });
         let lane = format!("summary-{through}");
         let response = self.response(ch, &lane, request, None).await?;
-        let result: Consolidation = serde_json::from_str(&model::text(&response.output))?;
+        let result: Consolidation = serde_json::from_str(&model::text(&response.output)?)?;
         let body = result.summary;
         ensure!(!body.trim().is_empty(), "missing summary");
         let mut writes = vec![];

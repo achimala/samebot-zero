@@ -2,46 +2,59 @@ use super::*;
 
 impl Bot {
     pub async fn ingest(&self, kind: EventKind, data: Value) -> Result<()> {
-        let guild = s(&data, "guild_id");
-        if (!guild.is_empty()
-            && guild != self.guild
-            && !(guild == self.emoji_guild
-                && kind == EventKind::InteractionCreate
-                && discord::media_interaction(&data["data"])))
-            || data["author"]["bot"] == true
-            || s(&data, "user_id") == self.discord.id
-        {
-            return Ok(());
-        }
-        if kind == EventKind::MessageReactionAdd
-            && (data["emoji"]["name"] != "🤖" || data["member"]["user"]["bot"] == true)
-        {
-            return Ok(());
-        }
-        let channel = s(&data, "channel_id");
-        // Never persist pasted Claude keys, even inside a referenced message or a modal.
-        if data.to_string().contains("sk-ant-") {
-            if kind == EventKind::MessageCreate && !channel.is_empty() {
-                self.discord.api(reqwest::Method::POST,&format!("/channels/{channel}/messages"),
-                    json!({"content":"That looks like a Claude credential. Delete it, revoke it in Console and use /coding with a new key."})).await?;
+        // Inspect the entire original payload, including nested references and modal fields.
+        let sensitive = data.to_string().contains("sk-ant-");
+        let allowed = |guild: &str| guild.is_empty() || guild == self.guild;
+        let (channel, id) = match kind {
+            EventKind::MessageCreate => {
+                let m = wire::Message::deserialize(&data)?;
+                if m.author.bot || !allowed(&m.guild_id) {
+                    return Ok(());
+                }
+                if sensitive {
+                    let channel = m.channel_id;
+                    self.discord.api(reqwest::Method::POST,&format!("/channels/{channel}/messages"),
+                        json!({"content":"That looks like a Claude credential. Delete it, revoke it in Console and use /coding with a new key."})).await?;
+                    return Ok(());
+                }
+                (m.channel_id, m.id)
             }
-            return Ok(());
-        }
-        if kind == EventKind::InteractionCreate {
-            if self.discord.show_media_form(&data).await? {
-                return Ok(());
+            EventKind::MessageReactionAdd if !sensitive => {
+                let m = wire::Reaction::deserialize(&data)?;
+                if !allowed(&m.guild_id)
+                    || m.user_id == self.discord.id
+                    || m.emoji.name.as_deref() != Some("🤖")
+                    || m.member.is_some_and(|m| m.user.bot)
+                {
+                    return Ok(());
+                }
+                // Only in-flight duplicates share a preview. Later reactions get a new action key.
+                let id = sqlx::query_scalar!(r#"select gen_random_uuid()::text as "value!""#)
+                    .fetch_one(&self.db)
+                    .await?;
+                (m.channel_id, id)
             }
-            self.discord.acknowledge(&data).await?;
-        }
-        let id = if kind == EventKind::MessageReactionAdd {
-            // In-flight duplicate reactions share one preview. A later reaction
-            // gets its own persistent action key, including from the same user.
-            sqlx::query_scalar!(r#"select gen_random_uuid()::text as "value!""#)
-                .fetch_one(&self.db)
-                .await?
-        } else {
-            s(&data, "id").to_owned()
+            EventKind::InteractionCreate if !sensitive => {
+                let v = wire::Interaction::deserialize(&data)?;
+                let media = v.guild_id == self.emoji_guild
+                    && discord::media_interaction(v.data.name, &v.data.custom_id);
+                if !(allowed(&v.guild_id) || media) || self.discord.show_media_form(&v).await? {
+                    return Ok(());
+                }
+                self.discord.acknowledge(&v).await?;
+                (v.channel_id, v.id)
+            }
+            _ => return Ok(()),
         };
+        self.queue_event(kind, &id, &channel, data).await
+    }
+    pub async fn queue_event(
+        &self,
+        kind: EventKind,
+        id: &str,
+        channel: &str,
+        data: Value,
+    ) -> Result<()> {
         if id.is_empty() || channel.is_empty() {
             return Ok(());
         }
@@ -49,7 +62,7 @@ impl Bot {
             select $1,$2,$3,$4::jsonb where $3 <> 'MESSAGE_REACTION_ADD' or not exists (
                 select from samebot.events where channel=$2 and kind=$3 and state in ('queued','running')
                     and data->>'message_id'=$4::jsonb->>'message_id'
-            ) on conflict do nothing",&id,channel,kind as EventKind,&data).execute(&self.db).await?;
+            ) on conflict do nothing",id,channel,kind as EventKind,&data).execute(&self.db).await?;
         self.queued.notify_one();
         Ok(())
     }

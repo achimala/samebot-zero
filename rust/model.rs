@@ -8,7 +8,28 @@ use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 
-type Answer = oneshot::Sender<Result<Value>>;
+#[derive(Deserialize)]
+struct Event {
+    #[serde(rename = "type")]
+    kind: String,
+    stream_id: Option<String>,
+    #[serde(default)]
+    response: Value,
+    error: Option<ProviderError>,
+}
+#[derive(Deserialize, Default)]
+struct ProviderError {
+    code: Option<String>,
+    param: Option<String>,
+    message: Option<String>,
+}
+#[derive(Deserialize)]
+struct ResponseStatus {
+    status: Option<String>,
+    error: Option<ProviderError>,
+}
+type Answer = oneshot::Sender<Result<Event>>;
+type Pending = (String, ResponsesClientEvent, Answer);
 
 // Provider messages can quote private input. Keep only paths from our request schema.
 pub fn parameter(path: &str) -> Option<&str> {
@@ -24,13 +45,8 @@ pub fn parameter(path: &str) -> Option<&str> {
         .then_some(path)
 }
 
-fn rejection(body: &Value, status: Option<u16>) -> (&str, Option<&str>) {
-    let err = if body["error"].is_object() {
-        &body["error"]
-    } else {
-        &body["response"]["error"]
-    };
-    let code = s(err, "code");
+fn rejection(err: &ProviderError, status: Option<u16>) -> (&str, Option<&str>) {
+    let code = err.code.as_deref().unwrap_or_default();
     let code = if !code.is_empty()
         && code.len() <= 64
         && code
@@ -41,8 +57,11 @@ fn rejection(body: &Value, status: Option<u16>) -> (&str, Option<&str>) {
     } else {
         "unknown"
     };
-    let param = parameter(s(err, "param")).or_else(|| {
-        let msg = s(err, "message").strip_prefix("Unsupported parameter: '")?;
+    let param = err.param.as_deref().and_then(parameter).or_else(|| {
+        let msg = err
+            .message
+            .as_deref()?
+            .strip_prefix("Unsupported parameter: '")?;
         parameter(msg.split_once('\'')?.0)
     });
     let transport = if status.is_some() {
@@ -79,7 +98,7 @@ fn omit_cache_hints(request: &mut Value) {
 
 #[derive(Clone)]
 pub struct Model {
-    tx: mpsc::Sender<(Value, Answer)>,
+    tx: mpsc::Sender<Pending>,
     base: String,
     key: String,
     http: reqwest::Client,
@@ -157,8 +176,8 @@ impl Model {
     async fn socket(
         endpoint: &str,
         key: &str,
-        first: (Value, Answer),
-        rx: &mut mpsc::Receiver<(Value, Answer)>,
+        first: Pending,
+        rx: &mut mpsc::Receiver<Pending>,
     ) -> Result<()> {
         let mut req = endpoint.into_client_request()?;
         let mut header: reqwest::header::HeaderValue = format!("Bearer {key}").parse()?;
@@ -169,15 +188,17 @@ impl Model {
         let mut pending = HashMap::<String, Answer>::new();
         let mut send = Some(first);
         loop {
-            if let Some((body, reply)) = send.take() {
-                let lane = s(&body, "stream_id").to_owned();
+            if let Some((lane, body, reply)) = send.take() {
                 if pending.contains_key(&lane) {
                     let _ = reply.send(Err(anyhow::anyhow!("busy lane")));
                     continue;
                 }
                 pending.insert(lane, reply);
-                tokio::time::timeout(Duration::from_secs(10), ws.send(body.to_string().into()))
-                    .await??;
+                tokio::time::timeout(
+                    Duration::from_secs(10),
+                    ws.send(serde_json::to_string(&body)?.into()),
+                )
+                .await??;
             }
             tokio::select! {
                 message=rx.recv()=>send=Some(message.context("shutdown")?),
@@ -185,10 +206,10 @@ impl Model {
                     let frame=frame.context("socket ended")??;
                     if frame.is_close(){return Ok(())}
                     if !frame.is_text(){continue}
-                    let v:Value=serde_json::from_str(frame.to_text()?)?;
-                    match s(&v,"type"){
+                    let v:Event=serde_json::from_str(frame.to_text()?)?;
+                    match v.kind.as_str(){
                         "response.completed"|"response.failed"|"response.incomplete"|"error"=>{
-                            let reply=pending.remove(s(&v,"stream_id")).context("unroutable terminal event")?;
+                            let reply=v.stream_id.as_ref().and_then(|id|pending.remove(id)).context("unroutable terminal event")?;
                             let _=reply.send(Ok(v));
                         }
                         _=>{}
@@ -224,28 +245,32 @@ impl Model {
         let typed: ResponsesClientEvent = serde_json::from_value(body)?;
         let (tx, rx) = oneshot::channel();
         self.tx
-            .send((serde_json::to_value(typed)?, tx))
+            .send((lane.to_string(), typed, tx))
             .await
             .map_err(|_| anyhow::anyhow!("reader stopped"))?;
         match tokio::time::timeout(Duration::from_secs(90), rx).await {
             Ok(Ok(event)) => {
                 let v = event?;
-                if v["type"] == "response.completed" {
-                    return Ok(v["response"].clone());
+                if v.kind == "response.completed" {
+                    return Ok(v.response);
                 }
-                let (code, param) = rejection(&v, None);
+                let error = v
+                    .error
+                    .or_else(|| ResponseStatus::deserialize(v.response).ok()?.error)
+                    .unwrap_or_default();
+                let (code, param) = rejection(&error, None);
                 match code {
                     "previous_response_not_found"
                     | "websocket_connection_limit_reached"
                     | "previous_response_id_not_found" => {}
-                    "unsupported_parameter" if v["type"] == "error" => {
+                    "unsupported_parameter" if v.kind == "error" => {
                         if param.is_none_or(|p| p.contains("prompt_cache_")) {
                             omit_cache_hints(&mut request);
                         }
                     }
                     _ => anyhow::bail!(
                         "model {} {code} param={}",
-                        v["type"],
+                        v.kind,
                         param.unwrap_or("unknown")
                     ),
                 }
@@ -260,8 +285,11 @@ impl Model {
         let response = self.post("responses").json(&request).send().await?;
         let status = response.status();
         let r = response.json::<Value>().await.unwrap_or(Value::Null);
-        if !status.is_success() || r["status"] != "completed" {
-            let (code, param) = rejection(&r, Some(status.as_u16()));
+        let meta = ResponseStatus::deserialize(&r);
+        if !status.is_success() || !matches!(&meta,Ok(m) if m.status.as_deref()==Some("completed"))
+        {
+            let error = meta.ok().and_then(|m| m.error).unwrap_or_default();
+            let (code, param) = rejection(&error, Some(status.as_u16()));
             anyhow::bail!(
                 "model HTTP {status} {code} param={}",
                 param.unwrap_or("unknown")
@@ -293,7 +321,7 @@ impl Bot {
             "max_output_tokens":2000
         });
         let result = self.response(ch, id, request, None).await?;
-        Ok(serde_json::from_str(&text(&result.output))?)
+        Ok(serde_json::from_str(&text(&result.output)?)?)
     }
     pub async fn spending(&self) -> Result<(f64, f64)> {
         let row = sqlx::query!(r#"select coalesce(sum(usd),0) as "spent!",coalesce(sum(usd) filter(where scheduled),0) as "automatic!"
@@ -339,14 +367,89 @@ impl Bot {
         Ok(r)
     }
 }
-pub fn text(output: &[Value]) -> String {
-    output
-        .iter()
-        .filter(|v| v["type"] == "message")
-        .flat_map(|v| v["content"].as_array().into_iter().flatten())
-        .map(|v| s(v, "text"))
-        .collect::<Vec<_>>()
-        .join("\n")
+// Replay the original items verbatim (including encrypted reasoning and future
+// provider fields). Decode only the fields the worker actually acts on.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Item {
+    FunctionCall {
+        name: String,
+        call_id: String,
+        arguments: String,
+    },
+    FunctionCallOutput,
+    CodeInterpreterCall {
+        container_id: String,
+    },
+    Message {
+        role: String,
+        phase: Option<String>,
+        content: Vec<Part>,
+    },
+    #[serde(other)]
+    Other,
+}
+#[derive(Deserialize)]
+pub struct Part {
+    text: Option<String>,
+    #[serde(default)]
+    pub annotations: Vec<Annotation>,
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Annotation {
+    ContainerFileCitation {
+        container_id: String,
+        file_id: String,
+        filename: String,
+    },
+    #[serde(other)]
+    Other,
+}
+impl Item {
+    pub fn parts(&self) -> &[Part] {
+        match self {
+            Self::Message { content, .. } => content,
+            _ => &[],
+        }
+    }
+    pub fn container(&self) -> Option<&str> {
+        match self {
+            Self::CodeInterpreterCall { container_id } => Some(container_id),
+            _ => None,
+        }
+    }
+    pub fn text(&self) -> String {
+        self.parts()
+            .iter()
+            .filter_map(|p| p.text.as_deref())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+pub fn text(output: &[Value]) -> Result<String> {
+    let mut lines = vec![];
+    for raw in output {
+        if let Item::Message { content, .. } = Item::deserialize(raw)? {
+            lines.extend(content.into_iter().filter_map(|p| p.text));
+        }
+    }
+    Ok(lines.join("\n"))
+}
+pub fn turn_items(items: &[Value]) -> Result<Vec<Item>> {
+    #[derive(Deserialize)]
+    struct Header {
+        role: Option<String>,
+    }
+    let mut output = vec![];
+    for item in items.iter().rev() {
+        if Header::deserialize(item)?.role.as_deref() == Some("user") {
+            break;
+        }
+        output.push(Item::deserialize(item)?)
+    }
+    output.reverse();
+    Ok(output)
 }
 #[test]
 fn isolates_cache_hints_from_tool_replay() {
@@ -365,10 +468,20 @@ fn isolates_cache_hints_from_tool_replay() {
 
 #[test]
 fn reads_rejection_paths_without_logging_provider_prose() {
+    let inspect = |body: &Value| {
+        let event = Event::deserialize(body).unwrap();
+        event
+            .error
+            .or_else(|| ResponseStatus::deserialize(event.response).ok()?.error)
+            .unwrap()
+    };
     let err = json!({"code":"unsupported_parameter","param":"input[2].content[0].prompt_cache_breakpoint.ttl","message":"private"});
-    for body in [json!({"error":err}), json!({"response":{"error":err}})] {
+    for body in [
+        json!({"type":"error","error":err}),
+        json!({"type":"response.failed","response":{"error":err}}),
+    ] {
         assert_eq!(
-            rejection(&body, None),
+            rejection(&inspect(&body), None),
             (
                 "unsupported_parameter",
                 Some("input[2].content[0].prompt_cache_breakpoint.ttl")
@@ -377,7 +490,7 @@ fn reads_rejection_paths_without_logging_provider_prose() {
     }
     assert_eq!(
         rejection(
-            &json!({"error":{"message":"Unsupported parameter: 'stream_id'. Hidden input"}}),
+            &inspect(&json!({"type":"error","error":{"message":"Unsupported parameter: 'stream_id'. Hidden input"}})),
             Some(400)
         )
         .1,
@@ -385,7 +498,9 @@ fn reads_rejection_paths_without_logging_provider_prose() {
     );
     assert_eq!(
         rejection(
-            &json!({"error":{"code":"user text", "param":"input.private", "message":"hidden"}}),
+            &inspect(
+                &json!({"type":"error","error":{"code":"user text", "param":"input.private", "message":"hidden"}})
+            ),
             None
         ),
         ("unknown", None)
@@ -403,4 +518,29 @@ fn incomplete_accounting_is_not_free() {
     assert!(dollars(&json!({"input_tokens":200})).is_err());
     assert!(dollars(&json!({"input_tokens":"200","output_tokens":10})).is_err());
     assert!(serde_json::from_value::<Completion>(json!({"output":[],"usage":{}})).is_err());
+}
+
+#[test]
+fn replay_keeps_unknown_provider_items_and_requires_complete_tool_calls() {
+    let mut raw = vec![
+        json!({"role":"developer","content":"instructions"}),
+        json!({"role":"user","content":[]}),
+        json!({"type":"reasoning","encrypted_content":"opaque"}),
+        json!({"type":"function_call","call_id":"a","name":"schedule","arguments":"{}"}),
+        json!({"type":"function_call_output","call_id":"a","output":"ok"}),
+        json!({"type":"message","role":"assistant","content":[{"text":"done"}]}),
+    ];
+    let items = turn_items(&raw).unwrap();
+    assert!(matches!(
+        items.as_slice(),
+        [
+            Item::Other,
+            Item::FunctionCall { .. },
+            Item::FunctionCallOutput,
+            Item::Message { .. }
+        ]
+    ));
+    assert_eq!(items.last().unwrap().text(), "done");
+    raw.push(json!({"type":"function_call","name":"schedule","arguments":"{}"}));
+    assert!(turn_items(&raw).is_err());
 }

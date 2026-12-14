@@ -127,7 +127,7 @@ mod tests {
         );
         for kind in [MediaKind::Gif, MediaKind::Video] {
             let video = edit().parts(kind, "wave", false);
-            let prompt = s(&video[1], "text");
+            let prompt = video[1]["text"].as_str().unwrap();
             assert!(prompt.starts_with("Image 1 is the starting image"));
             assert!(!prompt.contains("is the image to edit"));
             assert_eq!(video[0], "base");
@@ -188,7 +188,7 @@ mod tests {
             let input = Inputs::default().parts(kind, "wave", alpha);
             assert_eq!(input[0]["text"], format!("{expected}\n\nwave"));
             assert_eq!(
-                s(&input[0], "text").contains("magenta"),
+                input[0]["text"].as_str().unwrap().contains("magenta"),
                 kind == MediaKind::GifEmoji
             );
         }
@@ -210,6 +210,6 @@ mod tests {
         let parts = inputs.parts(MediaKind::Img, "caption", false);
         assert_eq!(parts.len(), 1 + MAX_IMAGES);
         assert_eq!(parts[2], 4);
-        assert!(s(&parts[0],"text").contains("Image 2: reference images\nImages 3-11: likeness reference for a\nImages 12-14: likeness reference for b"));
+        assert!(parts[0]["text"].as_str().unwrap().contains("Image 2: reference images\nImages 3-11: likeness reference for a\nImages 12-14: likeness reference for b"));
     }
 }

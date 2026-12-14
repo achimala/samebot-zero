@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "delete from public.scrapbook_memories where id=(select id from public.scrapbook_memories where key_message=$1 limit 1) returning key_message,author,context",
+  "query": "select key_message,author,context as \"context!: _\" from public.scrapbook_memories order by random() limit 1",
   "describe": {
     "columns": [
       {
@@ -15,14 +15,12 @@
       },
       {
         "ordinal": 2,
-        "name": "context",
+        "name": "context!: _",
         "type_info": "Jsonb"
       }
     ],
     "parameters": {
-      "Left": [
-        "Text"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
@@ -30,5 +28,5 @@
       false
     ]
   },
-  "hash": "76b762c055e68ed1a3ed199c38382b92f60c101701b822beea0d3ffcd19e9dc7"
+  "hash": "f2564f2c219613474eb49e8a8c6cf8b3e2400fab72998be209325a54ff8a6ebe"
 }

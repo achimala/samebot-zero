@@ -20,10 +20,8 @@ fn daily(hour: u32) -> Option<Task> {
 }
 impl Bot {
     pub async fn schedule_task(&self, id: String, ch: &str, task: Task) -> Result<()> {
-        let mut data = serde_json::to_value(task)?;
-        data["id"] = id.into();
-        data["channel_id"] = ch.into();
-        self.ingest(EventKind::Schedule, data).await
+        self.queue_event(EventKind::Schedule, &id, ch, serde_json::to_value(task)?)
+            .await
     }
     async fn schedule_tick(&self) -> Result<()> {
         let now = Utc::now().with_timezone(&Los_Angeles);
@@ -119,7 +117,7 @@ impl Bot {
         let result: DailyImage = self.structured(ch, id, &system, &user, &[]).await?;
         let (prompt, caption) = (result.prompt.as_str(), result.caption.as_str());
         ensure!(!prompt.is_empty(), "missing daily prompt");
-        let (ext, picture) = self.still(prompt, "1:1", true).await?;
+        let (ext, picture) = self.still(prompt, contract::Aspect::Square, true).await?;
         if automation::quiet(self.clock()) {
             return Ok(());
         }

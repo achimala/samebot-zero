@@ -2,14 +2,14 @@ use super::*;
 use contract::{Caller, Media, MediaKind, Tool};
 use reqwest::Method;
 impl Bot {
-    async fn emojis(&self) -> Result<Vec<Value>> {
+    async fn emojis(&self) -> Result<Vec<wire::Emoji>> {
         let mut result = vec![];
         for guild in [&self.guild, &self.emoji_guild] {
-            let list = self
-                .discord
-                .api(Method::GET, &format!("/guilds/{guild}/emojis"), Value::Null)
-                .await?;
-            result.extend(list.as_array().context("emoji list")?.iter().cloned());
+            result.extend(
+                self.discord
+                    .get::<Vec<wire::Emoji>>(&format!("/guilds/{guild}/emojis"))
+                    .await?,
+            );
             if self.guild == self.emoji_guild {
                 break;
             }
@@ -21,7 +21,7 @@ impl Bot {
             .emojis()
             .await?
             .iter()
-            .map(|e| s(e, "name").to_string())
+            .map(|e| e.name.clone())
             .collect())
     }
     pub async fn react(&self, ch: &str, id: &str, emoji: &str) -> Result<Value> {
@@ -38,9 +38,9 @@ impl Bot {
             let list = self.emojis().await?;
             let e = list
                 .iter()
-                .find(|e| e["name"] == name)
+                .find(|e| e.name == name)
                 .context("unknown emoji")?;
-            format!("{name}:{}", s(e, "id"))
+            format!("{name}:{}", e.id)
         } else {
             raw.to_string()
         };
@@ -55,7 +55,7 @@ impl Bot {
             .await?;
         Ok(json!("reacted"))
     }
-    pub async fn source_message(&self, ch: &str, id: &str) -> Result<Option<Value>> {
+    pub async fn source_message(&self, ch: &str, id: &str) -> Result<Option<wire::Message>> {
         ensure!(snowflake(id), "invalid message id");
         match self
             .discord
@@ -66,7 +66,7 @@ impl Bot {
             )
             .await
         {
-            Ok(message) => Ok(Some(message)),
+            Ok(message) => Ok(Some(serde_json::from_value(message)?)),
             Err(e)
                 if e.downcast_ref::<reqwest::Error>().and_then(|e| e.status())
                     == Some(reqwest::StatusCode::NOT_FOUND) =>
@@ -86,36 +86,40 @@ impl Bot {
         );
         let target = args.edit_message_id.as_ref().map_or("", |id| id.0.as_str());
         let source = if target.is_empty() {
-            Value::Null
+            None
         } else {
             let Some(source) = self.source_message(ch, target).await? else {
                 return Ok(json!(format!(
                     "couldn't find an image on message {target} (Discord 404)"
                 )));
             };
-            source
+            Some(source)
         };
-        let url = image_url(&source).unwrap_or_default();
+        let url = source
+            .as_ref()
+            .and_then(discord::image_attachment)
+            .map(|f| f.url.as_str())
+            .unwrap_or_default();
         if !target.is_empty() && url.is_empty() {
             return Ok(json!(format!("couldn't find an image on message {target}")));
         }
-        let mut data = self.image_request(kind, &args.prompt, &source);
-        data["aspect_ratio"] = json!(args.aspect_ratio);
+        let mut data = self.image_request(kind, &args.prompt, source.as_ref());
+        data.aspect_ratio = args.aspect_ratio;
         if !url.is_empty() {
-            data["edit"] = true.into();
+            data.edit = Some(true);
         } else {
-            let images = sqlx::query_scalar!(r#"select images as "images!: sqlx::types::Json<Vec<Value>>" from (
+            let images = sqlx::query_scalar!(r#"select images as "images!: sqlx::types::Json<Vec<String>>" from (
                  select seq,created,images from samebot.chat where channel=$1 order by created desc,seq desc limit 50
                ) recent where images<>'[]'::jsonb order by created desc,seq desc limit 4"#,ch)
             .fetch_all(&self.db)
             .await?;
-            data["references"] = Value::Array(images.into_iter().rev().flat_map(|v| v.0).collect());
+            data.references = images.into_iter().rev().flat_map(|v| v.0).collect();
         }
         if !emoji {
             let indicator = fastrand::choice(["⏳", "🎨", "✨"]).unwrap();
             if let Ok(msg)=self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),
                 json!({"content":format!("{indicator} generating..."),"nonce":chat::nonce(&format!("media-{id}")),"enforce_nonce":true})).await {
-                data["placeholder"]=msg["id"].clone();
+                data.placeholder=Some(wire::Id::deserialize(msg)?.id);
             }
         }
         match self.draw(ch, caller.user.0, &data, url).await {
@@ -133,7 +137,7 @@ impl Bot {
                     "media generation failed",
                     json!({"kind":kind,"error":error.to_string()}),
                 );
-                if let Some(post) = data["placeholder"].as_str() {
+                if let Some(post) = data.placeholder.as_deref() {
                     self.discord
                         .api(
                             Method::PATCH,
@@ -207,7 +211,4 @@ impl Bot {
 
 pub fn snowflake(id: &str) -> bool {
     !id.is_empty() && id.len() <= 20 && id.bytes().all(|c| c.is_ascii_digit())
-}
-fn image_url(message: &Value) -> Option<&str> {
-    discord::image_attachment(message)?["url"].as_str()
 }
