@@ -1,31 +1,24 @@
-# Agent notes
+# Samebot
 
-## Debugging
+## Design
 
-Read production logs before changing code for a bug. Samebot runs on Render as service srv-d4gk1v95pdvs738l9160 under owner tea-d4gjus95pdvs738l6vv0. Only read from Render. Never change settings, restart or redeploy.
+- Preserve behavior unless asked. Delete superseded paths. Justify new dependencies, abstractions and fallbacks with a concrete need.
+- Give the agent general tools. Avoid keyword heuristics, hardcoded workflows, arbitrary categories, caps and new owner checks. Preserve existing permissions and budgets.
+- Use the [shared scheduler](docs/schedules.md). Idle checks cost no model calls. Proactive turns respect quiet hours and can stay silent.
+- Keep replies concise. Keep raw JSON and tool calls out of Discord.
+- Decode external data once. Use Rust types, exhaustive matches, checked SQL and generated tool bindings. Reserve raw JSON for dynamic data.
+- Give state one owner. Use enums to rule out invalid flag combinations.
+- Handle malformed input without panicking. Propagate errors or log actionable, redacted context. Retry only when safe to repeat.
 
-```sh
-pnpm prod
-pnpm prod logs -m 30 -w
-pnpm prod events
-pnpm prod wait
-pnpm prod sessions
-pnpm prod session CHANNEL_ID
-pnpm prod memory CHANNEL_ID
-pnpm prod jobs
-pnpm prod usage
-```
+## Verification
 
-The first four commands use RENDER_API_KEY or the Render CLI's saved key. The others require SUPABASE_DB_CONNECTION_URI and read the Rust worker's tables. Chat and notes may contain private messages. Never copy private data or credentials into a PR, issue or recording.
-
-## Trying changes
-
-Build the binary with `cargo build --locked`. Use [fakecord](docs/fakecord.md) to reproduce a bug and verify the fix against the Rust process. Put scenarios and recordings under fakecord-out/ and keep them out of commits. Record before and after using the same inputs. Include the recordings in the PR.
-
-## Self-fix jobs
-
-Follow [the job contract](docs/self-fix.md). In a hosted coding session, read the supplied filtered log snapshot first. Never request credentials or publish from the sandbox. The worker creates the PR and handles owner-only controls in rust/github.rs.
+- Test observable behavior. Show that a real regression fails. Drop duplicates, incidental wording checks and expectations copied from production constants.
+- Before fixing bugs, read production logs. Render is read-only. Never change settings, restart or redeploy. Service `srv-d4gk1v95pdvs738l9160`, owner `tea-d4gjus95pdvs738l6vv0`.
+- `pnpm prod` supports `logs -m 30 -w`, `events` and `wait` via `RENDER_API_KEY` or Render CLI credentials. `sessions`, `session CHANNEL_ID`, `memory CHANNEL_ID`, `jobs` and `usage` need `SUPABASE_DB_CONNECTION_URI`.
+- Run `cargo build --locked` and reproduce with [Fakecord](docs/fakecord.md). Record identical inputs before and after under ignored `fakecord-out/`. Include playable MP4 or GIF clips in the PR. Keep private messages and credentials out of logs, issues, PRs and recordings.
 
 ## Shipping
 
-Main auto-deploys. Work on a branch and open a PR. Never push to main directly. Before opening a PR run the Rust checks and build in README.md, then `pnpm exec tsc --noEmit`, `pnpm lint` and `pnpm test --run`.
+Work on a branch. Run [all checks and the build](README.md#check-a-change) before opening a PR. Never push directly to main. It auto-deploys.
+
+For [hosted self-fix jobs](docs/self-fix.md), read the filtered log snapshot first. Never request credentials or publish from the sandbox. The worker creates the PR and handles owner-only controls in `rust/github.rs`.
