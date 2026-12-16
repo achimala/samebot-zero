@@ -75,9 +75,23 @@ it("restores backfill, thread context, directed reactions, debug, and both speci
   }
 }, 30000);
 
-it("posts a cited file once and reuses its computer only in the same channel", async () => {
+it("sends only selected files with their caption and reuses its computer only in the same channel", async () => {
   const server = new Fakecord({
-    brainScript: { replies: [{ match: "make", steps: [{ file: "total.txt" }] }, { steps: [{ say: "done" }] }] },
+    brainScript: {
+      replies: [
+        {
+          match: "make",
+          steps: [
+            {
+              file: ["total.txt", "chart.png"],
+              caption: "Final total",
+              privateFiles: ["preview.txt"],
+            },
+          ],
+        },
+        { steps: [{ say: "done" }] },
+      ],
+    },
   });
   await server.start();
   await server.startDb();
@@ -86,14 +100,15 @@ it("posts a cited file once and reuses its computer only in the same channel", a
   try {
     await server.gateway.ready;
     server.say("general", "alice", "samebot make a file");
-    await until(() => server.read("general").some((m) => m.content === "total.txt"));
-    expect(
-      server
-        .read("general")
-        .flatMap((m) => m.attachments)
-        .map((a) => a.filename),
-    ).toEqual(["total.txt"]);
-    expect(server.trace.events.filter((e) => e.kind === "computer.download")).toHaveLength(1);
+    const replies = () => server.read("general").filter((m) => m.author.bot);
+    await until(() => replies().length > 0);
+    expect(replies().map((m) => [m.content, m.attachments.map((a) => a.filename)])).toEqual([
+      ["Final total", ["total.txt", "chart.png"]],
+    ]);
+    expect(server.trace.events.filter((e) => e.kind === "computer.download").map((e) => e.path)).toEqual([
+      "/v1/containers/cntr_resp_1/files/file_1/content",
+      "/v1/containers/cntr_resp_1/files/file_2/content",
+    ]);
     server.say("general", "alice", "samebot continue");
     await until(() => server.read("general").some((m) => m.content === "done"));
     server.say("other", "alice", "samebot continue");

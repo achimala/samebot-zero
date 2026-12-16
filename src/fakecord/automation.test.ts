@@ -101,7 +101,7 @@ it("runs normal tools on a wake, can reschedule silently, and keeps the original
     expect(
       posts()
         .slice(n + 1)
-        .filter((m) => m.content && !m.content.includes("award.txt")),
+        .filter((m) => m.content),
     ).toHaveLength(0);
     expect(
       (

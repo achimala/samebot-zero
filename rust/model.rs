@@ -405,25 +405,12 @@ pub enum Item {
 #[derive(Deserialize)]
 pub struct Part {
     text: Option<String>,
-    #[serde(default)]
-    pub annotations: Vec<Annotation>,
-}
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Annotation {
-    ContainerFileCitation {
-        container_id: String,
-        file_id: String,
-        filename: String,
-    },
-    #[serde(other)]
-    Other,
 }
 impl Item {
     pub fn final_message(&self) -> bool {
         matches!(self, Self::Message{role,phase,..} if role == "assistant" && phase.as_deref()!=Some("commentary"))
     }
-    pub fn parts(&self) -> &[Part] {
+    fn parts(&self) -> &[Part] {
         match self {
             Self::Message { content, .. } => content,
             _ => &[],

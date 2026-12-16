@@ -2,6 +2,13 @@ use super::*;
 use contract::{Caller, ChannelId, Schedule, Tool, UserId};
 use reqwest::Method;
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Reply {
+    content: String,
+    attachments: Vec<String>,
+}
+
 impl Bot {
     pub async fn chat(&self, id: &str, ch: &str, mut message: wire::Message) -> Result<()> {
         self.fill_reply(ch, &mut message).await;
@@ -56,7 +63,7 @@ impl Bot {
         let ch = caller.channel.0;
         let (items, prev) = self.begin(id, ch, trigger, None).await?;
         if let Some(msg) = self.turn(id, caller, items, prev).await? {
-            self.say(id, ch, &msg).await?;
+            self.deliver(id, ch, &msg.content, &msg.attachments).await?;
         }
         Ok(())
     }
@@ -93,22 +100,42 @@ impl Bot {
                 _ = timer.tick() => typing().await,
             }
         };
-        match result {
-            Ok(Some(msg)) => self.say(id, ch, &msg).await,
+        let outcome = match result {
+            Ok(Some(msg)) => self.deliver(id, ch, &msg.content, &msg.attachments).await,
             Ok(None) => Ok(()),
-            Err(e) => {
-                optional(Log::ReactionFailed, self.react(ch, id, "⚠️").await);
-                Err(e)
-            }
+            Err(e) => Err(e),
+        };
+        if outcome.is_err() {
+            optional(Log::ReactionFailed, self.react(ch, id, "⚠️").await);
         }
+        outcome
     }
     pub async fn say(&self, id: &str, ch: &str, text: &str) -> Result<()> {
+        self.deliver(id, ch, text, &[]).await
+    }
+    async fn deliver(&self, id: &str, ch: &str, text: &str, mut paths: &[String]) -> Result<()> {
         let mut rest = text.trim();
         let mut index = 0;
-        while !rest.is_empty() {
+        while !rest.is_empty() || !paths.is_empty() {
             let chunk = discord::chunk_message(rest);
             let nonce = nonce(&format!("{id}-{index}"));
-            let post=self.once(&format!("reply-{nonce}"),self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),json!({"content":chunk,"allowed_mentions":{"parse":[]},"nonce":nonce,"enforce_nonce":true}))).await?;
+            let send = async {
+                let payload = json!({
+                    "content": chunk, "allowed_mentions": {"parse": []},
+                    "nonce": nonce, "enforce_nonce": true
+                });
+                let path = format!("/channels/{ch}/messages");
+                if paths.is_empty() {
+                    self.discord.api(Method::POST, &path, payload).await
+                } else {
+                    let files = self.attachments(ch, paths).await?;
+                    self.discord
+                        .multipart(Method::POST, path, payload, files, "")
+                        .await
+                }
+            };
+            let post = self.once(&format!("reply-{nonce}"), send).await?;
+            paths = &[];
             self.record_message(ch, &serde_json::from_value(post)?)
                 .await?;
             rest = rest[chunk.len()..].trim_start();
@@ -167,7 +194,7 @@ impl Bot {
         caller: Caller<'_>,
         mut items: Vec<Value>,
         mut prev: Option<String>,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<Reply>> {
         let ch = caller.channel.0;
         let used = usize::from(prev.is_some());
         for step in used..=8 {
@@ -177,7 +204,15 @@ impl Bot {
             let latest = match model::next_turn(&output)? {
                 model::Turn::Calls(items) => items,
                 model::Turn::Answer(text) => {
-                    return self.answer(ch, id, &output, text).await.map(Some);
+                    let reply: Reply =
+                        serde_json::from_str(&text).context("invalid Discord message")?;
+                    ensure!(
+                        !reply.content.trim().is_empty()
+                            || !reply.attachments.is_empty()
+                            || output.iter().any(|i| matches!(i, Item::FunctionCallOutput)),
+                        "empty final answer"
+                    );
+                    return Ok(Some(reply));
                 }
                 model::Turn::Resume => &[],
             };
@@ -263,7 +298,12 @@ impl Bot {
             .tools
             .definitions(ch == self.home, self.origin == Origin::Scheduled);
         tools.push(computer);
-        let req = json!({"input":items,"include":["reasoning.encrypted_content"],"max_output_tokens":4096,"tools":tools});
+        let schema = contract::output_schema::<Reply>()?;
+        let req = json!({
+            "text": {"format": {"type":"json_schema","name":"discord_message","strict":true,"schema":schema}},
+            "input": items, "include": ["reasoning.encrypted_content"],
+            "max_output_tokens": 4096, "tools": tools
+        });
         let r = self
             .response(ch, id, req, prev.map(|(p, start)| (p, &items[start..])))
             .await?;
