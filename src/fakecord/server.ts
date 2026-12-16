@@ -532,7 +532,13 @@ export class Fakecord {
         } else if (path.endsWith(".html/content")) {
           response.end("<html>replay</html>");
         } else json(response, 200, { status: "idle", usage: {}, spend_control: { consumed: 3 } });
-      } else if (/^\/v1\/containers\/cntr_resp_\d+\/files\/file_example\/content$/.test(path)) {
+      } else if (/^\/v1\/containers\/cntr_resp_\d+\/files$/.test(path)) {
+        const files = this.brain.files.get(path.split("/")[3]!) ?? [];
+        // One file per page exercises the cursor even in small scenarios.
+        const after = url.searchParams.get("after");
+        const start = after ? files.findIndex((file) => file.id === after) + 1 : 0;
+        json(response, 200, { data: files.slice(start, start + 1), has_more: start + 1 < files.length });
+      } else if (/^\/v1\/containers\/cntr_resp_\d+\/files\/file_\d+\/content$/.test(path)) {
         this.trace.record("computer.download", { path });
         response.end("9876");
       } else if (path === "/v1/responses") {

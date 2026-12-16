@@ -6,7 +6,7 @@ import { WebSocketServer } from "ws";
 import type { Trace } from "./trace";
 
 type Step =
-  | { file: string }
+  | { file: string | string[]; caption?: string; privateFiles?: string[] }
   | { delay: number }
   | { say: string }
   | Tool
@@ -18,6 +18,7 @@ export interface BrainScript {
 }
 interface Request {
   stream_id: string;
+  text?: { format: { name: string; schema: object } };
   tools?: Array<{ type: string; container?: unknown; name?: string; parameters?: object }>;
   instructions?: string;
   previous_response_id?: string;
@@ -35,6 +36,7 @@ export class ScriptedBrain {
   private ws = new WebSocketServer({ noServer: true });
   private next = new Map<string, Step[]>();
   private counter = 0;
+  readonly files = new Map<string, { id: string; path: string }[]>();
   busy = 0;
   readonly toolResults: string[] = [];
   constructor(
@@ -110,41 +112,32 @@ export class ScriptedBrain {
         if ("delay" in step) await sleep(step.delay);
         if ("error" in step) return step;
         if ("disconnect" in step && !http) return null;
-        if ("file" in step) {
-          if (!req.tools?.some((t) => t.type === "code_interpreter")) throw new Error("Computer unavailable");
-          const container_id = "cntr_" + id;
-          const annotation = {
-            type: "container_file_citation",
-            container_id,
-            file_id: "file_example",
-            filename: step.file,
-          };
-          output.push({ type: "code_interpreter_call", container_id });
-          output.push({
-            type: "message",
-            role: "assistant",
-            content: [
-              {
-                type: "output_text",
-                text: "[" + step.file + "](sandbox:/mnt/data/" + step.file + ")",
-                annotations: [annotation, annotation],
-              },
-            ],
-          });
+        if ("file" in step || "say" in step) {
+          const content = ("say" in step ? step.say : (step.caption ?? ""))
+            .replaceAll("$result", typeof last?.output === "string" ? last.output : "")
+            .replaceAll("$trigger", trigger.id);
+          const attachments: string[] = [];
+          if ("file" in step) {
+            const container_id = "cntr_" + id;
+            attachments.push(...[step.file].flat().map((name) => "/mnt/data/" + name));
+            this.files.set(
+              container_id,
+              [...(step.privateFiles ?? []).map((name) => "/mnt/data/" + name), ...attachments].map((path, i) => ({
+                id: "file_" + i,
+                path,
+              })),
+            );
+            output.push({ type: "code_interpreter_call", container_id });
+          }
+          const format = req.text?.format;
+          let text = content;
+          if (format?.name === "discord_message") {
+            const message = { content, attachments };
+            if (!schema.validate(format.schema, message)) throw new Error(schema.errorsText());
+            text = JSON.stringify(message);
+          }
+          output.push({ type: "message", role: "assistant", content: [{ type: "output_text", text }] });
         }
-        if ("say" in step)
-          output.push({
-            type: "message",
-            role: "assistant",
-            content: [
-              {
-                type: "output_text",
-                text: step.say
-                  .replaceAll("$result", typeof last?.output === "string" ? last.output : "")
-                  .replaceAll("$trigger", trigger.id),
-              },
-            ],
-          });
         if ("tool" in step || "invalidCall" in step) {
           const { tool, input } = "tool" in step ? step : step.invalidCall;
           if ("tool" in step) {

@@ -14,6 +14,10 @@ pub struct Discord {
     token: String,
     pub id: String,
 }
+pub struct File {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
 impl Discord {
     pub fn new(http: reqwest::Client, test: bool) -> Result<Self> {
         Ok(Self {
@@ -137,23 +141,49 @@ impl Discord {
             Upload::Update(ch, id) => (Method::PATCH, format!("/channels/{ch}/messages/{id}")),
             Upload::Reply(v) => (Method::PATCH, self.original(v)),
         };
-        let part = reqwest::multipart::Part::bytes(data).file_name(name.to_string());
-        let part = match name.rsplit('.').next() {
-            Some("mp4") => part.mime_str("video/mp4")?,
-            Some("png") => part.mime_str("image/png")?,
-            Some("jpg") => part.mime_str("image/jpeg")?,
-            Some("gif") => part.mime_str("image/gif")?,
-            _ => part,
-        };
-        let mut payload =
+        let payload =
             json!({"content":caption,"components":components,"allowed_mentions":{"parse":[]}});
-        payload["attachments"] = json!([{"id":0,"filename":name}]);
-        if !description.is_empty() {
-            payload["attachments"][0]["description"] = json!(truncate(description, 1024));
+        self.multipart(
+            method,
+            path,
+            payload,
+            vec![File {
+                name: name.to_owned(),
+                bytes: data,
+            }],
+            description,
+        )
+        .await
+    }
+
+    pub async fn multipart(
+        &self,
+        method: Method,
+        path: String,
+        mut payload: Value,
+        files: Vec<File>,
+        description: &str,
+    ) -> Result<Value> {
+        let mut form = reqwest::multipart::Form::new();
+        let mut attachments = Vec::new();
+        for (id, File { name, bytes }) in files.into_iter().enumerate() {
+            let part = reqwest::multipart::Part::bytes(bytes).file_name(name.clone());
+            let part = match name.rsplit('.').next() {
+                Some("mp4") => part.mime_str("video/mp4")?,
+                Some("png") => part.mime_str("image/png")?,
+                Some("jpg") => part.mime_str("image/jpeg")?,
+                Some("gif") => part.mime_str("image/gif")?,
+                _ => part,
+            };
+            form = form.part(format!("files[{id}]"), part);
+            let mut attachment = json!({"id":id,"filename":name});
+            if !description.is_empty() {
+                attachment["description"] = json!(truncate(description, 1024));
+            }
+            attachments.push(attachment);
         }
-        let form = reqwest::multipart::Form::new()
-            .part("files[0]", part)
-            .text("payload_json", payload.to_string());
+        payload["attachments"] = Value::Array(attachments);
+        let form = form.text("payload_json", payload.to_string());
         let res = self
             .http
             .request(method, format!("{}{path}", self.base))
