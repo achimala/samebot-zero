@@ -956,8 +956,13 @@ impl Bot {
             tokio::select! {
                 Some(id) = work.next(), if !work.is_empty() => { active.remove(&id); }
                 _ = tick.tick() => {
-                    let rows = sqlx::query_as!(JobRow,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled,requester,requester_guild,environment as "environment?: Environment",background_model as "background_model?: LanguageModel" from samebot.jobs
-                        where status in ('queued','starting','running','publishing') order by created"#)
+                    // Let the delegating turn settle its usage before reserving the
+                    // remaining balance. Other jobs can still advance.
+                    let rows = sqlx::query_as!(JobRow,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled,requester,requester_guild,environment as "environment?: Environment",background_model as "background_model?: LanguageModel" from samebot.jobs j
+                        where status in ('queued','starting','running','publishing')
+                          and (status<>'queued' or environment is null or not exists (
+                            select from samebot.events e where e.id=j.id and e.state in ('queued','running')
+                          )) order by created"#)
                         .fetch_all(&self.db).await;
                     match rows {
                         Ok(rows) => for row in rows {

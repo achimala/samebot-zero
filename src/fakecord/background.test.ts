@@ -64,7 +64,10 @@ it("delegates eight years of history, rechecks the requester after restart and r
         { tool: "background_task", input: { task, environment: "private", requested_model: "astra" } },
         { say: "Checking." },
       ] },
-      { match: "Estimate", steps: [{ tool: "background_task", input: { task, environment: "private", requested_model: null } }, { say: "Checking." }] },
+      { match: "Estimate", steps: [
+        { tool: "background_task", input: { task, environment: "private", requested_model: null } },
+        { delay: 800 }, { say: "Checking." },
+      ] },
     ] },
   });
   await server.start();
@@ -85,7 +88,9 @@ it("delegates eight years of history, rechecks the requester after restart and r
   const anchor = messages.at(-1)!;
   // Synchronization alone must not attach the channel to a private job.
   // This job explicitly chose individual lookups, including after restart.
-  const launch = () => startBot(server, { brain: "scripted", env: { HISTORY_CHANNELS: channel.id } });
+  // The acknowledgement crosses a cent boundary while a job is queued.
+  const limit = 1.0005;
+  const launch = () => startBot(server, { brain: "scripted", env: { HISTORY_CHANNELS: channel.id, MONTHLY_USD: String(limit) } });
   let child = launch();
   const replies = () => server.read("archive").filter(m => m.author.bot).map(m => m.content);
   const wait = (f: () => boolean) => expect.poll(f, { timeout: 10000 }).toBe(true);
@@ -93,6 +98,7 @@ it("delegates eight years of history, rechecks the requester after restart and r
     await server.gateway.ready;
     server.say("archive", "alice", "Samebot " + task);
     await wait(() => replies().includes("Checking.") && sessions.length === 1);
+    expect((await db.query("select sum(usd) as reserved from samebot.usage")).rows[0].reserved).toBeLessThanOrEqual(limit);
     expect(sessions[0]).not.toHaveProperty("input");
     await wait(() => inputs.length === 1);
     expect(inputs).toEqual([task]);
