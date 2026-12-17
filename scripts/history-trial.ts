@@ -1,6 +1,7 @@
 /** Opt-in real history and model trials. See docs/fakecord.md. */
+import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Client } from "pg";
@@ -15,6 +16,7 @@ const { values } = parseArgs({
     models: { type: "boolean" },
     case: { type: "string", default: "semantic" },
     repeat: { type: "boolean" },
+    review: { type: "boolean" },
     interrupt: { type: "string" },
     isolated: { type: "boolean" },
     discord: { type: "boolean" },
@@ -50,6 +52,18 @@ if (values.models && !realKeys(".").openai) throw Error("Live models require OPE
 if (values.repeat && (!["semantic", "study", "combined"].includes(scenario) || values.question))
   throw Error("Repeat a semantic, study or combined question");
 if (values.question && scenario !== "semantic") throw Error("Use --question by itself");
+const review: string[] = [];
+let reviewTerminal: number | undefined;
+if (values.review) {
+  if (
+    !values.models ||
+    scenario !== "combined" ||
+    ![process.stdin, process.stdout, process.stderr].every((s) => s.isTTY)
+  )
+    throw Error("Use --review with --models --case combined in a private, unrecorded terminal");
+  accessSync("/usr/bin/less", constants.X_OK);
+  reviewTerminal = openSync("/dev/tty", "w");
+}
 if (scenario === "study" && count < 1000) throw Error("The study needs at least 1000 synthetic messages");
 if (scenario === "recall" && count < 100) throw Error("Use at least 100 posts to separate old and recent history");
 if (["statistics", "combined"].includes(scenario) && count < 35) throw Error("Reply checks need at least 35 messages");
@@ -496,6 +510,41 @@ function prompt(repeat: boolean) {
   return scenario === "study" ? studyQuestion : syntheticQuestion;
 }
 
+// Show an independent sample before the answer, then each citation in context.
+// Keep this small excerpt in memory until all sessions and the database close.
+async function prepareReview(db: Client, id: string, author: string, links: string[], answer: string) {
+  const { rows } = await db.query(
+    `with m as (
+       select id,author,author_id,created,coalesce(original,body) as txt,author_id=$3 as subject,
+              ntile(3) over w as third, row_number() over w as n
+       from samebot.chat where channel=$1 and author_id is not null and lpad(id,20,'0')<lpad($2,20,'0')
+       window w as (order by created,lpad(id,20,'0'))
+     ), sample as (
+       select n,subject,row_number() over(partition by third,subject order by md5(id)) as pick
+       from m where length(txt)>32
+     ), nearby as (
+       select distinct generate_series(n-2,n+2) as n from m where id=any($4)
+     )
+     select m.*,id=any($4) cited,s.n is not null sampled,b.n is not null nearby
+       from m left join sample s on s.n=m.n and s.pick<=case when s.subject then 56 else 9 end
+       left join nearby b on b.n=m.n where s.n is not null or b.n is not null order by m.n`,
+    [channel, id, author, links],
+  );
+  const describe = (r: (typeof rows)[number]) =>
+    `[third ${r.third}] ${r.created.toISOString()}  ${r.subject ? "*" : ""}${r.author} (${r.author_id})  #${r.id}\n${r.txt}\n`;
+  if (!review.length)
+    review.push(
+      "Independent sample by third. * marks the leading account. Look for counterexamples.\n",
+      ...rows.filter((r) => r.sampled).map(describe),
+    );
+  review.push(
+    "Delivered answer\n",
+    answer,
+    "\nCitations with two neighbors on each side. > marks a cited source.\n",
+    ...rows.filter((r) => r.nearby).map((r) => (r.cited ? "> " : "  ") + describe(r)),
+  );
+}
+
 async function verifyAnswers(db: Client, questionId: string, evidence: string[], crashed: string[]) {
   // Check actual deliveries, excluding any acknowledgement that could repeat
   // a number or source from the prompt. On revocation check every post.
@@ -665,6 +714,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       (scenario !== "statistics" && (!cited || !exactCount))
     )
       throw Error("Evidence incomplete");
+    if (values.review) await prepareReview(db, questionId, top[0].author_id, matches.rows.map((r) => r.id), body);
   } else
     status({
       costs,
@@ -878,4 +928,17 @@ try {
   } else throw e;
 } finally {
   await server.stop();
+}
+if (!process.exitCode && reviewTerminal !== undefined && review.length) {
+  // No shell, inherited secrets, history file or output on stdout/stderr.
+  try {
+    const pager = spawnSync("/usr/bin/less", ["-K"], {
+      stdio: ["pipe", reviewTerminal, reviewTerminal],
+      input: review.join("\n").replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" ? c : " ")),
+      env: { TERM: process.env.TERM, LESSSECURE: "1", LESSHISTFILE: "-", LESSCHARSET: "utf-8" },
+    });
+    if (pager.status !== 0) throw Error("Review interrupted");
+  } finally {
+    closeSync(reviewTerminal);
+  }
 }
