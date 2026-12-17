@@ -86,6 +86,24 @@ At about 21:48 UTC the project returned `credit_balance_exhausted` during compos
 
 The local key and Render key were different. Read-only provider metadata showed the same organization and project. The $3 threshold is per disposable database and does not limit cumulative usage across runs. Recovered worker estimates across the exercise totaled roughly $28 before adding independent graders, incomplete attempts and some probes. Individual test ledgers provide only a partial estimate. The provider invoice is authoritative. No production billing settings were changed. Confirm a separate funded test project or account-wide headroom before further paid work.
 
+### Where the test spend went
+
+The recovered estimate is **$28.07 across the campaign**. The Discord walks, SQL checks, simulated model calls and synchronization itself required no paid inference. About $4.06 came from eight recorded real-history questions. The remaining $24.01 came from exercising the real model integrations on controlled inputs, including failure and recovery cases. Repeating a task with a new test database creates new model work even when a previous run used the same question.
+
+| Source of estimate | USD | What was measured |
+| --- | ---: | --- |
+| Hosted agents | 10.9800 | 54 session receipts in the itemized runs, including reasoning, writing and revising code, tool results and reporting |
+| Chat and final answers | 7.1962 | 212 Astra usage entries across the same itemized tests, including tool selection and delegation |
+| Programmable readers | 0.1684 | 78 Terra ledger entries. Two are uncertain reservations totaling $0.0161 after an intentional crash. |
+| Concurrency and memory runs | 2.8295 | Six runs including 32 versus 36 turns and live recall. Counted only the last cumulative figure per run. |
+| Competing jobs | 2.3533 | Four pairs of simultaneous jobs. Used settled totals and excluded initial reservations. |
+| Other quick checks | 0.4837 | Five total-only lookup and isolation runs |
+| Real Discord questions | 4.0596 | Two quick lookups, reply times, the failed large question and four 2,993-post trials, including the paired questions |
+
+The first three rows are the itemized subset. Other rows have only run totals. The reconstruction excludes hosted holds, scripted responses, embeddings, separate fact-checking, some development probes and attempts without a final receipt. It cannot establish the opening credit balance, other project usage or the precise amount charged.
+
+For example, the successful unhinted 100,000-post synthetic question at `eebe4fd` used **$0.3100** in the hosted session, **$0.0705** for three chat and composition calls with 22,413 input tokens, and **$0.0036** for four independent readers with 1,508 input tokens. The agent used code over the snapshot and sent only selections for judgment. Across the 23 itemized hosted sessions with input counts, the provider reported 1,427,260 input tokens in aggregate, about 62,000 per session. Different programs can choose very different amounts of evidence.
+
 ## Synthetic cases with live models
 
 | Case | Observed result | Seconds and USD |
