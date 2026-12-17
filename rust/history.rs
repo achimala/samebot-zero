@@ -233,7 +233,7 @@ impl Request {
                             json!({"status":202,"error":"Discord indexing"}),
                         );
                         return Ok(
-                            "Discord is still indexing. Coverage incomplete. Try again later."
+                            "Discord is still indexing after retries. Coverage is incomplete. Use other evidence and leave further native Discord searches for later."
                                 .into(),
                         );
                     }
@@ -243,7 +243,7 @@ impl Request {
                             json!({"status":429,"error":"Discord rate limited"}),
                         );
                         return Ok(
-                            "Discord search rate limited. Coverage incomplete. Try again later."
+                            "Discord search is rate limited after retries. Coverage is incomplete. Use other evidence and leave further native Discord searches for later."
                                 .into(),
                         );
                     }
