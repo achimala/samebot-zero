@@ -70,14 +70,14 @@ impl Bot {
         let mut pending = std::collections::VecDeque::new();
         let mut retry = Vec::new();
         let mut walk = tokio::task::JoinSet::new();
+        let mut restart = false;
         loop {
             tokio::select! {
+                _ = self.reconnected.notified() => restart = true,
                 _ = timer.tick() => {
                     let today=self.clock().with_timezone(&Los_Angeles).date_naive();
                     if day!=Some(today) && pending.is_empty() && walk.is_empty() {
-                        day=Some(today);
-                        pending.extend(self.archive.iter().cloned().map(|ch|(ch,archive::Walk::Start)));
-                        retry.clear();
+                        restart = true;
                     }
                     pending.extend(retry.drain(..));
                     if !self.test || self.fake_now.is_some() {
@@ -101,6 +101,20 @@ impl Bot {
                     }
                     Err(_) => log(Log::ArchiveFailed,json!({"error":"worker stopped"})),
                 },
+            }
+            // Finish the current transaction before rereading its checkpoint.
+            // Coalesce repeated reconnects without starting a second scanner.
+            if restart && walk.is_empty() {
+                day = Some(self.clock().with_timezone(&Los_Angeles).date_naive());
+                pending.clear();
+                retry.clear();
+                pending.extend(
+                    self.archive
+                        .iter()
+                        .cloned()
+                        .map(|ch| (ch, archive::Walk::Start)),
+                );
+                restart = false;
             }
             if walk.is_empty()
                 && let Some((channel, stage)) = pending.pop_front()

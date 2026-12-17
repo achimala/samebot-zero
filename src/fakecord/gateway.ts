@@ -48,6 +48,11 @@ export class FakeGateway {
     this.server.close();
   }
 
+  /** Lose the current session but keep accepting gateway connections. */
+  disconnect() {
+    for (const connection of this.connections) connection.socket.close(4009);
+  }
+
   private accept(socket: WebSocket) {
     const connection: Connection = { socket, sequence: 0, identified: false };
     this.connections.add(connection);

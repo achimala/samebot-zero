@@ -82,6 +82,7 @@ struct Bot {
     db: PgPool,
     channels: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, input::Channel>>>,
     queued: std::sync::Arc<tokio::sync::Notify>,
+    reconnected: std::sync::Arc<tokio::sync::Notify>,
     model: model::Model,
     subjects: media::Subjects,
     scrapbook_state: std::sync::Arc<std::sync::Mutex<scrapbook::Activity>>,
@@ -270,6 +271,9 @@ impl Bot {
                         bot.dispatch().await;
                     });
                 }
+                // A second READY means the previous gateway session couldn't
+                // resume. Its missing events will not be replayed by Discord.
+                Some(EventKind::Ready) => self.reconnected.notify_one(),
                 Some(
                     kind @ (EventKind::MessageCreate
                     | EventKind::MessageUpdate
@@ -353,6 +357,7 @@ async fn main() -> Result<()> {
         model: model::Model::new(http.clone(), test)?,
         db: db.clone(),
         queued: Default::default(),
+        reconnected: Default::default(),
         discord: discord::Discord::new(http.clone(), test)?,
         http,
         test,
