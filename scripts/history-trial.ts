@@ -23,9 +23,11 @@ const { values } = parseArgs({
   },
 });
 const entireChannel = values.discord && values.rows === "all";
-const count = entireChannel ? Infinity : Number(values.rows ?? (values.discord ? "200" : "100000"));
 const scenario = values.case;
-if (!["semantic", "study", "statistics", "race", "quick", "native", "revoke", "combined"].includes(scenario))
+const count = entireChannel
+  ? Infinity
+  : Number(values.rows ?? (values.discord ? 200 : scenario === "recall" ? 650 : 100000));
+if (!["semantic", "study", "statistics", "race", "quick", "native", "revoke", "combined", "recall"].includes(scenario))
   throw Error("Unknown trial case");
 if (!entireChannel && (!Number.isSafeInteger(count) || count < 10)) throw Error("Specify at least ten messages");
 if (
@@ -38,7 +40,10 @@ if (
   throw Error("Use whole Discord pages of 100 or all, and a built-in live case");
 if (
   !values.models &&
-  (["race", "quick", "native", "revoke"].includes(scenario) || values.question || values.repeat || values.interrupt)
+  (["race", "quick", "native", "revoke", "recall"].includes(scenario) ||
+    values.question ||
+    values.repeat ||
+    values.interrupt)
 )
   throw Error("This trial needs --models");
 if (values.models && !realKeys(".").openai) throw Error("Live models require OPENAI_API_KEY");
@@ -46,6 +51,7 @@ if (values.repeat && (!["semantic", "study", "combined"].includes(scenario) || v
   throw Error("Repeat a semantic, study or combined question");
 if (values.question && scenario !== "semantic") throw Error("Use --question by itself");
 if (scenario === "study" && count < 1000) throw Error("The study needs at least 1000 synthetic messages");
+if (scenario === "recall" && count < 100) throw Error("Use at least 100 posts to separate old and recent history");
 if (["statistics", "combined"].includes(scenario) && count < 35) throw Error("Reply checks need at least 35 messages");
 if (scenario === "race" && values.isolated) throw Error("Use --case race with tracing enabled");
 const point = scenario === "revoke" ? "saved" : values.interrupt;
@@ -82,6 +88,19 @@ async function until(check: () => Promise<boolean>, ms: number) {
 }
 
 function seed() {
+  if (scenario === "recall") {
+    const author = server.discord.user("eilidh");
+    for (let i = 0; i < count; i++) {
+      const content =
+        i < count - 50
+          ? "The shed used to be called Blackberry Fox."
+          : i === count - 25
+            ? "The committee approved our new shared ceramics workshop. Its official name is Mulberry Walrus. Use that name from now on."
+            : "Glazing shift " + i + " worked.";
+      server.discord.createMessage(channel, author, { content });
+    }
+    return [];
+  }
   const people = [scenario === "combined" ? "anshu" : "Iris", "Ren", "Bo"].map((x) => {
     const user = server.discord.user(x);
     server.discord.users.delete(user.id);
@@ -378,6 +397,38 @@ async function budgetRace(db: Client) {
   await verifyRemoval(db);
 }
 
+// Exercise enough real chat turns to cross the per-connection stream ID
+// limit. Each request expects a different reply in a different conversation.
+async function checkConversations(db: Client) {
+  const rooms = ["mercury", "venus", "earth", "mars"].map((name) => server.discord.addChannel(name));
+  for (let batch = 0; batch < 9; batch++) {
+    const messages = rooms.map((room, i) => {
+      const code = "quartz-" + (1203 + (i + batch * rooms.length) * 7);
+      const question = server.say(
+        room.id,
+        "tess",
+        "@samebot Reply with just the exact string " + code + " and nothing else.",
+      );
+      return { room, code, id: question.id };
+    });
+    await until(async () => {
+      const result = await db.query("select state from samebot.events where id=any($1)", [messages.map((m) => m.id)]);
+      if (result.rows.some((r) => r.state === "failed")) throw Error("Chat turn failed during stream reuse");
+      return result.rowCount === messages.length && result.rows.every((r) => r.state === "done");
+    }, 90000);
+    for (const { room, code } of messages) {
+      const posts = server.read(room.id).filter((m) => m.author.bot);
+      if (posts.length !== batch + 1 || posts.at(-1)?.content.trim() !== code)
+        throw Error("Missing or misrouted reply");
+    }
+  }
+  const result = (
+    await db.query("select count(*) paid, sum(usd) cost, (select count(*) from samebot.jobs) jobs from samebot.usage")
+  ).rows[0];
+  status({ turns: 36, rooms: rooms.length, ...result });
+  if (result.jobs !== "0" || !(result.cost > 0 && result.cost <= 3)) throw Error("Unexpected delegation or usage");
+}
+
 async function verifyRemoval(db: Client, id?: string) {
   const sessions = (
     await db.query("select session from samebot.jobs where session is not null and ($1::text is null or id=$1)", [
@@ -645,18 +696,19 @@ async function trial() {
   const db = new Client({ connectionString: server.db!.url });
   await db.connect();
   const instance = randomBytes(12).toString("hex");
-  const launch = () =>
+  const launch = (clock?: string) =>
     startBot(server, {
       brain: values.models ? "real" : "scripted",
       env: {
         ...(token ? { DISCORD_TOKEN: token, MAIN_CHANNEL_ID: channel, FAKECORD_PRIVATE: "1" } : {}),
+        ...(clock ? { FAKECORD_NOW: clock } : {}),
         RENDER_INSTANCE_ID: instance,
         HISTORY_CHANNELS: channel,
         MONTHLY_USD: "3",
         FAKECORD_HOSTED: values.models ? "1" : "0",
       },
     });
-  let child = launch();
+  let child = launch(scenario === "recall" ? "2026-12-17T11:55:00Z" : undefined);
   try {
     await Promise.race([
       server.gateway.ready,
@@ -664,6 +716,52 @@ async function trial() {
     ]);
     await loadHistory(db, child);
     if (!values.models) return;
+    if (scenario === "recall") {
+      await until(
+        async () => (await db.query("select 1 from samebot.chat where origin='live'")).rowCount === 50,
+        15000,
+      );
+      if ((await db.query("select 1 from samebot.usage")).rowCount) throw Error("Unexpected model work on import");
+      // Restart after the actual scheduler's 04:00 Pacific deadline.
+      await stopBot(child);
+      child = launch("2026-12-17T12:01:00Z");
+      await until(
+        async () => !!(await db.query("select 1 from samebot.events where kind='SCHEDULE' and state='done'")).rowCount,
+        90000,
+      );
+      const memory = (
+        await db.query(
+          `select
+        (select through=(select max(seq) from samebot.chat where origin='live') from samebot.summaries where channel=$1) caught_up,
+        exists(select from samebot.notes where body ilike '%Mulberry Walrus%') remembered,
+        exists(select from samebot.notes where body ilike '%Mulberry Walrus%'
+          and vector_dims(embedding)=512 and cardinality(array_remove(embedding::real[],0::real))>1) embedded,
+        exists(select from samebot.notes where body ilike '%Blackberry Fox%') or
+        exists(select from samebot.summaries where body ilike '%Blackberry Fox%') included_decoy`,
+          [channel],
+        )
+      ).rows[0];
+      status({ memory });
+      if (!memory.caught_up || !memory.remembered || memory.included_decoy) throw Error("Incorrect live consolidation");
+      if (!memory.embedded) throw Error("Live note embedding not verified");
+      await stopBot(child);
+      for (let i = 0; i < 58; i++)
+        server.discord.createMessage(channel, server.discord.user("eilidh"), {
+          content: "Ran out of clay at table " + i + ".",
+        });
+      const prior = server.gateway.identifiedAt;
+      child = launch();
+      await until(async () => server.gateway.identifiedAt !== prior, 15000);
+      server.say(
+        "general",
+        "eilidh",
+        "@samebot What did we finally name our shared ceramics workshop? Use your saved notes. Give just the name.",
+      );
+      await until(async () => server.read(channel).some((m) => m.author.bot), 90000);
+      if (!server.read(channel).some((m) => m.author.bot && m.content.toLowerCase().includes("mulberry walrus")))
+        throw Error("Failed to recall the new name beyond the recent window");
+      return await checkConversations(db);
+    }
     if (scenario === "quick" || scenario === "native") return await quickLookup(db);
     if (scenario === "race") return await budgetRace(db);
     for (const repeat of live && values.repeat ? [false, true] : [!!values.repeat]) {

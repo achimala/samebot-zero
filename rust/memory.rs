@@ -23,7 +23,7 @@ impl Bot {
         optional(Log::EmbeddingFailed, self.embedding(text).await)
     }
     async fn embedding(&self, text: &str) -> Result<String> {
-        if self.test {
+        if self.simulate_hosted() {
             return Ok(format!("[1{}]", ",0".repeat(511)));
         }
         #[derive(Deserialize)]

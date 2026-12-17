@@ -388,14 +388,11 @@ impl Bot {
         let jobs:Vec<Value>=sqlx::query_scalar!(r#"select jsonb_build_object('task',left(task,160),'status',status,'pr',pr,'thread',thread) as "value!" from samebot.jobs where channel=$1 or thread=$1 order by created desc limit 5"#,ch).fetch_all(&self.db).await?;
         Ok(json!(jobs))
     }
-    fn simulated_agents(&self) -> bool {
-        self.test && env_or("FAKECORD_HOSTED", "0") != "1"
-    }
     fn agents(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
         self.agent_endpoint(method, &format!("/sessions{path}"))
     }
     fn agent_endpoint(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
-        let (base, key) = if self.simulated_agents() {
+        let (base, key) = if self.simulate_hosted() {
             (required("FAKECORD_URL")?, "fakecord".into())
         } else {
             ("https://api.openai.com".into(), required("OPENAI_API_KEY")?)
@@ -503,7 +500,7 @@ impl Bot {
             "environment":env, "agent":agent,
             "spend_control":{"limit":cap}, "metadata":{"samebot_job":id}
         });
-        if self.test && env_or("FAKECORD_HOSTED", "0") == "1" {
+        if self.test && !self.simulate_hosted() {
             ensure!(
                 private,
                 "only private background trials can contact hosted agents"
@@ -634,7 +631,7 @@ impl Bot {
             if ready {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(if self.simulated_agents() {
+            tokio::time::sleep(Duration::from_millis(if self.simulate_hosted() {
                 10
             } else {
                 2000
@@ -925,7 +922,7 @@ impl Bot {
         // long uploads or pending model calls yield to other sessions.
         let mut active = std::collections::HashSet::new();
         let mut work = futures_util::stream::FuturesUnordered::new();
-        let mut tick = tokio::time::interval(Duration::from_millis(if self.simulated_agents() {
+        let mut tick = tokio::time::interval(Duration::from_millis(if self.simulate_hosted() {
             200
         } else {
             5000

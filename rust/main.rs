@@ -98,6 +98,12 @@ struct Bot {
 }
 
 impl Bot {
+    // Ordinary Fakecord can run live chat alone. Only the opt-in history
+    // trial also uses the provider for embeddings and hosted sessions.
+    fn simulate_hosted(&self) -> bool {
+        self.test && env_or("FAKECORD_HOSTED", "0") != "1"
+    }
+
     async fn process(mut self, id: &str, channel: &str, kind: &str, v: Value) -> Result<()> {
         let kind = serde_json::from_value::<EventKind>(kind.into())?;
         if matches!(kind, EventKind::Wake | EventKind::Schedule) {

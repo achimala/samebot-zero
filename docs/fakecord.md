@@ -101,6 +101,9 @@ Start with synthetic input. The first two commands use no live models. The secon
 pnpm history:trial --isolated --rows 600
 FAKECORD_POSTGRES=docker pnpm exec vitest run src/fakecord/{archive,parity,background}.test.ts
 pnpm history:trial --models --case statistics
+pnpm history:trial --models --case combined
+pnpm history:trial --models --case combined --repeat
+pnpm history:trial --models --case recall --isolated
 pnpm history:trial --models --case semantic
 pnpm history:trial --models --case semantic --repeat
 pnpm history:trial --models --case study --repeat --interrupt running
@@ -108,9 +111,11 @@ pnpm history:trial --models --case race --rows 4500
 pnpm history:trial --models --case revoke --rows 4500
 ```
 
-`--models` incurs real charges. Provide `OPENAI_API_KEY` in the environment or the ignored local dotenv file. Use a restricted project with a billing limit. The runner sets a $3 monthly threshold in the empty database. Each private session shares up to $2 with its tool-free model calls. Provider reporting and in-flight requests make these estimates. Use only synthetic text in `--question` and local recordings.
+`--models` enables live Responses, note embeddings and private hosted jobs and incurs real charges. Provide `OPENAI_API_KEY` in the environment or the ignored local dotenv file. Use a restricted project with a billing limit. The runner sets a $3 monthly threshold in the empty database. Each private session shares up to $2 with its tool-free model calls. Provider reporting and in-flight requests make these estimates. Embeddings are billed separately. Use only synthetic text in `--question` and local recordings.
 
 - Synthetic runs default to 100,000 messages. The script checks the sealed answer key against the actual Discord reply and files. Check the conclusions yourself in addition to the machine checks. The study writes its chart under `fakecord-out/`. A repeat substitutes a paraphrase.
+- The combined case makes the requester change display names and share a name with another user. It checks the retrospective, reply times, original links and every value of the attached monthly CSV against independent SQL. The default population has a one-message winning margin. Use the default to catch a name collision or an accidentally counted question.
+- The synthetic recall case uses 650 posts by default. Restart at the nightly maintenance deadline, check the live cursor and an embedded note, then move the fact out of recent context and ask for it. It also verifies 36 distinct replies across four concurrent conversations on the same worker. This crosses the provider's limit on distinct WebSocket stream IDs.
 - Use `--case semantic --interrupt response` to kill the process before the answer transaction commits, `saved` after commit or `submitted` during result acknowledgement. `upload` stops the worker after the first file part and `running` stops it after the initial message is sent. Only synthetic runs can use these faults. The worker has no test crash endpoint. Review dispatches, overlap, recoveries, unsettled calls, citations and final deliveries. An ambiguous billable call must never be blindly retried.
 - `--case race` holds the real reservation lock while two jobs queue. `--case revoke` removes the original requester's access across a restart after inference. Both inspect the ledger and check that the hosted sessions return 404 after cleanup.
 
@@ -123,10 +128,11 @@ pnpm history:trial --discord --rows 200
 pnpm history:trial --discord --models --case quick --rows 200
 pnpm history:trial --discord --models --case native --rows 200
 pnpm history:trial --discord --models --case statistics --rows 2000
+pnpm history:trial --discord --models --case combined --rows 3000 --repeat
 pnpm history:trial --discord --models --case semantic --rows 100000 --repeat
 ```
 
-After the bounded run, `pnpm history:trial --discord --models --case combined --rows all` combines the quantitative and qualitative questions in a single authorized full-channel trial. Use it only if both walks can reach the beginning without disrupting the production bot. It requires an independently verified empty page, at least two settled reader calls, fresh citations, the leading human author's count and a link per third, exact reply statistics and a monthly CSV matching SQL. The trial checks the attachment in memory. Its sample of pending charges gives a lower bound on simultaneous calls when every call settles. Inspect qualitative claims separately.
+After the bounded run, `pnpm history:trial --discord --models --case combined --rows all --repeat` combines the quantitative and qualitative questions in a single authorized full-channel trial. Use it only if both walks can reach the beginning without disrupting the production bot. It requires an independently verified empty page, at least two settled reader calls per question, fresh citations, the leading human author's count and a link per third, exact reply statistics and a monthly CSV matching SQL. The trial checks the actual delivered posts and attachment in memory, omitting the acknowledgement. Its sample of pending charges gives a lower bound on simultaneous calls when every call settles. Inspect qualitative claims separately.
 
 [The adapter](../scripts/history-discord.ts) binds the guild and channel before the worker starts. It resolves the owner digest against the guild owner and recent authors, then uses the normal Discord permission checks. An unresolved identity stops the trial. Only fixed-origin, scoped Discord GETs can reach production. The gateway and all writes stay local. The worker uses a random Fakecord token. Local control routes, traces and recordings are off. The isolated model surface excludes public web and network jobs. Never redirect live inputs to a recording.
 
