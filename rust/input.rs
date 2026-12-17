@@ -250,8 +250,10 @@ impl Bot {
         rows: &[MessageRow<'_>],
         live: bool,
     ) -> sqlx::Result<()> {
-        // An older REST page cannot undo an edit, a delete or a live observation.
-        // Keep reply identity in history. The cached preview belongs to live chat only.
+        // REST can see a whole backlog before gateway events drain. On the
+        // first live observation, take the live insertion sequence for memory
+        // even if REST already has a newer edit. Never move an existing live
+        // row across the summary cursor or revive a tombstone.
         sqlx::query!("insert into samebot.chat as c
             (id,channel,author,author_id,body,original,created,edited,images,reply_id,reply,origin)
             select m->>'id',$1,m->>'author',m->>'author_id',m->>'body',m->>'original',
@@ -261,15 +263,18 @@ impl Bot {
               case when $3 then 'live' else 'history' end
             from jsonb_array_elements($2) with ordinality as page(m,position) order by position
             on conflict(id) do update set
-              author=excluded.author,author_id=excluded.author_id,body=excluded.body,original=excluded.original,
-              created=excluded.created,edited=excluded.edited,images=excluded.images,reply_id=excluded.reply_id,
-              reply=case when $3 then excluded.reply else c.reply end,
+              seq=case when $3 and c.origin='history' then excluded.seq else c.seq end,
+              (author,author_id,body,original,created,edited,images,reply_id,reply)=(
+                select m.author,m.author_id,m.body,m.original,m.created,m.edited,m.images,m.reply_id,
+                       case when $3 then m.reply else c.reply end
+                from (select (case when c.edited>coalesce(excluded.edited,'-infinity') then c else excluded end).*) m),
               origin=case when $3 then 'live' else c.origin end
             where c.channel=excluded.channel and c.origin<>'deleted'
-              and (c.edited is null or excluded.edited>=c.edited)
-              and ($3 or c.author_id is null or excluded.edited>coalesce(c.edited,'-infinity'))
-              and (c.author,c.author_id,c.body,c.original,c.edited,c.images,c.reply_id,c.reply,c.origin)
-               is distinct from (excluded.author,excluded.author_id,excluded.body,excluded.original,excluded.edited,excluded.images,excluded.reply_id,excluded.reply,excluded.origin)",
+              and (($3 and c.origin='history') or (
+                (c.edited is null or excluded.edited>=c.edited)
+                and ($3 or c.author_id is null or excluded.edited>coalesce(c.edited,'-infinity'))
+                and (c.author,c.author_id,c.body,c.original,c.edited,c.images,c.reply_id,c.reply)
+                 is distinct from (excluded.author,excluded.author_id,excluded.body,excluded.original,excluded.edited,excluded.images,excluded.reply_id,excluded.reply)))",
             ch,serde_json::to_value(rows).map_err(|e|sqlx::Error::Encode(e.into()))?,live)
             .execute(db).await?;
         Ok(())

@@ -1,7 +1,54 @@
 import { Client } from "pg";
 import { expect, it } from "vitest";
 import { startBot, stopBot } from "./bot";
-import { Fakecord } from "./server";
+import { DEFAULT_IDS, Fakecord } from "./server";
+
+it("keeps the live transcript in order if REST sees the backlog and a correction before the gateway drains", async () => {
+  const server = new Fakecord({
+    brainScript: { replies: [{ steps: [{ say: JSON.stringify({ summary: "ok", notes: [], idea: null }) }] }] },
+  });
+  await server.start();
+  await server.startDb();
+  const db = new Client({ connectionString: server.db!.url });
+  await db.connect();
+  const { id } = server.discord.addChannel("kitchen");
+  // A slow startup read holds dispatch while the scheduler reads a different
+  // conversation. The live events must cross a newest-first page boundary.
+  let resume!: () => void;
+  const ready = new Promise<void>((resolve) => { resume = resolve; });
+  const rest = server.rest.handle.bind(server.rest);
+  server.rest.handle = async (req, match) => {
+    if (req.path.endsWith(DEFAULT_IDS.mainChannelId + "/messages")) await ready;
+    return rest(req, match);
+  };
+  const child = startBot(server, { brain: "scripted", env: { HISTORY_CHANNELS: id } });
+  try {
+    await server.gateway.ready;
+    const posts = Array.from({ length: 117 }, (_, i) => server.say(id, "alice", "entry" + (i + 1)));
+    posts[15]!.content = "entry16-corrected";
+    posts[15]!.edited_timestamp = new Date().toISOString();
+    server.discord.updateMessage(posts[15]!);
+    await expect.poll(async () => (await db.query(
+      "select scanned::int from samebot.history_sync where channel=$1 and completed is not null", [id],
+    )).rows[0]?.scanned, { timeout: 5000 }).toBe(posts.length);
+    resume();
+    const done = (event: string) => expect.poll(async () => (await db.query(
+      "select state from samebot.events where id=$1", [event],
+    )).rows[0]?.state, { timeout: 15000 }).toBe("done");
+    await done(posts.at(-1)!.id);
+    await db.query("insert into samebot.events(id,channel,kind,data) values('night',$1,'SCHEDULE',$2)", [
+      id, { task: "summary" },
+    ]);
+    await done("night");
+    const prompt = server.trace.events.find((e) => e.kind === "brain.request" && String(e.text).includes("entry"));
+    expect(String(prompt?.text).match(/entry\d+(-corrected)?/g)).toEqual(posts.map((m) => m.content));
+  } finally {
+    resume();
+    await stopBot(child);
+    await db.end();
+    await server.stop();
+  }
+});
 
 it("replaces edited text, forgets deleted quotes and cannot restore them from stale REST after restart", async () => {
   const server = new Fakecord();
