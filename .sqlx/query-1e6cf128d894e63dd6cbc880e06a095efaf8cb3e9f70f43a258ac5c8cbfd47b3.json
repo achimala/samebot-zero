@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.chat set reply='' where channel=$1 and reply_id=any($2) and reply<>''",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1e6cf128d894e63dd6cbc880e06a095efaf8cb3e9f70f43a258ac5c8cbfd47b3"
+}

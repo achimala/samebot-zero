@@ -68,6 +68,7 @@ pub struct Message {
     pub member: Option<Nickname>,
     pub content: String,
     pub timestamp: Option<String>,
+    pub edited_timestamp: Option<String>,
     pub message_reference: Option<Reference>,
     pub referenced_message: Option<Box<Message>>,
     #[serde(default)]

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select author, left(body,1800) as \"body!\", extract(epoch from now()-created)::float8 as \"age!\"\n             from samebot.chat where channel=$1 and id<>$2 and not (author='samebot' and body='(silent)') order by created desc,seq desc limit 15",
+  "query": "select author, left(body,1800) as \"body!\", extract(epoch from now()-created)::float8 as \"age!\"\n             from samebot.chat where channel=$1 and origin='live' and id<>$2 and not (author='samebot' and body='(silent)') order by created desc,seq desc limit 15",
   "describe": {
     "columns": [
       {
@@ -31,5 +31,5 @@
       null
     ]
   },
-  "hash": "e41b7ca7d79ac3872be40fa02434054405b647ef9912c716c5c715ff90de47d4"
+  "hash": "3cf86b12f4e3cf8b7da7ab462cb93cf2aed55f16cb050aeb906fad2346923306"
 }

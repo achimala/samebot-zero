@@ -53,6 +53,9 @@ fn clip(t: &str, limit: usize) -> String {
 enum EventKind {
     Ready,
     MessageCreate,
+    MessageUpdate,
+    MessageDelete,
+    MessageDeleteBulk,
     MessageReactionAdd,
     InteractionCreate,
     CodingLinked,
@@ -109,6 +112,14 @@ impl Bot {
             }
             EventKind::Schedule => {
                 self.scheduled(id, channel, serde_json::from_value(v)?)
+                    .await?;
+            }
+            EventKind::MessageDelete | EventKind::MessageDeleteBulk => {
+                let ids: Vec<String> = serde_json::from_value(v)?;
+                self.erase_messages(channel, &ids).await?;
+            }
+            EventKind::MessageUpdate => {
+                self.refresh_message(channel, &String::deserialize(v)?)
                     .await?;
             }
             EventKind::MessageCreate => {
@@ -260,6 +271,9 @@ impl Bot {
                 }
                 Some(
                     kind @ (EventKind::MessageCreate
+                    | EventKind::MessageUpdate
+                    | EventKind::MessageDelete
+                    | EventKind::MessageDeleteBulk
                     | EventKind::InteractionCreate
                     | EventKind::MessageReactionAdd),
                 ) => {

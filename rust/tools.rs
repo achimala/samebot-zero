@@ -109,7 +109,7 @@ impl Bot {
             data.edit = true;
         } else {
             let images = sqlx::query_scalar!(r#"select images as "images!: sqlx::types::Json<Vec<String>>" from (
-                 select seq,created,images from samebot.chat where channel=$1 order by created desc,seq desc limit 50
+                 select seq,created,images from samebot.chat where channel=$1 and origin='live' order by created desc,seq desc limit 50
                ) recent where images<>'[]'::jsonb order by created desc,seq desc limit 4"#,ch)
             .fetch_all(&self.db)
             .await?;

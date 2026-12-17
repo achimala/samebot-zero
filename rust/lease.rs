@@ -92,7 +92,7 @@ impl Bot {
             return Ok(());
         }
         let rows: Vec<(String, String, String, i64)> = sqlx::query!(r#"select id,author,body,round(extract(epoch from now()-created))::bigint as "age!"
-             from samebot.chat where channel=$1 and id=any($2)
+             from samebot.chat where channel=$1 and origin='live' and id=any($2)
              and not (author='samebot' and body='(silent)') order by created desc,seq desc limit 10"#,ch,&ids).map(|r|(r.id,r.author,r.body,r.age))
         .fetch_all(&self.db)
         .await?;

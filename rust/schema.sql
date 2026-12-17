@@ -75,6 +75,16 @@ alter table samebot.jobs add column if not exists run_id text references samebot
 
 alter table samebot.chat add column if not exists images jsonb not null default '[]';
 alter table samebot.chat add column if not exists reply text not null default '';
+-- One message owner. Old rows have unknown identity until seen again on Discord.
+-- An erased snowflake must survive stale pages and queued gateway events.
+alter table samebot.chat add column if not exists author_id text;
+alter table samebot.chat add column if not exists original text;
+alter table samebot.chat add column if not exists reply_id text;
+alter table samebot.chat add column if not exists edited timestamptz;
+alter table samebot.chat add column if not exists origin text not null default 'live'
+ check (origin in ('live','history','deleted'));
+create index if not exists chat_reply on samebot.chat(channel,reply_id) where reply_id is not null;
+
 create table if not exists samebot.computers (
  channel text primary key, container text not null unique, used timestamptz not null default now()
 );
@@ -99,6 +109,13 @@ alter table samebot.jobs add column if not exists scheduled boolean not null def
 
 -- Apply to new writes on existing installations without scanning historical rows.
 do $$ begin
+ if not exists (select from pg_constraint where conrelid='samebot.events'::regclass and conname='event_state_history') then
+  alter table samebot.events drop constraint if exists event_state;
+  alter table samebot.events add constraint event_state_history check (
+   state in ('queued','running','done','failed') and kind in
+   ('MESSAGE_CREATE','MESSAGE_UPDATE','MESSAGE_DELETE','MESSAGE_DELETE_BULK','MESSAGE_REACTION_ADD','INTERACTION_CREATE','CODING_LINKED','SCHEDULE','WAKE')
+  ) not valid;
+ end if;
  if not exists (select from pg_constraint where conrelid='samebot.jobs'::regclass and conname='job_state') then
   alter table samebot.jobs add constraint job_state check (
    status in ('queued','starting','running','publishing','blocked','done','failed','review','feedback','merged','superseded')
@@ -108,10 +125,7 @@ do $$ begin
    and (pr is null or nullif(sha,'') is not null)
    and (run_id is null or (branch is not null and requester is not null))
   ) not valid;
-  alter table samebot.events add constraint event_state check (
-   state in ('queued','running','done','failed') and kind in
-   ('MESSAGE_CREATE','MESSAGE_REACTION_ADD','INTERACTION_CREATE','CODING_LINKED','SCHEDULE','WAKE')
-  ) not valid;
+
   alter table samebot.schedules add constraint schedule_state check (
    anchor_day between 1 and 31 and (due is null or (not cancelled and (cadence<>'once' or remaining is not distinct from 1)))
   ) not valid;

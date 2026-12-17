@@ -59,6 +59,41 @@ impl Discord {
             .header("Authorization", format!("Bot {}", self.token))
     }
 
+    pub async fn message(&self, channel: &str, id: &str) -> Result<Option<wire::Message>> {
+        let request = self.request(Method::GET, &format!("/channels/{channel}/messages/{id}"));
+        let response = Self::send(request, false).await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            #[derive(Deserialize)]
+            struct Missing {
+                code: u32,
+            }
+            ensure!(
+                response
+                    .json::<Missing>()
+                    .await
+                    .map_err(reqwest::Error::without_url)?
+                    .code
+                    == 10008,
+                "channel unavailable"
+            );
+            return Ok(None);
+        }
+        let raw = response
+            .error_for_status()
+            .map_err(reqwest::Error::without_url)?
+            .json::<Value>()
+            .await
+            .map_err(reqwest::Error::without_url)?;
+        if raw.to_string().contains("sk-ant-") {
+            return Ok(None);
+        }
+        let m = wire::Message::deserialize(raw)?;
+        ensure!(
+            m.id == id && m.channel_id == channel,
+            "wrong edited message"
+        );
+        Ok(Some(m))
+    }
     pub async fn search_messages(
         &self,
         guild: &str,

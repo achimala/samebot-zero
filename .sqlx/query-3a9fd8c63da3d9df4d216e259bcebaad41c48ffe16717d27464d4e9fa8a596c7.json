@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.chat as c\n            (id,channel,author,author_id,body,original,created,edited,images,reply_id,reply,origin)\n            select m->>'id',$1,m->>'author',m->>'author_id',m->>'body',m->>'original',\n              coalesce((m->>'created')::timestamptz,now()),(m->>'edited')::timestamptz,m->'images',m->>'reply_id',\n              case when $3 and not exists(select from samebot.chat where id=m->>'reply_id' and (origin='deleted' or edited is not null))\n                then m->>'reply' else '' end,\n              case when $3 then 'live' else 'history' end\n            from jsonb_array_elements($2) with ordinality as page(m,position) order by position\n            on conflict(id) do update set\n              author=excluded.author,author_id=excluded.author_id,body=excluded.body,original=excluded.original,\n              created=excluded.created,edited=excluded.edited,images=excluded.images,reply_id=excluded.reply_id,\n              reply=case when $3 then excluded.reply else c.reply end,\n              origin=case when $3 then 'live' else c.origin end\n            where c.channel=excluded.channel and c.origin<>'deleted'\n              and (c.edited is null or excluded.edited>=c.edited)\n              and ($3 or c.author_id is null or excluded.edited>coalesce(c.edited,'-infinity'))\n              and (c.author,c.author_id,c.body,c.original,c.edited,c.images,c.reply_id,c.reply,c.origin)\n               is distinct from (excluded.author,excluded.author_id,excluded.body,excluded.original,excluded.edited,excluded.images,excluded.reply_id,excluded.reply,excluded.origin)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3a9fd8c63da3d9df4d216e259bcebaad41c48ffe16717d27464d4e9fa8a596c7"
+}

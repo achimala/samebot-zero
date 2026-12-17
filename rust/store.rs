@@ -15,6 +15,32 @@ impl Bot {
         let sensitive = data.to_string().contains("sk-ant-");
         let allowed = |guild: &str| guild.is_empty() || guild == self.guild;
         let (channel, id) = match kind {
+            EventKind::MessageUpdate | EventKind::MessageDelete | EventKind::MessageDeleteBulk => {
+                // Queue only IDs. Updates may be partial, contain secrets or be stale.
+                #[derive(Deserialize)]
+                struct Change {
+                    channel_id: String,
+                    #[serde(default)]
+                    guild_id: String,
+                    id: Option<String>,
+                    ids: Option<Vec<String>>,
+                }
+                let change = Change::deserialize(data)?;
+                if !allowed(&change.guild_id) || !tools::snowflake(&change.channel_id) {
+                    return Ok(());
+                }
+                let payload = match kind {
+                    EventKind::MessageDeleteBulk => json!(change.ids.context("missing ids")?),
+                    EventKind::MessageDelete => json!([change.id.context("missing id")?]),
+                    _ => json!(change.id.context("missing id")?),
+                };
+                let id = sqlx::query_scalar!(r#"select gen_random_uuid()::text as "value!""#)
+                    .fetch_one(&self.db)
+                    .await?;
+                return self
+                    .queue_event(kind, &id, &change.channel_id, payload)
+                    .await;
+            }
             EventKind::MessageCreate => {
                 let m = wire::Message::deserialize(&data)?;
                 if m.author.bot || !allowed(&m.guild_id) {

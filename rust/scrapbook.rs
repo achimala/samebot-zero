@@ -129,7 +129,7 @@ impl Bot {
             return Ok(());
         };
         let messages: Vec<Message>=sqlx::query!(r#"select id,author,body,stamp as "stamp!" from (select seq,id,author,body,(extract(epoch from created)*1000)::bigint as stamp
-            from samebot.chat where channel=$1 and seq <= (select seq from samebot.chat where id=$2)
+            from samebot.chat where channel=$1 and origin='live' and seq <= (select seq from samebot.chat where id=$2)
             order by created desc,seq desc limit 50) recent where author<>'samebot' order by stamp,seq"#,&self.home,id).fetch_all(&self.db).await?.into_iter()
             .map(|row|Message{id:row.id,author:row.author,content:row.body,timestamp:row.stamp}).collect();
         if messages.len() < 3 {

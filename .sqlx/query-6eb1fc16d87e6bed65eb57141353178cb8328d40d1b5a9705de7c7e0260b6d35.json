@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.chat as c (channel,id,author,body,origin)\n            select distinct $1::text,id,'','','deleted' from unnest($2::text[]) as t(id)\n            on conflict(id) do update set origin='deleted',author='',body='',original=null,author_id=null,\n              edited=null,images='[]',reply_id=null,reply=''\n            where c.channel=excluded.channel and c.origin<>'deleted'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6eb1fc16d87e6bed65eb57141353178cb8328d40d1b5a9705de7c7e0260b6d35"
+}
