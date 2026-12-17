@@ -4,7 +4,7 @@ Local release candidate, 17 December 2026. Use the [design and acceptance criter
 
 ## Acceptance by phase
 
-**Release on hold.** The full real import, the real-model runs on smaller real samples, and the large synthetic model runs answer different questions. The combined question and its unhinted paraphrase over the complete real channel still need funded execution and human review. The [funding incident](#model-funding-boundary) interrupted the test campaign before those questions ran.
+**Release on hold.** The full real import, the real-model runs on smaller real samples, and the large synthetic model runs answer different questions. The [funding incident](#model-funding-boundary) interrupted the first attempt. Model calls have resumed with a [shared allowance and configurable roles](#testing-after-the-top-up). The paired full-channel questions and human review are separate gates.
 
 | Phase | Evidence | Remaining boundary |
 | --- | --- | --- |
@@ -34,9 +34,9 @@ Recordings from an additional pair are local under ignored `fakecord-out/researc
 
 ## What ran
 
-At `5f91b07` all [repository checks](../README.md#check-a-change) and the packaged build passed. This includes 121 checked SQL queries, 61 Rust tests with three opt-in cases ignored, and all 56 integration tests across 19 files on both PGlite and Docker PostgreSQL. Repeated the two-binary database upgrade and the no-model packaged isolation trial. The latter denied three invalid reads, retained three writes locally, made zero upstream calls, imported 600 synthetic rows and disabled traces. Existing pnpm configuration and ts-rs attribute warnings remain.
+At `5f91b07` and again at `c7ff48a` all [repository checks](../README.md#check-a-change) and the packaged build passed. This includes 121 checked SQL queries, 61 Rust tests with three opt-in cases ignored, and all 56 integration tests across 19 files on both PGlite and Docker PostgreSQL. Repeated the two-binary database upgrade and the no-model packaged isolation trial. The latter denied three invalid reads, retained three writes locally, made zero upstream calls, imported 600 synthetic rows and disabled traces. Existing pnpm configuration and ts-rs attribute warnings remain.
 
-The trial drove a mention through Fakecord, the Rust worker, PostgreSQL 17 with pgvector, the normal model tools, job polling and local Discord delivery. Model runs used live [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) for chat, hosted execution and final composition, and [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) for independent tool-free judgments. No program or tool sequence was injected into the live model. Faults used synthetic Discord inputs and disposable state. Costs below are the worker's estimates in USD including chat, with hosted spend reported in cents. They are per trial and exclude independent grading. Timings include setup when measured from runner start.
+The trial drove a mention through Fakecord, the Rust worker, PostgreSQL 17 with pgvector, the normal model tools, job polling and local Discord delivery. Initial runs used live [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) for chat, hosted execution and final composition, and [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) for independent tool-free judgments. The [current worker defaults](rust-runtime.md#context-and-cost) use [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) for hosted background work. No program or tool sequence was injected into the live model. Faults used synthetic Discord inputs and disposable state. Costs below are the worker's estimates in USD including chat, with hosted spend reported in cents. They are per trial and exclude independent grading. Timings include setup when measured from runner start.
 
 The baseline is `4e804c4`, also the live Render commit during the tests. The packaged `node dist/index.js` entry point was exercised at `eb3014f` and on later builds. The first full-channel trial used the runner at `5baa8d1` and worker at `e7e3b75`. Later fixes are identified below. The trial gateway and database are local. The [read adapter](../scripts/history-discord.ts) keeps the production token outside the worker, fixes the main channel and requester independently of the model and allows only scoped Discord GET requests. Live Discord trials disable public tools from the first turn. Normal chat offers its usual tools until it uses history. Live hosted sessions poll every five seconds in both environments. The test scheduler runs faster, with the one-second Discord page delay applied by the adapter.
 
@@ -84,11 +84,11 @@ For qualitative spot checks a separate, tool-free model first read a determinist
 
 At about 21:48 UTC the project returned `credit_balance_exhausted` during composition on a synthetic trial. That trial had reached publication but did not deliver the answer. A dispatch test stopped before reaching its barrier, and a concurrent Linux trial failed as well. These are failed or inconclusive reruns. The two macOS sessions returned 404. The Linux worker reported a cleanup warning. No matching private session was present in the subsequent project listing, but its ID was no longer available for an individual GET.
 
-The local key and Render key were different. Read-only provider metadata showed the same organization and project. The $3 threshold is per disposable database and does not limit cumulative usage across runs. Recovered worker estimates across the exercise totaled roughly $28 before adding independent graders, incomplete attempts and some probes. Individual test ledgers provide only a partial estimate. The provider invoice is authoritative. No production billing settings were changed. Confirm a separate funded test project or account-wide headroom before further paid work.
+The local key and Render key were different. Read-only provider metadata showed the same organization and project. The original $3 threshold applied to each disposable database. It reset between runs. Recovered worker estimates across the initial exercise totaled roughly $28 before adding independent graders, incomplete attempts and some probes. The provider invoice is authoritative. No production billing settings were changed.
 
 ### Where the test spend went
 
-The recovered estimate is **$28.07 across the campaign**. The Discord walks, SQL checks, simulated model calls and synchronization itself required no paid inference. About $4.06 came from eight recorded real-history questions. The remaining $24.01 came from exercising the real model integrations on controlled inputs, including failure and recovery cases. Repeating a task with a new test database creates new model work even when a previous run used the same question.
+The recovered estimate is **$28.07 before the top-up**. The Discord walks, SQL checks, simulated model calls and synchronization itself required no paid inference. About $4.06 came from eight recorded real-history questions. The remaining $24.01 came from exercising the real model integrations on controlled inputs, including failure and recovery cases. Repeating a task with a new test database creates new model work even when a previous run used the same question.
 
 | Source of estimate | USD | What was measured |
 | --- | ---: | --- |
@@ -103,6 +103,21 @@ The recovered estimate is **$28.07 across the campaign**. The Discord walks, SQL
 The first three rows are the itemized subset. Other rows have only run totals. The reconstruction excludes hosted holds, scripted responses, embeddings, separate fact-checking, some development probes and attempts without a final receipt. It cannot establish the opening credit balance, other project usage or the precise amount charged.
 
 For example, the successful unhinted 100,000-post synthetic question at `eebe4fd` used **$0.3100** in the hosted session, **$0.0705** for three chat and composition calls with 22,413 input tokens, and **$0.0036** for four independent readers with 1,508 input tokens. The agent used code over the snapshot and sent only selections for judgment. Across the 23 itemized hosted sessions with input counts, the provider reported 1,427,260 input tokens in aggregate, about 62,000 per session. Different programs can choose very different amounts of evidence.
+
+### Testing after the top-up
+
+The [trial runner](fakecord.md#history-trials) now charges successive runs against one $3 local estimate. It starts with Terra in each role. The shared receipt records model usage by role even when chat and readers use the same model. A local rehearsal with scripted inference and PostgreSQL verified that a second trial could neither spend a prior receipt again nor run concurrently. Killing the test process left its scratch reservation in place and blocked the next paid run. No separate paid grader was used for the following checks.
+
+Two real-model runs used the same unhinted paraphrase on 100,000 synthetic posts at worker `519e686`. Both used one compressed snapshot, two overlapping reader calls and eight verified links. Each identified the correct 33,334 posts despite the rename and shared display name, the 5,882 cross-account replies and the 1,370 ms fastest reply. Both delivered all 77 correct UTC months, distinguished the real reversal from sarcasm and returned 404 on session inspection after cleanup.
+
+| Chat / host / reader | Chat | Host | Readers | Total | Qualitative result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Terra / Terra / Terra | $0.02268 | $0.06 | $0.00304 | $0.08572 | **Failed.** Treated the ambiguous cabin as evidence about trains. 181 s. |
+| Astra / Sol / Terra | $0.15257 | $0.08 | $0.00385 | $0.23642 | Preserved uncertainty about whether the cabin was on a train. 125 s. |
+
+The chat calls used 21,526 and 21,172 input tokens respectively. Readers saw 806 and 1,067. Hosted inputs were unreported for Terra and 63,663 for Sol. A provider read confirmed each hosted model and disabled networking. These single runs measure cost and an observed difference in judgment. They cannot rank the models reliably.
+
+The second trial also exposed a timing issue. Its $0.37 hold preceded a $0.009554 acknowledgement, making the combined estimate $0.48586 against a $0.48 trial allowance before settlement. The final spend was below that allowance. With the same race in a controlled Fakecord turn the ledger reached $1.00056 against $1.0005. At `1908193` the real queue waits for the originating event before it reserves. The same check passed on PostgreSQL 17 and PGlite. Unrelated in-flight requests and provider reporting lag still matter. The worker threshold is an estimate.
 
 ## Synthetic cases with live models
 

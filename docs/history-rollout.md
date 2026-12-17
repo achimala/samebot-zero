@@ -2,7 +2,7 @@
 
 Operator plan for a separately authorized release. No production change is part of the local verification. See the [design](history-research.md), [evidence and open gates](history-verification.md) and [runtime](rust-runtime.md).
 
-**Release hold.** Resolve [project funding](history-verification.md#model-funding-boundary) first. Run the full paired trial and review the private evidence before enabling history. The test database resets its spending ledger on each run. Set an overall test budget, verify separate billing headroom from the live bot and stop if the project rejects a call.
+**Release hold.** Verify the full paired trial and review the private evidence before enabling history. Model calls resumed after the [funding incident](history-verification.md#model-funding-boundary). Trial runs now [share a local allowance](fakecord.md#history-trials). Check its remaining balance and project headroom before any rerun. Stop if the project rejects a call.
 
 ## Release shape
 
@@ -29,7 +29,7 @@ A job requesting `archive` receives the entire eligible transcript for its conve
 1. Pin the candidate commit and record the current Render deployment commit, worker configuration names, running instance count and rollback build. Avoid copying values or message bodies to tickets. `main` deploys automatically. Keep the candidate on a branch until release approval.
 2. Run the [repository checks](../README.md#check-a-change), `pnpm build` and [history trials](fakecord.md#history-trials) on the exact candidate. Use a disposable pgvector database and the old binary to populate messages, replies, a note and job state. Start the candidate with sync off, then on, then off again. Verify the old rows and ordering, reply invalidation, a restart mid-walk and zero model work from the import. Rehearse the disable path before rollout.
 3. Use trusted aggregate database inspection to verify free space, connections, pgvector, backups, restore procedure, lock duration and the slowest queries on representative data. Confirm the worker role can run [the idempotent schema](../rust/schema.sql). Review access to the private schema, replicas and backups. Neither the production database nor its quotas are validated by a local container.
-4. Confirm the bot's Message Content intent, View Channel and Read Message History in the selected guild channel. A thread needs its own ID, readable parent and, for private threads, membership. Check access to Responses, input token counting, hosted Agents, file transfer and the two configured models in the actual project. Set project billing safeguards. Keep the bot's current monthly budget.
+4. Confirm the bot's Message Content intent, View Channel and Read Message History in the selected guild channel. A thread needs its own ID, readable parent and, for private threads, membership. Check access to Responses, input token counting, hosted Agents, file transfer and all [three models](rust-runtime.md#context-and-cost) in the actual project. Unset `CHAT_MODEL`, `BACKGROUND_MODEL` and `READER_MODEL` select Astra, Sol and Terra respectively. Confirm any explicit settings match the intended release. Set project billing safeguards. Keep the bot's current monthly budget.
 5. Check for outstanding queued, starting, running or publishing jobs, running messages and turn journals. Drain delegated work before the change. Queued legacy jobs with a verified caller migrate to private. An already-running networked session cannot safely acquire private access. Expect the worker to stop it. Treat any incomplete publication or unknown charge as requiring inspection.
 
 **Stop here** if access, storage headroom, restore readiness, live citations or privacy review are unresolved. A technical result on a local sample does not authorize a production import.
@@ -38,7 +38,8 @@ For the final local check, use an unrecorded terminal with the [scoped trial con
 
 ```sh
 pnpm build
-pnpm history:trial --packaged --discord --models --case combined --rows all --repeat --review
+pnpm history:trial --packaged --discord --models --case combined --rows all --repeat --review \
+  --chat-model astra --background-model sol --reader-model terra --budget-usd 3 --run-usd 1.90
 ```
 
 To replay the upgrade locally, build the baseline from this repository and preserve its executable separately. The [upgrade rehearsal](../scripts/history-upgrade.ts) creates its own loopback PostgreSQL database and supplies synthetic events to both real binaries. It also exercises the read-only operator commands against that database. Use a fresh local scratch directory.

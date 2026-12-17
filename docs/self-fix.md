@@ -6,7 +6,7 @@ The requester asks naturally for an implementation, directly or in a reply. The 
 
 ## Background tasks
 
-Use `background_task` for long-running work. All jobs run code and use the same queue, polling, final reply and attachment delivery.
+Use `background_task` for long-running work. All jobs run code and use the same queue, polling, final reply and attachment delivery. They use [Sol by default](rust-runtime.md#context-and-cost). An explicit model request applies only to the background job triggered by that message.
 
 - `network` handles public web research. It gets no Discord tools or archive. Scheduled jobs can only use this environment.
 - `private` has no public network. The gateway stores the original requester and conversation, rechecks access on reads, polls and delivery, and answers read-only tools. Generated code can call a tool-free model on excerpts. Revoking access stops further results.

@@ -16,6 +16,8 @@ Ask in the server channel or thread you want to search, for example “Find Bob�
 
 For a larger question, try “Who actually changed their mind about overnight travel? Check the jokes and counterexamples, link the original posts and give me the evidence in a CSV.” In a synchronized channel, `history` reads full text by author, date, message ID or full-text query. The agent can delegate longer work through the existing `background_task`. When the agent selects `archive`, its private session gets a point-in-time copy, runs its own code and can ask independent language models about selected excerpts. Ordinary private jobs receive no bulk attachment. Files and conclusions return to this conversation. A partial walk, missing text or a sampled analysis limits what an answer can establish.
 
+By default Astra handles chat and the final answer, Sol runs the background job and Terra reads excerpts. You can ask “Use Astra for this background job” in the message that requests it. This applies to one job. It leaves the chat model and readers alone.
+
 See the [design](docs/history-research.md), [live verification](docs/history-verification.md) and [rollout and rollback steps](docs/history-rollout.md) before enabling synchronization. [Run trials locally](docs/fakecord.md#history-trials) without posting to Discord.
 
 Enable [Message Content Intent](https://docs.discord.com/developers/events/gateway#privileged-intents) in the Developer Portal and obtain approval where required. Both the bot and requester need **View Channel** and **Read Message History**. Threads inherit parent permissions and private threads require verifiable requester membership and bot access. Normal reply permissions still apply. No user token or Administrator grant is needed.
@@ -66,7 +68,8 @@ Render runs `pnpm install --frozen-lockfile && pnpm build`, then `node dist/inde
 | DISCORD_TOKEN, DISCORD_APP_ID, MAIN_GUILD_ID, MAIN_CHANNEL_ID | Bot, application, allowed guild and home channel. Enable Message Content in Discord. |
 | HISTORY_CHANNELS | Optional comma-separated IDs of individual guild channels or threads. Empty by default. No automatic discovery, child threads or DMs. |
 | SUPABASE_DB_CONNECTION_URI | Postgres with permission to create the samebot schema and use pgvector. |
-| OPENAI_API_KEY | Responses, embeddings and hosted Agents sessions. Research uses gpt-6.3-astra and gpt-6.1-terra. |
+| OPENAI_API_KEY | Responses, embeddings and hosted Agents sessions. |
+| CHAT_MODEL, BACKGROUND_MODEL, READER_MODEL | Defaults are `astra`, `sol`, `terra` respectively. Each accepts any of these lowercase names. Unknown or empty values stop startup. See [models and cost](docs/rust-runtime.md#context-and-cost). |
 | OPENROUTER_API_KEY | Jev follow-up, reaction and scrapbook decisions. Missing key disables uninvited participation through Jev. |
 | GOOGLE_API_KEY | Gemini image and video generation. |
 | IMAGE_MODEL, VIDEO_MODEL | Optional Gemini overrides for still images and video. |

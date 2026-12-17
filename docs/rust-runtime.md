@@ -25,7 +25,15 @@ Channel IDs scope history, summary, notes, scratch files and jobs. A thread can 
 
 The stable prefix requests 12h retention. Recent history requests 30m. No artificial requests keep caches warm. Cache hits depend on the provider and the exact rendered text, including message ages. The Pacific clock schedules note consolidation at 4 am and morning art at 8 am. Consolidation reads outstanding messages in batches of up to 1,500 and commits the cursor with the summary and note updates. Human activity arms a 90-minute scrapbook timer in the home channel. Scheduled event keys prevent repeat posts for a given date or idle period.
 
-`pnpm prod usage` groups usage by channel and model for the current database month. [The estimator](../rust/model.rs) uses $8 per million input tokens and $40 per million output tokens for chat, $1 and $5 for tool-free inference, with separate long-context and cache rates. Hosted sessions report cents. Private work reserves up to $2 under a transaction lock shared by all research jobs. Before each inference the worker counts input tokens, lowers the hosted limit and transfers a conservative estimate from the hold. Completed calls settle once. The final chat reply counts separately against the monthly threshold.
+| Worker setting | Default | Used for | Standard USD per million input / output tokens at the default |
+| --- | --- | --- | --- |
+| `CHAT_MODEL` | [astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) | Responses, including the initial turn, tool loop, memory consolidation and final composition | $8 / $40 |
+| `BACKGROUND_MODEL` | [sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) | Hosted `network`, `private` and `archive` work | $2 / $10 |
+| `READER_MODEL` | [terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) | Independent judgments requested through `llm` | $1 / $5 |
+
+All three settings accept the same names. The [worker](../rust/model.rs) maps them to model IDs and applies that model's cache and long-context rates. The default for a delegated task comes from the worker. A specific background model can be requested for one job. The chat model interprets intent and the worker requires that name in the triggering author's message. A name in a referenced post, tool result, scheduled wake or delegated task alone cannot authorize a change. A literal mention in a quotation typed into the request still requires correct interpretation by the chat model. The selected name is stored with the queued job and visible in `pnpm prod jobs`. A restart keeps that selection. Coding jobs are separate and keep their existing models and budgets.
+
+`pnpm prod usage` groups usage by channel and model for the current database month. Hosted sessions report cents. A queued background job waits for its initiating turn to finish accounting. Private work then reserves up to $2 under a transaction lock shared by all research jobs. Before each inference the worker counts input tokens, lowers the hosted limit and transfers a conservative estimate from the hold. Completed calls settle once. The final chat reply counts separately against the monthly threshold.
 
 These estimates can lag in-flight work. Embeddings, unreported attempts, hosted search fees, Gemini and OpenRouter charges are outside the estimate. Use project billing controls for actual spending limits.
 

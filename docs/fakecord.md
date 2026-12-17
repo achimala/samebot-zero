@@ -95,7 +95,7 @@ Fakecord models the bot’s single-channel, single-author search subset with exc
 
 Build with `cargo build --locked`. Start local Docker. [The trial runner](../scripts/history-trial.ts) always creates a temporary pgvector PostgreSQL 17 container on loopback, with a random password, tmpfs data and Docker logging disabled. The worker gets only local Discord and database endpoints. These tests never use the production database. The first run may need to download `pgvector/pgvector:pg17`.
 
-Start with synthetic input. The first two commands use no live models. The second runs the existing binary integration scenarios on PostgreSQL in place of PGlite.
+Start with synthetic input. The first two commands use no live models. The second runs the existing binary integration scenarios on PostgreSQL in place of PGlite. The remaining commands are individual paid scenarios. Choose the ones that exercise the change.
 
 ```sh
 pnpm history:trial --isolated --rows 600
@@ -114,14 +114,26 @@ pnpm history:trial --models --case revoke --rows 4500 --interrupt dispatch
 pnpm history:trial --models --case revoke --rows 4500 --interrupt disable
 ```
 
-`--models` enables live Responses, note embeddings and private hosted jobs and incurs real charges. Provide `OPENAI_API_KEY` in the environment or the ignored local dotenv file. Use a restricted project with a billing limit. The runner sets a $3 monthly threshold in the empty database. Each rerun starts fresh. Budget across all trials and graders. Different API keys can draw on the same project balance. Each private session shares up to $2 with its tool-free model calls. Provider reporting and in-flight requests make these estimates. Embeddings are billed separately. Use only synthetic text in `--question` and local recordings.
+`--models` enables live Responses, note embeddings and private hosted jobs and incurs real charges. Provide `OPENAI_API_KEY` in the environment or the ignored local dotenv file. Use a separate test project with billing controls when available. Different keys can draw on the same project balance. Use only synthetic text in `--question` and local recordings.
+
+The trial defaults to Terra for all three roles. To check the [worker defaults](rust-runtime.md#context-and-cost), set all three explicitly. For example, these alternatives ask the same paraphrased question on 100,000 synthetic posts.
+
+```sh
+pnpm history:trial --models --case combined --repeat --run-usd 0.35
+pnpm history:trial --models --case combined --repeat --run-usd 0.48 \
+  --chat-model astra --background-model sol --reader-model terra
+```
+
+[The trial budget](../scripts/history-budget.ts) defaults to **$3 cumulative**. Each invocation reserves the smaller of the unspent balance and `--run-usd` (maximum $3), rounded down to cents, as the disposable worker's monthly threshold. Live paired questions share that threshold. Each private session shares up to $2 with its readers. `--budget-usd` sets the total allowed including prior receipts in this checkout. Raising it deliberately permits additional spend. It does not add that amount on each invocation.
+
+Check the ignored `fakecord-out/history-spend.json` for chat, host, reader and unresolved charges. A concurrent or abruptly killed run leaves a `.pending` file and blocks another paid trial. Confirm no runner is active and reconcile the pending allowance against provider usage and the last complete receipt before clearing the block. Do not discard unconfirmed charges. The local estimate cannot limit a provider invoice. In-flight work, missing receipts, embeddings, separate graders, other checkouts and other tools can add cost.
 
 - Synthetic runs default to 100,000 messages. The script checks the sealed answer key against the actual Discord reply and files. Check the conclusions yourself in addition to the machine checks. The study writes its chart under `fakecord-out/`. A repeat substitutes a paraphrase.
 - The links case reproduces a report that history stopped responding. It uses 2,500 synthetic posts with synchronization off and six widely separated one-word replies. Check that private delegation works even without a snapshot and that each previous post is quoted and linked, including any answer split between the initial reply and the follow-up.
 - The combined case makes the requester change display names and share a name with another user. It checks the retrospective, reply times, original links and every value of the attached monthly CSV against independent SQL. The default population has a one-message winning margin. Use the default to catch a name collision or an accidentally counted question.
 - The synthetic recall case uses 650 posts by default. Restart at the nightly maintenance deadline, check the live cursor and an embedded note, then move the fact out of recent context and ask for it. It also verifies 36 distinct replies across four concurrent conversations on the same worker. This crosses the provider's limit on distinct WebSocket stream IDs.
 - Use `--case semantic --interrupt response` to kill the process before the answer transaction commits, `saved` after commit or `submitted` during result acknowledgement. `upload` stops the worker after the first file part and `running` stops it after the initial message is sent. Only synthetic runs can use these faults. The worker has no test crash endpoint. Review dispatches, overlap, recoveries, unsettled calls, citations and final deliveries. An ambiguous billable call must never be blindly retried.
-- `--case race` holds the real reservation lock while two jobs queue. `--case revoke` removes the original requester's access across a restart after inference. Add `--interrupt dispatch` to remove that access while the worker waits on the first paid reader reservation. The worker stays running and must send zero reader requests. Use `--interrupt disable` to restart without the channel enrolled while the requester retains access. All revocation cases inspect the ledger and check that the hosted sessions return 404 after cleanup.
+- `--case race` requires more than $2 remaining and holds the real reservation lock while two jobs queue. `--case revoke` removes the original requester's access across a restart after inference. Add `--interrupt dispatch` to remove that access while the worker waits on the first paid reader reservation. The worker stays running and must send zero reader requests. Use `--interrupt disable` to restart without the channel enrolled while the requester retains access. All revocation cases inspect the ledger and check that the hosted sessions return 404 after cleanup.
 
 ### Optional live Discord reads
 
@@ -136,7 +148,7 @@ pnpm history:trial --discord --models --case combined --rows 3000 --repeat
 pnpm history:trial --discord --models --case semantic --rows 100000 --repeat
 ```
 
-After the bounded run, `pnpm history:trial --discord --models --case combined --rows all --repeat` combines the quantitative and qualitative questions in a single authorized full-channel trial. Use it only if both walks can reach the beginning without disrupting the production bot. The first question requests independent readers. The paraphrase asks the same substantive questions without suggesting a method. The paired trial requires an independently verified empty page, at least two settled reader calls per question, fresh citations, the leading human author's count and a link per third, exact reply statistics and a monthly CSV matching SQL. The trial checks the actual delivered posts and attachment in memory, omitting the acknowledgement. Its sample of pending charges gives a lower bound on simultaneous calls when every call settles. Inspect qualitative claims separately.
+After the bounded run, use the [full-channel command with the release models](history-rollout.md#1-verify-the-candidate-without-production-writes) only if both walks can reach the beginning without disrupting the production bot. The first question requests independent readers. The paraphrase asks the same substantive questions without suggesting a method. The paired trial requires an independently verified empty page, at least two settled reader calls per question, fresh citations, the leading human author's count and a link per third, exact reply statistics and a monthly CSV matching SQL. The trial checks the actual delivered posts and attachment in memory, omitting the acknowledgement. Its sample of pending charges gives a lower bound on simultaneous calls when every call settles. A wrong answer fails the trial even if the other wording passes. Inspect qualitative claims separately.
 
 [The adapter](../scripts/history-discord.ts) binds the guild and channel before the worker starts. It resolves the owner digest against the guild owner and recent authors, then uses the normal Discord permission checks. An unresolved identity stops the trial. Only fixed-origin, scoped Discord GETs can reach production. The gateway and all writes stay local. The worker uses a random Fakecord token. Local control routes, traces and recordings are off. The isolated model surface excludes public web and network jobs. Never redirect live inputs to a recording.
 
