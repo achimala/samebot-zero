@@ -12,7 +12,7 @@ impl Bot {
         let mut tx = self.db.begin().await?;
         sqlx::query!(
             "update samebot.jobs set status='queued',session=null,updated=now()
-             where id=$1 and status='starting' and session=$2 and environment='private' returning id",
+             where id=$1 and status='starting' and session=$2 and environment in ('private','archive') returning id",
             row.id, session
         )
         .fetch_one(&mut *tx)
@@ -49,7 +49,7 @@ impl Bot {
                         && (1..=PRIVATE_MINUTES).contains(&e.minutes)),
             "unconfirmed private session settings"
         );
-        if !self.archived(&row.channel) {
+        if row.environment != Some(Environment::Archive) {
             return self.submit_task(row, &session.id, &row.task).await;
         }
         let caller = row.caller().context("missing archive requester")?;
@@ -177,7 +177,7 @@ impl Bot {
             }
             ensure!(!info.active(), "private cancellation unconfirmed");
             if info.status == AgentState::Idle && sqlx::query_scalar!(
-                r#"select exists (select from samebot.jobs where id=$1 and status='starting' and session=$2 and environment='private') as "unsent!""#,
+                r#"select exists (select from samebot.jobs where id=$1 and status='starting' and session=$2 and environment in ('private','archive')) as "unsent!""#,
                 row.id,session
             ).fetch_one(&self.db).await? {
                 return self.release_session(&row.id).await;

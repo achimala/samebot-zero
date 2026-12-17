@@ -320,7 +320,7 @@ impl Bot {
                         } else if history_reads > contract::QUICK_HISTORY_READS {
                             // Parallel calls can exhaust the allowance in a single response.
                             Ok(json!(
-                                "Quick lookup allowance used. For more evidence, delegate a private background_task."
+                                "Quick lookup allowance used. For more evidence, delegate a background_task with archive when available, otherwise private."
                             ))
                         } else {
                             if history_reads == contract::QUICK_HISTORY_READS {

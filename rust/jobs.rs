@@ -56,6 +56,13 @@ enum Work<'a> {
     },
 }
 impl JobRow {
+    fn private(&self) -> bool {
+        matches!(
+            self.environment,
+            Some(Environment::Private | Environment::Archive)
+        )
+    }
+
     fn caller(&self) -> Option<Caller<'_>> {
         if self.environment == Some(Environment::Network)
             || self.scheduled
@@ -77,7 +84,7 @@ impl JobRow {
         // A pre-upgrade hosted session may have both a network and a
         // delegated requester. It cannot be converted into a private session.
         ensure!(
-            (self.environment == Some(Environment::Private)) == self.caller().is_some(),
+            self.private() == self.caller().is_some(),
             "missing private requester or unisolated legacy job"
         );
         let run = self.run_id.as_deref();
@@ -355,14 +362,21 @@ impl Bot {
         };
         let (ch, thread, branch, requester, guild) = match kind {
             Task::Fix { channel, thread } => (channel, thread, Some("main"), None, None),
-            Task::Background(caller, Environment::Private) if self.origin == Origin::Chat => (
-                caller.channel.0,
-                caller.channel.0,
-                None,
-                Some(caller.user.0),
-                Some(caller.guild),
-            ),
-            Task::Background(_, Environment::Private) => {
+            Task::Background(caller, Environment::Archive) if !self.archived(caller.channel.0) => {
+                anyhow::bail!("archive unavailable")
+            }
+            Task::Background(caller, Environment::Private | Environment::Archive)
+                if self.origin == Origin::Chat =>
+            {
+                (
+                    caller.channel.0,
+                    caller.channel.0,
+                    None,
+                    Some(caller.user.0),
+                    Some(caller.guild),
+                )
+            }
+            Task::Background(_, Environment::Private | Environment::Archive) => {
                 anyhow::bail!("private tasks require a requester")
             }
             Task::Background(caller, Environment::Network) => {
@@ -486,7 +500,7 @@ impl Bot {
         mut cap: i32,
     ) -> Result<()> {
         let id = &row.id;
-        let private = row.environment == Some(Environment::Private);
+        let private = row.private();
         if private {
             cap = self.reserve_session(row, cap).await?;
         } else {
@@ -745,11 +759,16 @@ impl Bot {
     }
     async fn advance(&self, row: &JobRow) -> Result<()> {
         let id: &str = &row.id;
+        // A queued or running job can outlive a channel's enrollment.
+        ensure!(
+            row.environment != Some(Environment::Archive) || self.archived(&row.channel),
+            "archive disabled"
+        );
         match row.work()? {
             Work::InterruptedUpload(session) => self.restart_upload(row, session).await,
             Work::Background => {
                 self.set_job(id, JobState::Starting).await?;
-                let private = row.environment == Some(Environment::Private);
+                let private = row.private();
                 if private {
                     self.discord
                         .authorize_history(row.caller().context("missing caller")?)
@@ -890,7 +909,7 @@ impl Bot {
     async fn process_job(&self, row: JobRow) -> String {
         if let Err(e) = self.advance(&row).await {
             let id = &row.id;
-            if row.environment == Some(Environment::Private) || row.caller().is_some() {
+            if row.private() || row.caller().is_some() {
                 if let Some(session) = &row.session {
                     self.abort_private(&row, session).await;
                 }

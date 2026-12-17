@@ -76,7 +76,9 @@ it("delegates eight years of history, rechecks the requester after restart and r
     return m;
   });
   const anchor = messages.at(-1)!;
-  const launch = () => startBot(server, { brain: "scripted" });
+  // Synchronization alone must not attach the channel to a private job.
+  // This job explicitly chose individual lookups, including after restart.
+  const launch = () => startBot(server, { brain: "scripted", env: { HISTORY_CHANNELS: channel.id } });
   let child = launch();
   const replies = () => server.read("archive").filter(m => m.author.bot).map(m => m.content);
   const wait = (f: () => boolean) => expect.poll(f, { timeout: 10000 }).toBe(true);

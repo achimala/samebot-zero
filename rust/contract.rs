@@ -29,7 +29,7 @@ pub enum Tool {
     /// Read the visible messages around a hit in this channel by message ID. Cite message links.
     #[cfg_attr(test, ts(skip))]
     HistoryContext { message_id: MessageId },
-    /// Query the synchronized text archive of this channel, newest first. Returns full messages, coverage and next_before. Use UTC dates (end exclusive), an author ID, optional full-text query and exclusive message ID bounds. Use null for unused filters. For bulk analysis delegate a private background task.
+    /// Query the synchronized text archive of this channel, newest first. Returns full messages, coverage and next_before. Use UTC dates (end exclusive), an author ID, optional full-text query and exclusive message ID bounds. Use null for unused filters. For bulk analysis delegate a background task with environment archive.
     History(History),
     /// Search locally indexed channel history and notes. A file path reads the named note.
     SearchMemory { query: String },
@@ -37,7 +37,7 @@ pub enum Tool {
     FileIssue { title: String, description: String },
     /// Implement an explicitly requested change. In a review thread this revises the current PR.
     StartFix(Fix),
-    /// Delegate one complete job per incoming message. Choose private for Discord research, private data, analysis and local files. It has code, parallel tool-free model calls and no internet. Use network for public web tasks without Discord data or tools. Include all parts of the question and the desired deliverable.
+    /// Delegate one complete job per incoming message. Include all parts of the question and the desired deliverable.
     BackgroundTask {
         task: String,
         environment: Environment,
@@ -66,6 +66,7 @@ pub enum Tool {
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum Environment {
     Private,
+    Archive,
     Network,
 }
 
@@ -355,20 +356,35 @@ pub struct Tools(Vec<(String, Value)>);
 impl Tools {
     // A wake has no delegated caller. A turn that saw private history cannot
     // use a public session. Offer only the environment the worker will accept.
-    fn chat_tool(name: &str, definition: &Value, environment: Option<Environment>) -> Value {
+    fn chat_tool(name: &str, definition: &Value, choices: &[Environment]) -> Value {
         let mut tool = definition.clone();
-        if let Some(env) = environment.filter(|_| name == "background_task") {
-            tool["parameters"]["properties"]["environment"]["enum"] = json!([env]);
-            tool["description"] = json!(match env {
-                Environment::Private =>
-                    "Delegate one complete private job for this message. It has code, independent model calls and no public network.",
-                Environment::Network =>
-                    "Delegate one public web task with code. No private data or Discord access is available on scheduled turns.",
-            });
+        if name == "background_task" {
+            tool["parameters"]["properties"]["environment"]["enum"] = json!(choices);
+            let mut description = definition["description"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            for choice in choices {
+                description.push_str(match choice {
+                    Environment::Archive =>
+                        " Choose archive for research over this conversation. It attaches the full synchronized history to a private job.",
+                    Environment::Private =>
+                        " Choose private for other analysis, files and individual Discord lookups. Private jobs have code, independent model calls and no internet.",
+                    Environment::Network =>
+                        " Choose network for public web tasks without Discord data or tools.",
+                });
+            }
+            tool["description"] = json!(description);
         }
         tool
     }
     pub fn research(&self, archive: bool, reads: usize) -> Vec<Value> {
+        use Environment::*;
+        let choices: &[_] = if archive {
+            &[Archive, Private]
+        } else {
+            &[Private]
+        };
         self.0
             .iter()
             .filter(|(name, _)| {
@@ -376,7 +392,7 @@ impl Tools {
                     && (archive || name != "history")
                     && (reads < QUICK_HISTORY_READS || !history_tool(name))
             })
-            .map(|(name, definition)| Self::chat_tool(name, definition, Some(Environment::Private)))
+            .map(|(name, definition)| Self::chat_tool(name, definition, choices))
             .collect()
     }
     pub fn new() -> Result<Self> {
@@ -445,6 +461,14 @@ impl Tools {
         tools
     }
     pub fn definitions(&self, home: bool, scheduled: bool, archive: bool) -> Vec<Value> {
+        use Environment::*;
+        let choices: &[_] = if scheduled {
+            &[Network]
+        } else if archive {
+            &[Archive, Private, Network]
+        } else {
+            &[Private, Network]
+        };
         std::iter::once(json!({"type":"web_search"}))
             .chain(
                 self.0
@@ -456,9 +480,7 @@ impl Tools {
                             && !(scheduled
                                 && matches!(name.as_str(), "search_history" | "history_context"))
                     })
-                    .map(|(name, tool)| {
-                        Self::chat_tool(name, tool, scheduled.then_some(Environment::Network))
-                    }),
+                    .map(|(name, tool)| Self::chat_tool(name, tool, choices)),
             )
             .collect()
     }

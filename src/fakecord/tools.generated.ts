@@ -1,6 +1,6 @@
 // Generated from rust/contract.rs. Run UPDATE_TOOLS=1 cargo test fakecord_contract.
 export type History = { start: string | null, end: string | null, query: string | null, author_id: string | null, before: string | null, after: string | null, };
-export type Environment = "private" | "network";
+export type Environment = "private" | "archive" | "network";
 export type MessageId = string;
 export type Aspect = "1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "9:16" | "16:9" | "21:9";
 export type MediaKind = "img" | "emoji" | "gif" | "gifemoji" | "video";

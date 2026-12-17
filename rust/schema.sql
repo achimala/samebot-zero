@@ -72,7 +72,7 @@ alter table samebot.jobs add column if not exists requester_guild text;
 alter table samebot.jobs add column if not exists run_id text references samebot.coding_runs(id);
 alter table samebot.jobs add column if not exists scheduled boolean not null default false;
 alter table samebot.jobs add column if not exists environment text
- check (environment is null or environment in ('private','network') and branch is null and run_id is null
+ check (environment is null or environment in ('private','archive','network') and branch is null and run_id is null
  and (environment='network' or (not scheduled and requester is not null and requester_guild is not null and channel=thread)));
 
 alter table samebot.chat add column if not exists images jsonb not null default '[]';
@@ -129,7 +129,7 @@ do $$ begin
   -- The only session without a submitted model turn is a private upload.
   alter table samebot.jobs drop constraint if exists job_state;
   alter table samebot.jobs add constraint job_start_private check (
-    status<>'starting' or session is null or (environment is not distinct from 'private' and session<>'')
+    status<>'starting' or session is null or (environment is not null and environment in ('private','archive') and session<>'')
   ) not valid;
   alter table samebot.jobs add constraint job_state check (
    status in ('queued','starting','running','publishing','blocked','done','failed','review','feedback','merged','superseded')
