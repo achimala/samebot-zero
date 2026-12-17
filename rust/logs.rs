@@ -25,6 +25,8 @@ macro_rules! messages {
 messages! {
     AccountSetupFailed = 40, "account setup failed";
     AnnounceDeployFailed = 40, "could not announce deployment";
+    ArchiveFailed = 40, "history scan failed";
+    ArchiveComplete = 30, "history scan complete";
     BackfillFailed = 40, "backfill failed";
     BuildSuccessful = 30, "==> Build successful";
     ChannelLookupFailed = 40, "channel lookup failed";

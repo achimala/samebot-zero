@@ -46,3 +46,56 @@ it("replaces edited text, forgets deleted quotes and cannot restore them from st
     await server.stop();
   }
 }, 30000);
+
+it("resumes a channel scan across a filtered page and reconciles missed edits and deletes without waking chat", async () => {
+  const server = new Fakecord({latency: {"messages.list": 120}});
+  await server.start();
+  await server.startDb();
+  const db = new Client({ connectionString: server.db!.url });
+  await db.connect();
+  const channel = server.discord.addChannel("history");
+  const alice = server.discord.user("alice");
+  const pages = Array.from({length: 245}, (_, i) => {
+    const message = server.discord.createMessage(channel.id, alice, {content: "entry " + i});
+    if (i >= 45 && i < 145) message.type = 6;
+    return message;
+  });
+  const launch = () => startBot(server, {brain: "scripted", env: {HISTORY_CHANNELS: channel.id}});
+  const cursor = async () => (await db.query("select scanned::int,excluded::int,completed is not null as done from samebot.history_sync where channel=$1",[channel.id])).rows[0];
+  const read = async () => (await db.query("select id,body from samebot.chat where channel=$1 and origin='history' order by id",[channel.id])).rows;
+  let child = launch();
+  try {
+    await server.gateway.ready;
+    await expect.poll(cursor, {timeout: 8000,interval: 30}).toMatchObject({scanned: 100,done: false});
+    await stopBot(child);
+    const checkpoint = await cursor();
+    expect(checkpoint.done).toBe(false);
+    const list = server.rest.handle.bind(server.rest);
+    let denied = true;
+    server.rest.handle = async (request, match) => {
+      if (denied && request.path.endsWith(channel.id + "/messages")) return {status: 403, body: { code: 50001 }};
+      return list(request, match);
+    };
+    child = launch();
+    await expect.poll(() => server.trace.events.some(e => e.msg === "history scan failed"),{timeout:5000}).toBe(true);
+    expect(await cursor()).toEqual(checkpoint);
+    denied = false;
+    await expect.poll(cursor, {timeout: 8000}).toMatchObject({scanned: 245, excluded: 100, done: true});
+    expect(await read()).toEqual(pages.filter(m => m.type === 0).map(({id,content}) => ({id, body:content})));
+    await stopBot(child);
+    pages[0]!.content = "revised while down";
+    pages[0]!.edited_timestamp = new Date().toISOString();
+    server.discord.deleteMessage(channel.id, pages[2]!.id);
+    child = launch();
+    await expect.poll(cursor, {timeout: 8000}).toMatchObject({scanned:244,done:true});
+    const rows = await read();
+    expect(rows[0]?.body).toBe("revised while down");
+    expect(rows.some(m => m.id === pages[2]!.id)).toBe(false);
+    expect(server.trace.events.some(e => e.kind === "brain.request")).toBe(false);
+    expect(server.unknownRoutes).toEqual([]);
+  } finally {
+    await stopBot(child);
+    await db.end();
+    await server.stop();
+  }
+},30000);

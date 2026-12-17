@@ -52,6 +52,13 @@ pub(crate) struct MessageRow<'a> {
 pub fn regular(v: &Message) -> bool {
     matches!(v.kind, 0 | 19 | 20 | 23)
 }
+pub(crate) fn retain(m: &Message, bot: &str) -> bool {
+    regular(m)
+        && (!m.author.bot
+            || m.author.id == bot
+                && !m.content.starts_with("**:")
+                && (!m.content.is_empty() || discord::image_attachment(m).is_some()))
+}
 fn age(seconds: f64) -> String {
     let n = seconds.round() as i64;
     match n {
@@ -282,14 +289,20 @@ impl Bot {
             "invalid deleted message id"
         );
         let mut tx = self.db.begin().await?;
+        Self::erase(&mut tx, ch, ids).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn erase(db: &mut sqlx::PgConnection, ch: &str, ids: &[String]) -> Result<()> {
         sqlx::query!("insert into samebot.chat as c (channel,id,author,body,origin)
             select distinct $1::text,id,'','','deleted' from unnest($2::text[]) as t(id)
             on conflict(id) do update set origin='deleted',author='',body='',original=null,author_id=null,
               edited=null,images='[]',reply_id=null,reply=''
             where c.channel=excluded.channel and c.origin<>'deleted'",ch,ids)
-            .execute(&mut *tx).await?;
-        Self::forget_previews(&mut tx, ch, ids).await?;
-        tx.commit().await?;
+            .execute(&mut *db).await?;
+        Self::forget_previews(db, ch, ids).await?;
+
         Ok(())
     }
 
@@ -479,12 +492,7 @@ impl Bot {
         let mut recent = history_messages(recent)?;
         let mut rows = Vec::new();
         for m in recent.iter_mut().rev() {
-            if !regular(m)
-                || m.author.bot
-                    && (m.author.id != self.discord.id
-                        || m.content.starts_with("**:")
-                        || (m.content.is_empty() && discord::image_attachment(m).is_none()))
-            {
+            if !retain(m, &self.discord.id) {
                 continue;
             }
             self.fill_reply(ch, m).await;

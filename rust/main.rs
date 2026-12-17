@@ -1,4 +1,5 @@
 mod accounts;
+mod archive;
 mod automation;
 mod chat;
 mod claude;
@@ -91,6 +92,7 @@ struct Bot {
     guild: String,
     emoji_guild: String,
     home: String,
+    archive: std::sync::Arc<Vec<String>>,
     test: bool,
 }
 
@@ -258,7 +260,7 @@ impl Bot {
                         announcer.announce_deploy().await;
                     });
                     tokio::spawn(self.clone().jobs());
-                    if !self.test || self.fake_now.is_some() {
+                    if !self.test || self.fake_now.is_some() || !self.archive.is_empty() {
                         tokio::spawn(self.clone().schedule());
                     }
                     let bot = self.clone();
@@ -325,7 +327,19 @@ async fn main() -> Result<()> {
     if test && env::var("CODING_ORIGIN").is_ok() {
         tokio::spawn(accounts::serve(db.clone(), true));
     }
+    let mut archive = Vec::new();
+    for ch in env_or("HISTORY_CHANNELS", "")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        history::id(ch)?;
+        archive.push(ch.to_owned());
+    }
+    archive.sort();
+    archive.dedup();
     let bot = Bot {
+        archive: archive.into(),
         origin: Origin::Chat,
         tools: contract::Tools::new()?.into(),
         fake_now: env::var("FAKECORD_NOW")

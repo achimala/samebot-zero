@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select before_id from samebot.history_sync where channel=$1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "before_id",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "640d78267343c38e99eab40899ba78327a19e8272e3988fda5db7ce15dbe485b"
+}

@@ -135,3 +135,16 @@ do $$ begin
   ) not valid;
  end if;
 end $$;
+
+-- Each walk visits a contiguous interval (before_id, newest_id] newest first.
+-- A null cursor with a completion time means the final empty page was verified.
+create table if not exists samebot.history_sync (
+ channel text primary key,
+ newest_id text, before_id text, started timestamptz not null default now(),
+ completed timestamptz, last_page timestamptz,
+ scanned bigint not null default 0, excluded bigint not null default 0,
+ check (completed is null or before_id is null),
+ check (before_id is null or newest_id is not null)
+);
+create index if not exists chat_snowflake on samebot.chat(channel,lpad(id,20,'0'))
+ where author_id is not null;

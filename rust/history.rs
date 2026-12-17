@@ -76,7 +76,7 @@ impl Guild {
     }
 }
 
-fn id(s: &str) -> Result<u64> {
+pub(crate) fn id(s: &str) -> Result<u64> {
     ensure!(
         tools::snowflake(s) && !s.starts_with('0'),
         "invalid snowflake"
@@ -122,7 +122,9 @@ impl Discord {
             .context("missing permissions")?;
         let info: Guild = self.get(&format!("/guilds/{guild}")).await?;
         ensure!(info.id == guild, "wrong guild");
-        for actor in [caller.user.0, &self.id] {
+        for actor in std::iter::once(self.id.as_str())
+            .chain((caller.user.0 != self.id).then_some(caller.user.0))
+        {
             let member = self
                 .get(&format!("/guilds/{guild}/members/{actor}"))
                 .await?;
