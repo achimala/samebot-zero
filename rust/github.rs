@@ -195,8 +195,19 @@ impl Bot {
                 .send()
                 .await?
                 .error_for_status()?;
-            // Only track our commit, even if the branch moved again during publication.
-            let mut pull = self.checked_pull(pr, id, sha).await?;
+            // GitHub can still show the parent in the PR immediately after a fast-forward.
+            // Only bridge that exact transition, confirmed by the live branch ref.
+            let mut pull: Pull = self.gh(&format!("pulls/{pr}"), Value::Null).await?;
+            if matches_review(&pull, id, parent) {
+                let head: Reference = self
+                    .gh(&format!("git/ref/heads/samebot/{id}"), Value::Null)
+                    .await?;
+                pull.head.sha = head.object.sha;
+            }
+            ensure!(
+                matches_review(&pull, id, sha),
+                "PR changed after updating the branch, review on GitHub"
+            );
             if let Err(err) = self
                 .gh_request(Method::PATCH, &format!("pulls/{pr}"))?
                 .json(&json!({"body":change.summary,"title":clip(&change.title,150)}))
