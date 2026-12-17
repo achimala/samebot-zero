@@ -52,6 +52,7 @@ it("resumes a channel scan across a filtered page and reconciles missed edits an
   await server.startDb();
   const db = new Client({ connectionString: server.db!.url });
   await db.connect();
+  const empty = server.discord.addChannel("empty");
   const channel = server.discord.addChannel("history", undefined, {
     type: 11,
     parent_id: server.discord.findChannel("general")!.id,
@@ -62,12 +63,12 @@ it("resumes a channel scan across a filtered page and reconciles missed edits an
     if (i >= 45 && i < 145) message.type = 6;
     return message;
   });
-  const launch = () => startBot(server, { brain: "scripted", env: { HISTORY_CHANNELS: channel.id } });
-  const cursor = async () =>
+  const launch = () => startBot(server, { brain: "scripted", env: { HISTORY_CHANNELS: empty.id + "," + channel.id } });
+  const cursor = async (id = channel.id) =>
     (
       await db.query(
         "select scanned::int,excluded::int,completed is not null as done from samebot.history_sync where channel=$1",
-        [channel.id],
+        [id],
       )
     ).rows[0];
   const read = async () =>
@@ -77,6 +78,7 @@ it("resumes a channel scan across a filtered page and reconciles missed edits an
   try {
     await server.gateway.ready;
     await expect.poll(cursor, { timeout: 8000, interval: 30 }).toMatchObject({ scanned: 100, done: false });
+    expect(await cursor(empty.id)).toEqual({ scanned: 0, excluded: 0, done: true });
     await stopBot(child);
     const checkpoint = await cursor();
     expect(checkpoint.done).toBe(false);

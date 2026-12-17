@@ -60,7 +60,7 @@ pub enum Tool {
     StaySilent {},
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema, sqlx::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema, sqlx::Type)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
@@ -345,17 +345,26 @@ pub fn research_tool(name: &str) -> bool {
 
 pub struct Tools(Vec<(String, Value)>);
 impl Tools {
+    // A wake has no delegated caller. A turn that saw private history cannot
+    // use a public session. Offer only the environment the worker will accept.
+    fn chat_tool(name: &str, definition: &Value, environment: Option<Environment>) -> Value {
+        let mut tool = definition.clone();
+        if let Some(env) = environment.filter(|_| name == "background_task") {
+            tool["parameters"]["properties"]["environment"]["enum"] = json!([env]);
+            tool["description"] = json!(match env {
+                Environment::Private =>
+                    "Delegate one complete private job for this message. It has code, independent model calls and no public network.",
+                Environment::Network =>
+                    "Delegate one public web task with code. No private data or Discord access is available on scheduled turns.",
+            });
+        }
+        tool
+    }
     pub fn research(&self, archive: bool) -> Vec<Value> {
-        self.0.iter()
+        self.0
+            .iter()
             .filter(|(name, _)| research_tool(name) && (archive || name != "history"))
-            .map(|(name, definition)| {
-                let mut tool = definition.clone();
-                if name == "background_task" {
-                    tool["parameters"]["properties"]["environment"]["enum"] = json!(["private"]);
-                    tool["description"] = json!("Delegate one complete private job for this message. It has code, independent model calls and no public network.");
-                }
-                tool
-            })
+            .map(|(name, definition)| Self::chat_tool(name, definition, Some(Environment::Private)))
             .collect()
     }
     pub fn new() -> Result<Self> {
@@ -435,7 +444,9 @@ impl Tools {
                             && !(scheduled
                                 && matches!(name.as_str(), "search_history" | "history_context"))
                     })
-                    .map(|(_, tool)| tool.clone()),
+                    .map(|(name, tool)| {
+                        Self::chat_tool(name, tool, scheduled.then_some(Environment::Network))
+                    }),
             )
             .collect()
     }

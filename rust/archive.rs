@@ -242,6 +242,7 @@ impl Transcript {
             Some(id) => max.min(history::id(id)?),
             None => max,
         };
+        ensure!(min <= max, "invalid history range");
         if let Some(id) = &filters.author_id {
             history::id(id)?;
         }

@@ -59,6 +59,10 @@ impl Bot {
             }
         };
         tokio::time::timeout(Duration::from_secs(100), connect).await??;
+        // Each transfer holds an open read transaction and compressed file
+        // buffers across network waits. Leave the pool available to the lease,
+        // incoming chat and other jobs. Only the export stage needs this lock.
+        let transfer = self.snapshot_transfer.lock().await;
         let mut dataset = self.transcript(caller).await?;
         // Keep the question, acknowledgement and later live traffic out of the sample.
         let mut before = Some(row.id.clone());
@@ -108,9 +112,10 @@ impl Bot {
         }
         let coverage = dataset.coverage.clone();
         drop(dataset);
+        drop(transfer);
         self.discord.authorize_history(caller).await?;
         let text = format!(
-            "{}\n\nPrivate channel snapshot in /workspace/history.gz.part* ({} parts). Concatenate in filename order, then gzip-decompress as JSONL, newest first. {} messages. Use Python for exact computations. Cite https://discord.com/channels/{}/{}/MESSAGE_ID. Coverage metadata {}. A null completed timestamp means a partial scan. Exclusions include nonconversation events, other bots, temporary previews and protected credentials. Describe the scope accurately.",
+            "{}\n\nPrivate channel snapshot in /workspace/history.gz.part* ({} parts). Concatenate in filename order, then gzip-decompress as JSONL, newest first. {} messages before this request. Use Python for exact computations. Cite https://discord.com/channels/{}/{}/MESSAGE_ID. Coverage metadata {}. A null completed timestamp means a partial scan. Counts describe the current Discord walk, which can overlap previously synced data. Later live events may have gaps. Exclusions include nonconversation events, other bots, temporary previews and protected credentials. Empty text can mean a media-only post. Describe the scope accurately.",
             row.task, parts, count, caller.guild, caller.channel.0, coverage
         );
         let event = json!({"type":"agent.session.input.message","input":[{

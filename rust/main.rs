@@ -93,6 +93,7 @@ struct Bot {
     emoji_guild: String,
     home: String,
     archive: std::sync::Arc<Vec<String>>,
+    snapshot_transfer: std::sync::Arc<tokio::sync::Mutex<()>>,
     test: bool,
 }
 
@@ -343,6 +344,7 @@ async fn main() -> Result<()> {
     archive.dedup();
     let bot = Bot {
         archive: archive.into(),
+        snapshot_transfer: Default::default(),
         origin: Origin::Chat,
         tools: contract::Tools::new()?.into(),
         fake_now: env::var("FAKECORD_NOW")
