@@ -5,7 +5,7 @@ import { Fakecord } from "./server";
 
 /** Exercise the built Rust binary through the wire protocols it uses on Render. */
 describe.sequential("Rust worker", () => {
-  const server = new Fakecord();
+  const server = new Fakecord({ github: { lagPullHead: true } });
   const launch = () => startBot(server, { brain: "scripted" });
   let child: ReturnType<typeof startBot>;
   const until = (predicate: () => boolean) => expect.poll(predicate, { timeout: 15000, interval: 100 }).toBe(true);

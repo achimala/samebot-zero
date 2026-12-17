@@ -4,9 +4,9 @@ use reqwest::Method;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Reply {
-    content: String,
-    attachments: Vec<String>,
+pub struct Reply {
+    pub content: String,
+    pub attachments: Vec<String>,
 }
 
 impl Bot {
@@ -113,29 +113,44 @@ impl Bot {
     pub async fn say(&self, id: &str, ch: &str, text: &str) -> Result<()> {
         self.deliver(id, ch, text, &[]).await
     }
-    async fn deliver(&self, id: &str, ch: &str, text: &str, mut paths: &[String]) -> Result<()> {
+    async fn deliver(&self, id: &str, ch: &str, text: &str, paths: &[String]) -> Result<()> {
+        self.deliver_with(
+            id,
+            ch,
+            text,
+            (!paths.is_empty()).then(|| self.attachments(ch, paths)),
+        )
+        .await
+    }
+    pub async fn deliver_with(
+        &self,
+        id: &str,
+        ch: &str,
+        text: &str,
+        mut files: Option<impl Future<Output = Result<Vec<discord::File>>>>,
+    ) -> Result<()> {
         let mut rest = text.trim();
         let mut index = 0;
-        while !rest.is_empty() || !paths.is_empty() {
+        while !rest.is_empty() || files.is_some() {
             let chunk = discord::chunk_message(rest);
             let nonce = nonce(&format!("{id}-{index}"));
+            let pending = files.take();
             let send = async {
                 let payload = json!({
                     "content": chunk, "allowed_mentions": {"parse": []},
                     "nonce": nonce, "enforce_nonce": true
                 });
                 let path = format!("/channels/{ch}/messages");
-                if paths.is_empty() {
-                    self.discord.api(Method::POST, &path, payload).await
-                } else {
-                    let files = self.attachments(ch, paths).await?;
+                if let Some(pending) = pending {
+                    let files = pending.await?;
                     self.discord
                         .multipart(Method::POST, path, payload, files, "")
                         .await
+                } else {
+                    self.discord.api(Method::POST, &path, payload).await
                 }
             };
             let post = self.once(&format!("reply-{nonce}"), send).await?;
-            paths = &[];
             self.record_message(ch, &serde_json::from_value(post)?)
                 .await?;
             rest = rest[chunk.len()..].trim_start();
@@ -264,7 +279,7 @@ impl Bot {
                     | Tool::React { .. }
                     | Tool::Remember { .. }
                     | Tool::FileIssue { .. }
-                    | Tool::Research { .. }
+                    | Tool::BackgroundTask { .. }
                     | Tool::CodingAccount {}
                     | Tool::Schedule { .. }
                     | Tool::Scrapbook { .. } => self.once(&format!("{id}-{call_id}"), action).await,

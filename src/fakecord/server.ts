@@ -11,6 +11,8 @@ import { snowflake } from "./snowflake";
 import { Trace } from "./trace";
 
 export interface FakecordOptions {
+  /** Override a hosted session response, falling through to fixtures on undefined. */
+  agent?: (path: string, body: unknown) => unknown;
   oauthUser?: string;
   port?: number;
   host?: string;
@@ -498,9 +500,11 @@ export class Fakecord {
         else json(response, 200, { status: "completed", steps: [{ type: "model_output", content: [{ type, data }] }] });
       } else if (path.startsWith("/v1/agents/sessions")) {
         this.trace.record("agent", { path });
+        const scripted = this.options.agent?.(path, body.length ? JSON.parse(body.toString()) : null);
+        if (scripted !== undefined) return json(response, 200, scripted);
         if (path.endsWith("/sessions")) {
           const { metadata, environment } = JSON.parse(body.toString());
-          json(response, 200, { id: (environment.files ? "code_" : "research_") + metadata.samebot_job });
+          json(response, 200, { id: (environment.files ? "code_" : "background_") + metadata.samebot_job });
         } else if (path.endsWith("/artifacts")) {
           const outputs = ["after.mp4", "before.html", "change.json", "before.mp4"];
           if (this.options.diagram) outputs.unshift("diagram.png");
@@ -512,7 +516,7 @@ export class Fakecord {
         } else if (path.endsWith("/items")) {
           json(response, 200, {
             data: [
-              { role: "assistant", type: "message", content: [{ type: "output_text", text: "research finished" }] },
+              { role: "assistant", type: "message", content: [{ type: "output_text", text: "task finished" }] },
             ],
           });
         } else if (path.endsWith("/change.json/content")) {

@@ -69,6 +69,8 @@ create index if not exists coding_spend on samebot.coding_runs(actor,approved);
 alter table samebot.jobs add column if not exists review_message text;
 alter table samebot.jobs add column if not exists deployed_message text;
 alter table samebot.jobs add column if not exists requester text;
+-- Empty guild denotes a DM. NULL means the job has no delegated Discord access.
+alter table samebot.jobs add column if not exists requester_guild text;
 alter table samebot.jobs add column if not exists run_id text references samebot.coding_runs(id);
 
 alter table samebot.chat add column if not exists images jsonb not null default '[]';

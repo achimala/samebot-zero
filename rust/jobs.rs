@@ -1,6 +1,14 @@
+mod background;
 use super::*;
+use background::PendingCall;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use contract::{Caller, ChannelId, UserId};
 use reqwest::Method;
+
+pub enum Task<'a> {
+    Fix { channel: &'a str, thread: &'a str },
+    Background(Caller<'a>),
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum JobState {
@@ -29,9 +37,11 @@ struct JobRow {
     sha: Option<String>,
     session: Option<String>,
     scheduled: bool,
+    requester: Option<String>,
+    requester_guild: Option<String>,
 }
 enum Work<'a> {
-    Research,
+    Background,
     Fix {
         run: Option<&'a str>,
         revision: Option<(i32, &'a str)>,
@@ -42,6 +52,22 @@ enum Work<'a> {
     },
 }
 impl JobRow {
+    fn caller(&self) -> Option<Caller<'_>> {
+        if self.scheduled
+            || self.branch.is_some()
+            || self.run_id.is_some()
+            || self.pr.is_some()
+            || self.thread != self.channel
+        {
+            return None;
+        }
+        Some(Caller {
+            channel: ChannelId(&self.channel),
+            user: UserId(self.requester.as_deref()?),
+            guild: self.requester_guild.as_deref()?,
+        })
+    }
+
     fn work(&self) -> Result<Work<'_>> {
         let run = self.run_id.as_deref();
         let sha = self.sha.as_deref();
@@ -53,7 +79,7 @@ impl JobRow {
                 };
                 Ok(Work::Fix { run, revision })
             }
-            (JobState::Queued, None) if run.is_none() && self.pr.is_none() => Ok(Work::Research),
+            (JobState::Queued, None) if run.is_none() && self.pr.is_none() => Ok(Work::Background),
             (JobState::Running, Some(session)) if !session.is_empty() => {
                 ensure!(
                     self.branch.is_some() == sha.is_some() && (run.is_none() || sha.is_some()),
@@ -77,6 +103,8 @@ pub struct Artifact {
 #[derive(Deserialize)]
 struct Session {
     status: AgentState,
+    #[serde(default)]
+    required_actions: Vec<PendingCall>,
     usage: Value,
     spend_control: Option<Spend>,
 }
@@ -84,13 +112,14 @@ struct Session {
 #[serde(rename_all = "snake_case")]
 enum AgentState {
     InProgress,
+    RequiresAction,
     Idle,
     #[serde(other)]
     Stopped,
 }
 #[derive(Deserialize)]
 struct Spend {
-    consumed: f64,
+    consumed: Option<f64>,
 }
 
 // Only retry transient reads. Bad credentials and malformed responses require intervention.
@@ -223,7 +252,15 @@ impl Bot {
             }
         };
         let target = thread.as_deref().unwrap_or(ch);
-        self.enqueue(id, ch, Some(target), &request).await?;
+        self.enqueue(
+            id,
+            Task::Fix {
+                channel: ch,
+                thread: target,
+            },
+            &request,
+        )
+        .await?;
         Ok(json!({"status":"queued","thread":target}))
     }
 
@@ -244,22 +281,27 @@ impl Bot {
         self.discord.api(Method::POST, &path, body).await
     }
 
-    pub async fn enqueue(
-        &self,
-        id: &str,
-        ch: &str,
-        fix_thread: Option<&str>,
-        task: &str,
-    ) -> Result<()> {
+    pub async fn enqueue(&self, id: &str, kind: Task<'_>, task: &str) -> Result<()> {
+        let (ch, thread, branch, requester, guild) = match kind {
+            Task::Fix { channel, thread } => (channel, thread, Some("main"), None, None),
+            Task::Background(caller) if self.origin == Origin::Chat => (
+                caller.channel.0,
+                caller.channel.0,
+                None,
+                Some(caller.user.0),
+                Some(caller.guild),
+            ),
+            Task::Background(caller) => (caller.channel.0, caller.channel.0, None, None, None),
+        };
         let inserted = sqlx::query!(
-            "insert into samebot.jobs(id,channel,thread,task,status,branch,scheduled)
-            values($1,$2,$3,$4,'queued',$5,$6) on conflict do nothing",
+            "insert into samebot.jobs(id,channel,thread,task,status,branch,scheduled,requester,requester_guild)
+            values($1,$2,$3,$4,'queued',$5,$6,$7,$8) on conflict do nothing",
             id,
             ch,
-            fix_thread.unwrap_or(ch),
+            thread,
             clip(task, 8000),
-            fix_thread.map(|_| "main"),
-            self.origin == Origin::Scheduled
+            branch,
+            self.origin == Origin::Scheduled, requester, guild
         )
         .execute(&self.db)
         .await?;
@@ -380,6 +422,45 @@ impl Bot {
         .await?;
         Ok(())
     }
+    async fn final_text(&self, session: &str) -> Result<String> {
+        // Agents session history includes function calls with object arguments.
+        // Only decode messages here, independently of the Responses wire format.
+        #[derive(Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum SessionItem {
+            Message {
+                role: String,
+                phase: Option<String>,
+                content: Vec<Part>,
+            },
+            #[serde(other)]
+            Other,
+        }
+        #[derive(Deserialize)]
+        struct Part {
+            text: Option<String>,
+        }
+        let items: Page<SessionItem> = self.agent_get(&format!("/{session}/items")).await?;
+        items
+            .data
+            .into_iter()
+            .find_map(|item| match item {
+                SessionItem::Message {
+                    role,
+                    phase,
+                    content,
+                } if role == "assistant" && phase.as_deref() != Some("commentary") => Some(
+                    content
+                        .into_iter()
+                        .filter_map(|p| p.text)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                _ => None,
+            })
+            .filter(|text| !text.trim().is_empty())
+            .context("no final result")
+    }
     async fn finish_job(
         &self,
         row: &JobRow,
@@ -416,44 +497,20 @@ impl Bot {
             tokio::time::sleep(Duration::from_millis(if self.test { 10 } else { 2000 })).await;
             files = list().await?;
         }
-        let listed = &files.data;
+        if !code {
+            return self.finish_background(row, session, &files.data).await;
+        }
         let mut evidence = std::collections::HashMap::new();
         let mut change = None;
-        let items = if code {
-            listed.as_slice()
-        } else {
-            &listed[..listed.len().min(8)]
-        };
-        for item in items {
-            let path = item.path.as_str();
-            let name = if code {
-                let Some(name) = path.strip_prefix("/workspace/outputs/") else {
-                    continue;
-                };
-                if !OUTPUTS.contains(&name) && name != "diagram.png" {
-                    continue;
-                }
-                name
-            } else {
-                path.rsplit('/').next().unwrap_or("")
+        for item in &files.data {
+            let Some(name) = item.path.strip_prefix("/workspace/outputs/") else {
+                continue;
             };
-            let request = match claude {
-                Some(c) => c.download(&item.id),
-                None => self.agents(
-                    Method::GET,
-                    &format!("/{session}/artifacts/{}/content", item.id),
-                )?,
-            };
-            let mut response = request.send().await?.error_for_status()?;
-            let mut data = Vec::new();
-            while let Some(chunk) = response.chunk().await? {
-                ensure!(data.len() + chunk.len() <= 8_000_000, "artifact too large");
-                data.extend_from_slice(&chunk);
+            if !OUTPUTS.contains(&name) && name != "diagram.png" {
+                continue;
             }
-            let bytes = data;
-            if !code {
-                self.discord.file(ch, name, bytes.to_vec(), "").await?;
-            } else if name == "change.json" {
+            let bytes = self.artifact(session, item, claude).await?;
+            if name == "change.json" {
                 change = Some(serde_json::from_slice::<github::Change>(&bytes)?);
             } else {
                 if name == "diagram.png" {
@@ -507,24 +564,32 @@ impl Bot {
             let pull = self.publish(id, sha, row.pr, &change).await?;
             self.track_pull(id, ch, &pull).await?;
         } else {
-            let items: Page<model::Item> = self.agent_get(&format!("/{session}/items")).await?;
-            let last = items
-                .data
-                .iter()
-                .find(|v| v.final_message())
-                .context("no final result")?;
-            self.say(&format!("j{id}"), ch, &last.text()).await?;
-            self.set_job(
-                id,
-                if code {
-                    JobState::Blocked
-                } else {
-                    JobState::Done
-                },
-            )
-            .await?;
+            self.say(&format!("j{id}"), ch, &self.final_text(session).await?)
+                .await?;
+            self.set_job(id, JobState::Blocked).await?;
         }
         Ok(())
+    }
+    async fn artifact(
+        &self,
+        session: &str,
+        item: &Artifact,
+        claude: Option<&claude::Client>,
+    ) -> Result<Vec<u8>> {
+        let request = match claude {
+            Some(c) => c.download(&item.id),
+            None => self.agents(
+                Method::GET,
+                &format!("/{session}/artifacts/{}/content", item.id),
+            )?,
+        };
+        let mut response = request.send().await?.error_for_status()?;
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            ensure!(data.len() + chunk.len() <= 8_000_000, "artifact too large");
+            data.extend_from_slice(&chunk);
+        }
+        Ok(data)
     }
     async fn set_job(&self, id: &str, state: JobState) -> Result<()> {
         sqlx::query!(
@@ -539,10 +604,10 @@ impl Bot {
     async fn advance(&self, row: &JobRow) -> Result<()> {
         let id: &str = &row.id;
         match row.work()? {
-            Work::Research => {
+            Work::Background => {
                 self.set_job(id, JobState::Starting).await?;
-                let env = json!({"type":"openai_hosted","network":{"access":"disabled"},"container_size":"small"});
-                let agent = json!({"model":"gpt-6.3-astra","tools":[{"type":"web_search"}],"instructions":"Research the question. Return a concise answer with citations. Write requested files to /workspace/outputs."});
+                let env = json!({"type":"openai_hosted","network":{"access":"enabled"},"container_size":"small"});
+                let agent = json!({"model":"gpt-6.3-astra","multi_agent":{"enabled":false},"tools":self.tools.background(row.caller().is_some()),"instructions":include_str!("background.md")});
                 self.start_agent(row, None, env, agent, 200).await
             }
             Work::Fix { run, revision } => {
@@ -597,10 +662,19 @@ impl Bot {
                 else {
                     return Ok(());
                 };
+                if info.status == AgentState::RequiresAction {
+                    ensure!(row.branch.is_none(), "unexpected coding session action");
+                    poll_result(self.answer_calls(row, session, info.required_actions).await)?;
+                    return Ok(());
+                }
                 if info.status == AgentState::InProgress {
                     return Ok(());
                 }
-                let cost = info.spend_control.context("missing agent spend")?.consumed / 100.;
+                let cost = info
+                    .spend_control
+                    .and_then(|spend| spend.consumed)
+                    .context("missing agent spend")?
+                    / 100.;
                 sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,'agents',$3,$4,$5) on conflict do nothing",session,&row.channel,&info.usage,cost,row.scheduled).execute(&self.db).await?;
                 ensure!(info.status == AgentState::Idle, "job stopped");
                 self.set_job(id, JobState::Publishing).await?;
@@ -610,7 +684,7 @@ impl Bot {
     }
     pub async fn jobs(self) {
         loop {
-            match sqlx::query_as!(JobRow,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled from samebot.jobs
+            match sqlx::query_as!(JobRow,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled,requester,requester_guild from samebot.jobs
                 where status in ('queued','starting','running','publishing') order by created"#).fetch_all(&self.db).await {
                 Ok(rows) => {
                     for row in rows {

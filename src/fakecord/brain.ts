@@ -8,7 +8,7 @@ import type { Trace } from "./trace";
 type Step =
   | { file: string | string[]; caption?: string; privateFiles?: string[] }
   | { delay: number }
-  | { say: string }
+  | { say: string; attachments?: string[] }
   | Tool
   // Scripted history calls are checked against the worker's strict schema below.
   | {
@@ -128,7 +128,7 @@ export class ScriptedBrain {
           const content = ("say" in step ? step.say : (step.caption ?? ""))
             .replaceAll("$result", typeof last?.output === "string" ? last.output : "")
             .replaceAll("$trigger", trigger.id);
-          const attachments: string[] = [];
+          const attachments: string[] = "say" in step ? (step.attachments ?? []) : [];
           if ("file" in step) {
             const container_id = "cntr_" + id;
             attachments.push(...[step.file].flat().map((name) => "/mnt/data/" + name));

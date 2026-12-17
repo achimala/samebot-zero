@@ -17,6 +17,8 @@ export interface FakePull {
 
 export interface FakeGitHubOptions {
   pulls?: FakePull[];
+  /** Return the parent on the first PR read after a branch update. */
+  lagPullHead?: boolean;
   /** Files on the recordings branch: repo path (pr-<n>/...) → local file (relative to the scenario). */
   recordings?: Record<string, string>;
 }
@@ -53,10 +55,11 @@ export class FakeGitHub {
   private readonly commits = new Map<string, Commit>();
   private readonly refs = new Map<string, string>();
   private counter = 0;
+  private readonly staleHeads = new Map<number, string>();
   private readonly recordings: Record<string, string>;
 
   constructor(
-    options: FakeGitHubOptions,
+    private readonly options: FakeGitHubOptions,
     private readonly trace: Trace,
   ) {
     this.recordings = options.recordings ?? {};
@@ -115,7 +118,10 @@ export class FakeGitHub {
     if (method === "GET" && route === "/issues/42") return { status: 200, body: { title: "bug", body: "fix please" } };
     if (method === "GET" && (match = route.match(/^\/pulls\/(\d+)$/))) {
       const pull = this.pulls.get(Number(match[1]));
-      return pull ? { status: 200, body: this.publicPull(pull) } : notFound();
+      if (!pull) return notFound();
+      const headSha = this.staleHeads.get(pull.number) ?? pull.headSha;
+      this.staleHeads.delete(pull.number);
+      return { status: 200, body: this.publicPull({ ...pull, headSha }) };
     }
     if (method === "POST" && route === "/pulls") {
       const head = String(input.head);
@@ -225,6 +231,7 @@ export class FakeGitHub {
         return { status: 422, body: { message: "Not a fast-forward" } };
       }
       this.refs.set(branch, sha);
+      if (this.options.lagPullHead) this.staleHeads.set(pull.number, pull.headSha);
       pull.headSha = sha;
       pull.checks = "none";
       this.trace.record("github.pull", { action: "updated", pr: pull.number, sha });
