@@ -8,7 +8,7 @@ import { Fakecord } from "../src/fakecord/server";
 const id = (s: string | undefined): s is string => !!s && /^[1-9][0-9]{0,19}$/.test(s);
 
 // With no credential, any call reaching the transport fails before network I/O.
-function adapter(channel: string, guild: string, bot: string, token?: string) {
+function adapter(channel: string, guild: string, bot: string, token?: string, signal = new AbortController().signal) {
   const base = "/channels/" + channel;
   const g = "/guilds/" + guild;
   let requests = 0;
@@ -56,8 +56,9 @@ function adapter(channel: string, guild: string, bot: string, token?: string) {
     // Match the production walk's pace and leave capacity for the live bot.
     // Discord can change its buckets. Honor its actual reset and retry times.
     for (let attempt = 0; ; attempt++) {
-      if (list) await delay(1000);
-      while (Date.now() < waitUntil) await delay(waitUntil - Date.now());
+      signal.throwIfAborted();
+      if (list) await delay(1000, undefined, { signal });
+      while (Date.now() < waitUntil) await delay(waitUntil - Date.now(), undefined, { signal });
       if (stopped) throw Error("Discord trial stopped");
       requests++;
       if (!token) throw Error("Unexpected upstream read during isolation check");
@@ -65,7 +66,7 @@ function adapter(channel: string, guild: string, bot: string, token?: string) {
       const res = await fetch(url, {
         method: "GET",
         redirect: "error",
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
         headers: { Authorization: "Bot " + token },
       }).catch(() => null);
       if (!res || res.status >= 500) {
@@ -209,12 +210,12 @@ export async function checkIsolation() {
   }
 }
 
-export async function discordTrial(maxRows: number) {
+export async function discordTrial(maxRows: number, signal: AbortSignal) {
   const { DISCORD_TOKEN: token, MAIN_CHANNEL_ID: channel, MAIN_GUILD_ID: guild, DISCORD_APP_ID: bot } = process.env;
   if (!token || !id(channel) || !id(guild) || !id(bot)) throw Error("Missing main channel Discord configuration");
   const trialToken = randomBytes(32).toString("hex");
 
-  const { read, bind } = adapter(channel, guild, bot, token);
+  const { read, bind } = adapter(channel, guild, bot, token, signal);
   const g = "/guilds/" + guild;
   const base = "/channels/" + channel;
   // Resolve the configured owner's hash against the guild owner or recent authors.

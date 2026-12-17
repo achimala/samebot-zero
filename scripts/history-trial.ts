@@ -66,9 +66,13 @@ if (
   throw Error(
     "Interrupt a synthetic run with tracing enabled. Use running or upload for arithmetic or chart questions.",
   );
+// A terminal interrupt must unwind the trial's finally blocks. Docker --rm
+// alone leaves a running detached database if the parent exits abruptly.
+const stop = new AbortController();
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stop.abort());
 if (values.discord || values.isolated) console.log(await checkIsolation());
 const live = values.discord
-  ? await discordTrial(count).catch(() => {
+  ? await discordTrial(count, stop.signal).catch(() => {
       throw Error("Live Discord preflight failed. Check the scoped credentials, requester and Discord access.");
     })
   : undefined;
@@ -81,9 +85,11 @@ function status(data: object) {
 }
 async function until(check: () => Promise<boolean>, ms: number) {
   const deadline = Date.now() + ms;
-  while (!(await check())) {
+  for (;;) {
+    stop.signal.throwIfAborted();
+    if (await check()) return;
     if (Date.now() > deadline) throw Error("Trial timed out");
-    await delay(300);
+    await delay(300, undefined, { signal: stop.signal });
   }
 }
 
@@ -765,6 +771,7 @@ async function trial() {
     if (scenario === "quick" || scenario === "native") return await quickLookup(db);
     if (scenario === "race") return await budgetRace(db);
     for (const repeat of live && values.repeat ? [false, true] : [!!values.repeat]) {
+      stop.signal.throwIfAborted();
       let pause = point ? await interrupt(db, server, point) : undefined;
       const askTime = Date.now();
       const question = server.say("general", "anshu", "@samebot " + prompt(repeat));
@@ -862,9 +869,13 @@ async function trial() {
 try {
   await trial();
 } catch (e) {
-  if (!live) throw e;
-  console.error("Private trial stopped. Check the last completed gate.", live.counts());
-  process.exitCode = 1;
+  if (stop.signal.aborted) {
+    console.error("Stopping the local history trial. Check any active hosted session.");
+    process.exitCode = 130;
+  } else if (live) {
+    console.error("Private trial stopped. Check the last completed gate.", live.counts());
+    process.exitCode = 1;
+  } else throw e;
 } finally {
   await server.stop();
 }

@@ -138,7 +138,7 @@ After the bounded run, `pnpm history:trial --discord --models --case combined --
 
 Use whole pages of 100. A preflight freezes the upper message ID for both walks. At the requested limit the adapter interrupts the scan so a partial collection stays partial. A second walk compares every retained ID, timestamp, author, text, edit and reference. Changes between reads fail the comparison. A large run can take close to an hour. Run one at a time because it shares Discord quotas with the real bot. Stop on sustained contention. For live `--repeat`, both questions use the same database and budget. Local trial messages are removed between them. The log contains only aggregates. Check [the verification record](history-verification.md) for interpretation.
 
-Normal exit stops the worker and container. After a forced machine or process stop, check that the trial container has exited. Review any interrupted hosted session in the test project and confirm expiration or deletion before rerunning.
+Normal exit and a terminal interrupt stop the worker and database container. A forced kill or machine failure can bypass cleanup. Check that the trial container has exited. Review any interrupted hosted session in the test project and confirm expiration or deletion before rerunning.
 
 To exercise the release build through Render’s entry point, run `pnpm build`, then use this local launch adapter. The same Fakecord environment allowlist applies. Keep the ordinary debug binary for fault injection so a forced process kill targets Rust directly.
 
