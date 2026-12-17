@@ -152,7 +152,7 @@ do $$ begin
  end if;
 end $$;
 
--- Each walk visits a contiguous interval (before_id, newest_id] newest first.
+-- Each walk visits a contiguous interval [before_id, newest_id] newest first.
 -- A null cursor with a completion time means the final empty page was verified.
 create table if not exists samebot.history_sync (
  channel text primary key,

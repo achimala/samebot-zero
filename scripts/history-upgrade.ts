@@ -81,8 +81,26 @@ try {
   console.log("Upgrade preserved legacy rows and restored reply IDs. Deletion cleared the quoted text.");
   await stopBot(child);
 
+  const launchArchive = () => startBot(server, { brain: "scripted", env: { HISTORY_CHANNELS: channel } });
+  // Hold the real transaction after the first checkpoint write, before
+  // commit. Neither its data nor its cursor may survive a worker stop.
+  await db.query(`select pg_advisory_lock(41289);
+    create function hold_first_page() returns trigger language plpgsql as $$
+      begin perform pg_advisory_xact_lock(41289); return new; end $$;
+    create trigger first_page after insert on samebot.history_sync
+    for each row execute function hold_first_page()`);
+  child = launchArchive();
+  await until(async () =>
+    !!(await db.query("select 1 from pg_locks where locktype='advisory' and objid=41289 and not granted")).rowCount,
+  );
+  await stopBot(child);
+  await db.query("select pg_advisory_unlock(41289)");
+  await db.query("drop trigger first_page on samebot.history_sync");
+  assert.equal((await db.query("select 1 from samebot.chat where origin='history'")).rowCount, 0);
+  assert.equal((await db.query("select 1 from samebot.history_sync")).rowCount, 0);
+  console.log("Stopping before the first page commit rolled back both rows and checkpoint.");
   last = server.gateway.identifiedAt;
-  child = startBot(server, { brain: "scripted", env: { HISTORY_CHANNELS: channel } });
+  child = launchArchive();
   await until(async () => last !== server.gateway.identifiedAt);
   await until(
     async () => !!(await db.query("select 1 from samebot.history_sync where completed is not null")).rowCount,
@@ -97,6 +115,9 @@ try {
   assert.equal((await inspect(stale.id)).origin, "deleted");
   assert.equal((await inspect(reply.id)).reply, "");
   assert.equal((await inspect(first.id)).origin, "deleted");
+  const expected = server.discord.channelMessages(channel).map((message) => message.id).sort();
+  const actual = (await db.query("select id from samebot.chat where channel=$1 and origin<>'deleted'", [channel])).rows;
+  assert.deepEqual(actual.map((row) => row.id).sort(), expected);
   assert.equal((await db.query("select count(*) as n from samebot.usage")).rows[0].n, "0");
   console.log("Backfill preserved ordering, found a missed deletion and restored author IDs without model calls.");
   const checkpoint = (await db.query("select completed::text,scanned from samebot.history_sync")).rows;

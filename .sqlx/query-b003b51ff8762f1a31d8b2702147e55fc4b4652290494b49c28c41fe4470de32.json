@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "update samebot.history_sync set newest_id=$2,scanned=scanned+$3,\n                  excluded=excluded+$4,last_page=now() where channel=$1 and newest_id=$5 and before_id=$6 returning channel",
+  "query": "update samebot.history_sync set newest_id=coalesce($2,newest_id),\n                 scanned=coalesce($3,scanned),excluded=coalesce($4,excluded),last_page=now()\n                 where channel=$1 and before_id=$5 returning channel",
   "describe": {
     "columns": [
       {
@@ -15,7 +15,6 @@
         "Text",
         "Int8",
         "Int8",
-        "Text",
         "Text"
       ]
     },
@@ -23,5 +22,5 @@
       false
     ]
   },
-  "hash": "c42cfc30663b5b7d38b0aac4ebfd0263838dc8db1ec56428bc1484f4d96351cd"
+  "hash": "b003b51ff8762f1a31d8b2702147e55fc4b4652290494b49c28c41fe4470de32"
 }

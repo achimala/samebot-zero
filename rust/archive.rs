@@ -3,18 +3,24 @@
 use super::*;
 use contract::{Caller, ChannelId, UserId};
 
-// A restart first bridges the gap above an unfinished walk. The durable upper
-// bound cannot move until this walk actually overlaps the committed interval.
-// A second interruption may reread newer pages but cannot skip any.
+// After a restart, alternate between the saved tail and a fresh walk from
+// the top. Even frequent reconnects advance the durable cursor. Recheck the
+// entire old prefix: a gap can hide edits and deletions as well as new posts.
 pub enum Walk {
     Start,
-    CatchUp {
-        before: String,
-        newest: String,
-        scanned: i64,
-        excluded: i64,
-    },
     Older,
+    Resume { cursor: String, prefix: Prefix },
+    Recheck(Prefix),
+    Finish(Prefix),
+}
+
+#[derive(Clone)]
+pub struct Prefix {
+    through: String,
+    before: String,
+    newest: String,
+    scanned: i64,
+    excluded: i64,
 }
 impl Bot {
     pub(crate) async fn archive_page(&self, ch: &str, walk: &Walk) -> Result<Option<Walk>> {
@@ -26,22 +32,18 @@ impl Bot {
         .await?;
         let checkpoint = saved.as_ref().and_then(|r| r.before_id.as_deref());
         let upper = saved.as_ref().and_then(|r| r.newest_id.as_deref());
-        // The last commit may have succeeded even if its receipt was lost.
-        if let Walk::CatchUp { newest, .. } = walk
-            && upper == Some(newest.as_str())
-        {
-            return Ok(Some(Walk::Older));
-        }
-        let stop = if checkpoint.is_some() && !matches!(walk, Walk::Older) {
-            Some(history::id(upper.context("missing walk boundary")?)?)
-        } else {
-            None
+        let (cursor, through) = match walk {
+            Walk::Start => (None, checkpoint),
+            Walk::Recheck(p) | Walk::Finish(p) => {
+                (Some(p.before.as_str()), Some(p.through.as_str()))
+            }
+            // The tail commit may have succeeded even if its receipt was lost.
+            Walk::Resume { cursor, .. } if checkpoint != Some(cursor) => {
+                return Ok(Some(Walk::Start));
+            }
+            Walk::Older | Walk::Resume { .. } => (checkpoint, None),
         };
-        let cursor = match walk {
-            Walk::CatchUp { before, .. } => Some(before.as_str()),
-            Walk::Start => None,
-            Walk::Older => checkpoint,
-        };
+        let stop = through.map(history::id).transpose()?;
         let caller = Caller {
             channel: ChannelId(ch),
             user: UserId(&self.discord.id),
@@ -77,7 +79,7 @@ impl Bot {
                     && (m.guild_id.is_empty() || m.guild_id == self.guild),
                 "unexpected archive page"
             );
-            if stop.is_some_and(|bound| key <= bound) {
+            if stop.is_some_and(|bound| key < bound) {
                 done = true;
                 break;
             }
@@ -100,7 +102,7 @@ impl Bot {
         // Reconcile missed deletes only after Discord confirms each missing ID.
         // A truncated or filtered page cannot itself authorize deletion.
         let lower = if done {
-            stop.map(|key| key.saturating_add(1).to_string())
+            through.map(str::to_owned)
         } else {
             before.cloned()
         };
@@ -141,14 +143,11 @@ impl Bot {
         }
         let scanned = ids.len() as i64;
         let excluded = scanned - rows.len() as i64;
-        if stop.is_some() {
+        if let Some(through) = through {
             let (newest, scanned, excluded) = match walk {
-                Walk::CatchUp {
-                    newest,
-                    scanned: n,
-                    excluded: x,
-                    ..
-                } => (newest.clone(), scanned + n, excluded + x),
+                Walk::Recheck(p) | Walk::Finish(p) => {
+                    (p.newest.clone(), scanned + p.scanned, excluded + p.excluded)
+                }
                 _ => (
                     ids.first()
                         .map(String::as_str)
@@ -159,22 +158,57 @@ impl Bot {
                     excluded,
                 ),
             };
+            // Record liveness on every page. Publish fresh counts (including
+            // interleaved tail pages) only when both ranges meet. Safe to retry.
+            sqlx::query!(
+                "update samebot.history_sync set newest_id=coalesce($2,newest_id),
+                 scanned=coalesce($3,scanned),excluded=coalesce($4,excluded),last_page=now()
+                 where channel=$1 and before_id=$5 returning channel",
+                ch,
+                done.then_some(&newest),
+                done.then_some(scanned),
+                done.then_some(excluded),
+                checkpoint
+            )
+            .fetch_one(&mut *tx)
+            .await?;
             let next = if done {
-                sqlx::query!("update samebot.history_sync set newest_id=$2,scanned=scanned+$3,
-                  excluded=excluded+$4,last_page=now() where channel=$1 and newest_id=$5 and before_id=$6 returning channel",
-                    ch,newest,scanned,excluded,upper,checkpoint).fetch_one(&mut *tx).await?;
                 Walk::Older
             } else {
-                Walk::CatchUp {
+                let prefix = Prefix {
+                    through: through.to_owned(),
                     before: before.context("missing page boundary")?.clone(),
                     newest,
                     scanned,
                     excluded,
+                };
+                if matches!(walk, Walk::Finish(_)) {
+                    Walk::Finish(prefix)
+                } else {
+                    Walk::Resume {
+                        cursor: checkpoint.context("missing checkpoint")?.to_owned(),
+                        prefix,
+                    }
                 }
             };
             tx.commit().await?;
             return Ok(Some(next));
         }
+        let next = if let Walk::Resume { prefix, .. } = walk {
+            if done {
+                // Leave completion unset until the refreshed prefix meets
+                // the original checkpoint. Verify the empty tail again then.
+                tx.commit().await?;
+                return Ok(Some(Walk::Finish(prefix.clone())));
+            }
+            Walk::Recheck(Prefix {
+                scanned: prefix.scanned + scanned,
+                excluded: prefix.excluded + excluded,
+                ..prefix.clone()
+            })
+        } else {
+            Walk::Older
+        };
         let saved=sqlx::query!("insert into samebot.history_sync as h(channel,newest_id,before_id,last_page,completed,scanned,excluded)
           values($1,$2,$3,now(),case when $4 then now() end,$5,$6)
           on conflict(channel) do update set
@@ -192,7 +226,7 @@ impl Bot {
                 json!({"scanned":saved.scanned,"excluded":saved.excluded}),
             );
         }
-        Ok((!done).then_some(Walk::Older))
+        Ok((!done).then_some(next))
     }
 }
 

@@ -82,9 +82,14 @@ it("resumes a channel scan across a filtered page and reconciles missed edits an
     await stopBot(child);
     const checkpoint = await cursor();
     expect(checkpoint.done).toBe(false);
+    // A gateway outage can also hide changes *inside* the committed pages.
+    pages[197]!.content = "changed after checkpoint";
+    pages[197]!.edited_timestamp = new Date().toISOString();
+    const [boundary] = pages.splice(pages.length - checkpoint.scanned, 1);
+    server.discord.deleteMessage(channel.id, boundary!.id);
     // This is a non-home channel. Startup's recent-message read cannot fill
     // either this gap at the head or the unfinished tail of the archive.
-    for (let n = 0; n < 145; n++) {
+    for (let n = 0; n < 245; n++) {
       pages.push(server.discord.createMessage(channel.id, alice, { content: "while down " + n }));
     }
     const list = server.rest.handle.bind(server.rest);
@@ -110,8 +115,9 @@ it("resumes a channel scan across a filtered page and reconciles missed edits an
     denied = false;
     await expect.poll(cursor, { timeout: 8000 }).toMatchObject({ done: true });
     expect(retries).toEqual([checkpoint, checkpoint, checkpoint]);
+    const resumed = await read();
+    expect(resumed).toEqual(pages.filter((m) => m.type === 0).map(({ id, content }) => ({ id, body: content })));
     expect(await cursor()).toMatchObject({ scanned: pages.length, excluded: 100 });
-    expect(await read()).toEqual(pages.filter((m) => m.type === 0).map(({ id, content }) => ({ id, body: content })));
     await stopBot(child);
     pages[0]!.content = "revised while down";
     pages[0]!.edited_timestamp = new Date().toISOString();
