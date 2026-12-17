@@ -85,7 +85,7 @@ fn id(s: &str) -> Result<u64> {
 }
 
 impl Discord {
-    async fn authorize_history(&self, caller: Caller<'_>) -> Result<()> {
+    pub async fn authorize_history(&self, caller: Caller<'_>) -> Result<()> {
         let ch = id(caller.channel.0)?;
         let mut channel: Channel = self.get(&format!("/channels/{ch}")).await?;
         ensure!(channel.id == caller.channel.0, "wrong channel");
@@ -315,7 +315,7 @@ impl Request {
                 let (total, indexing) = metadata.context("missing search metadata")?;
                 let count = lines.len();
                 let mut status =
-                    format!("Discord search · {count} returned · totals are approximate");
+                    format!("Discord search · {count} returned · approximately {total} matches");
                 if indexing {
                     status.push_str(" · Partial coverage while indexing");
                 }

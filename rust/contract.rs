@@ -35,8 +35,8 @@ pub enum Tool {
     FileIssue { title: String, description: String },
     /// Implement an explicitly requested change. In a review thread this revises the current PR.
     StartFix(Fix),
-    /// Start a longer research or analysis job. Returns immediately.
-    Research { task: String },
+    /// Delegate a long-running task asynchronously. Include the goal and necessary context. The worker can use the network, run code and read this conversation with the requester's permissions. It reports back to you and cannot post or delegate.
+    BackgroundTask { task: String },
     /// Post a private account management button. Never request credentials in chat.
     CodingAccount {},
     /// Inspect jobs in this conversation.
@@ -293,6 +293,19 @@ pub fn output_schema<T: JsonSchema>() -> Result<Value> {
     strict(&mut schema)?;
     Ok(schema)
 }
+pub fn background_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "search_history"
+            | "history_context"
+            | "read_images"
+            | "search_memory"
+            | "read_logs"
+            | "job_status"
+            | "schedule"
+    )
+}
+
 pub struct Tools(Vec<(String, Value)>);
 impl Tools {
     pub fn new() -> Result<Self> {
@@ -333,6 +346,31 @@ impl Tools {
                 })
                 .collect::<Result<_>>()?,
         ))
+    }
+    pub fn background(&self, scoped: bool) -> Vec<Value> {
+        let mut tools = vec![json!({"type":"web_search"})];
+        if scoped {
+            for (name, definition) in &self.0 {
+                if !background_tool(name) {
+                    continue;
+                }
+                let mut function = definition.clone();
+                // Hosted function definitions take the schema without Responses' strict flag.
+                if let Some(fields) = function.as_object_mut() {
+                    fields.remove("strict");
+                }
+                if name == "schedule" {
+                    function["description"] =
+                        json!("List schedules or check usage for this conversation.");
+                    function["parameters"]["properties"]["request"] = json!({
+                        "type":"object","properties":{"action":{"type":"string","enum":["list","usage"]}},
+                        "required":["action"],"additionalProperties":false
+                    });
+                }
+                tools.push(function);
+            }
+        }
+        tools
     }
     pub fn definitions(&self, home: bool, scheduled: bool) -> Vec<Value> {
         std::iter::once(json!({"type":"web_search"}))

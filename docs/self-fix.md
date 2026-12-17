@@ -2,7 +2,11 @@
 
 Anyone can ask in the main channel to file a public GitHub issue. Omit private details. The model can request a coding job with `start_fix`. It cannot merge or revert.
 
-The requester asks naturally for an implementation, directly or in a reply. The model supplies a task and an optional issue number. Rust checks the author ID on the triggering Discord message before fetching the issue or starting a hosted Agents job. Research jobs use a separate prompt and return answers and files only. Research and unlinked owner jobs use the OpenAI API project. Members can [link Claude](coding-accounts.md) and approve each job and revision separately.
+The requester asks naturally for an implementation, directly or in a reply. The model supplies a task and an optional issue number. Rust checks the author ID on the triggering Discord message before fetching the issue or starting a hosted Agents job. Background tasks and unlinked owner jobs use the OpenAI API project. Members can [link Claude](coding-accounts.md) and approve each job and revision separately.
+
+## Background tasks
+
+Use `background_task` for long-running work. Samebot starts a networked hosted session with web search and code execution. The gateway answers read-only calls using the original requester and conversation saved with the job. It rechecks Discord permissions for every lookup, including after restarts. Scheduled and legacy jobs without a delegated caller receive no Discord tools. The worker cannot post to Discord, create schedules or start subagents. Samebot receives its report and file list, then writes the channel reply and selects attachments.
 
 ## Hosted job
 
