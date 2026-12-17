@@ -38,8 +38,8 @@ it("delegates eight years of history, rechecks the requester after restart and r
       return undefined;
     },
     brainScript: { replies: [
-      { match: "Estimate", once: true, steps: [{ tool: "background_task", input: { task } }, { say: "Checking." }] },
       { match: "internal worksheet", steps: [{ say: "About 1% of a 100k context for this channel.", attachments: ["/workspace/outputs/estimate.csv"] }] },
+      { match: "Estimate", steps: [{ tool: "background_task", input: { task, environment: "private" } }, { say: "Checking." }] },
     ] },
   });
   await server.start();
@@ -67,7 +67,7 @@ it("delegates eight years of history, rechecks the requester after restart and r
     await wait(() => replies().includes("Checking.") &&
       server.trace.events.some(e => e.kind === "agent" && String(e.path).includes("/background_")));
     expect(sessions[0]).toMatchObject({
-      input: task, environment: { network: { access: "enabled" } },
+      input: task, environment: { network: { access: "disabled" } },
       agent: { multi_agent: { enabled: false }, tools: expect.arrayContaining([
         expect.objectContaining({ name: "search_history" }), expect.objectContaining({ name: "history_context" }),
       ]) },
@@ -99,15 +99,20 @@ it("delegates eight years of history, rechecks the requester after restart and r
     };
     channel.permission_overwrites = [{ id: author.id, type: 1, allow: "0", deny: "65536" }];
     pending = [call("denied", "history_context", { message_id: anchor.id })];
-    await wait(() => results.length === 7);
-    expect(results[6]?.output).toBeTruthy();
-    expect(results[6]?.output).not.toContain(anchor.id);
+    await wait(() => replies().some(r=>r.includes("job stopped")));
+    expect(results).toHaveLength(6);
+    expect(downloads).toEqual([]);
+    expect(replies().join(" ")).not.toContain("internal worksheet");
+
+    channel.permission_overwrites = [];
+    pending = [];
     done = true;
-    await wait(() => replies().length > 1);
-    expect(replies()).toEqual(["Checking.", "About 1% of a 100k context for this channel."]);
+    server.say("archive", "alice", "Samebot " + task);
+    await wait(() => replies().length > 3);
+    expect(replies().slice(-2)).toEqual(["Checking.", "About 1% of a 100k context for this channel."]);
     expect(downloads).toEqual([expect.stringMatching(/\/artifacts\/table\/content$/)]);
     expect(server.read("archive").flatMap(m => m.attachments.map(a => a.filename))).toEqual(["estimate.csv"]);
-    expect(sessions).toHaveLength(1);
+    expect(sessions).toHaveLength(2);
     expect(server.unknownRoutes).toEqual([]);
   } finally {
     await stopBot(child);

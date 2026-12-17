@@ -29,14 +29,19 @@ pub enum Tool {
     /// Read the visible messages around a hit in this channel by message ID. Cite message links.
     #[cfg_attr(test, ts(skip))]
     HistoryContext { message_id: MessageId },
+    /// Query the synchronized text archive of this channel, newest first. Returns full messages, coverage and next_before. Use UTC dates (end exclusive), an author ID, optional full-text query and exclusive message ID bounds. Use null for unused filters. For bulk analysis delegate a private background task.
+    History(History),
     /// Search locally indexed channel history and notes. A file path reads the named note.
     SearchMemory { query: String },
     /// Publish a public GitHub issue on explicit request. Omit private and identifying details.
     FileIssue { title: String, description: String },
     /// Implement an explicitly requested change. In a review thread this revises the current PR.
     StartFix(Fix),
-    /// Delegate a long-running task asynchronously. Include the goal and necessary context. The worker can use the network, run code and read this conversation with the requester's permissions. It reports back to you and cannot post or delegate.
-    BackgroundTask { task: String },
+    /// Delegate long work. Choose private for Discord research, private data, analysis and local files (no internet), or network for public web tasks (no Discord tools). Give the goal and relevant constraints. Never pass private context to a network job.
+    BackgroundTask {
+        task: String,
+        environment: Environment,
+    },
     /// Post a private account management button. Never request credentials in chat.
     CodingAccount {},
     /// Inspect jobs in this conversation.
@@ -53,6 +58,27 @@ pub enum Tool {
     },
     /// Finish this wake without sending a Discord reply.
     StaySilent {},
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema, sqlx::Type)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum Environment {
+    Private,
+    Network,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct History {
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub query: Option<String>,
+    pub author_id: Option<String>,
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -296,7 +322,8 @@ pub fn output_schema<T: JsonSchema>() -> Result<Value> {
 pub fn background_tool(name: &str) -> bool {
     matches!(
         name,
-        "search_history"
+        "history"
+            | "search_history"
             | "history_context"
             | "read_images"
             | "search_memory"
@@ -347,38 +374,40 @@ impl Tools {
                 .collect::<Result<_>>()?,
         ))
     }
-    pub fn background(&self, scoped: bool) -> Vec<Value> {
-        let mut tools = vec![json!({"type":"web_search"})];
-        if scoped {
-            for (name, definition) in &self.0 {
-                if !background_tool(name) {
-                    continue;
-                }
-                let mut function = definition.clone();
-                // Hosted function definitions take the schema without Responses' strict flag.
-                if let Some(fields) = function.as_object_mut() {
-                    fields.remove("strict");
-                }
-                if name == "schedule" {
-                    function["description"] =
-                        json!("List schedules or check usage for this conversation.");
-                    function["parameters"]["properties"]["request"] = json!({
-                        "type":"object","properties":{"action":{"type":"string","enum":["list","usage"]}},
-                        "required":["action"],"additionalProperties":false
-                    });
-                }
-                tools.push(function);
+    pub fn background(&self, private: bool, archive: bool) -> Vec<Value> {
+        if !private {
+            return vec![json!({"type":"web_search"})];
+        }
+        let mut tools = Vec::new();
+        for (name, definition) in &self.0 {
+            if !background_tool(name) || (name == "history" && !archive) {
+                continue;
             }
+            let mut function = definition.clone();
+            // Hosted function definitions take the schema without Responses' strict flag.
+            if let Some(fields) = function.as_object_mut() {
+                fields.remove("strict");
+            }
+            if name == "schedule" {
+                function["description"] =
+                    json!("List schedules or check usage for this conversation.");
+                function["parameters"]["properties"]["request"] = json!({
+                    "type":"object","properties":{"action":{"type":"string","enum":["list","usage"]}},
+                    "required":["action"],"additionalProperties":false
+                });
+            }
+            tools.push(function);
         }
         tools
     }
-    pub fn definitions(&self, home: bool, scheduled: bool) -> Vec<Value> {
+    pub fn definitions(&self, home: bool, scheduled: bool, archive: bool) -> Vec<Value> {
         std::iter::once(json!({"type":"web_search"}))
             .chain(
                 self.0
                     .iter()
                     .filter(|(name, _)| {
                         (home || name != "scrapbook")
+                            && (name != "history" || (archive && !scheduled))
                             && (scheduled || name != "stay_silent")
                             && !(scheduled
                                 && matches!(name.as_str(), "search_history" | "history_context"))
@@ -396,6 +425,8 @@ fn fakecord_contract() {
         "// Generated from rust/contract.rs. Run UPDATE_TOOLS=1 cargo test fakecord_contract.\n",
     );
     for decl in [
+        History::decl(),
+        Environment::decl(),
         MessageId::decl(),
         Aspect::decl(),
         MediaKind::decl(),
@@ -434,8 +465,8 @@ impl Tool {
 #[test]
 fn strict_tool_schemas() {
     let catalog = Tools::new().unwrap();
-    let tools = catalog.definitions(true, true);
-    let chat = catalog.definitions(false, false);
+    let tools = catalog.definitions(true, true, true);
+    let chat = catalog.definitions(false, false, true);
     for t in tools[1..].iter().chain(&chat[1..]) {
         assert!(t["name"].is_string() && t["description"].is_string(), "{t}");
         let p = &t["parameters"];

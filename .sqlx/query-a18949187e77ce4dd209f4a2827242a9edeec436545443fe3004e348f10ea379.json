@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id,channel,thread,task,status as \"status!: JobState\",branch,run_id,pr,sha,session,scheduled,requester,requester_guild from samebot.jobs\n                where status in ('queued','starting','running','publishing') order by created",
+  "query": "select id,channel,thread,task,status as \"status!: JobState\",branch,run_id,pr,sha,session,scheduled,requester,requester_guild,environment as \"environment?: Environment\" from samebot.jobs\n                where status in ('queued','starting','running','publishing') order by created",
   "describe": {
     "columns": [
       {
@@ -67,6 +67,11 @@
         "ordinal": 12,
         "name": "requester_guild",
         "type_info": "Text"
+      },
+      {
+        "ordinal": 13,
+        "name": "environment?: Environment",
+        "type_info": "Text"
       }
     ],
     "parameters": {
@@ -85,8 +90,9 @@
       true,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "c32733155fc91d8941f0e240b1e39e025f46109e4060eba93665d586a219b4c9"
+  "hash": "a18949187e77ce4dd209f4a2827242a9edeec436545443fe3004e348f10ea379"
 }

@@ -1,13 +1,14 @@
 mod background;
+mod snapshot;
 use super::*;
 use background::PendingCall;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use contract::{Caller, ChannelId, UserId};
+use contract::{Caller, ChannelId, Environment, UserId};
 use reqwest::Method;
 
 pub enum Task<'a> {
     Fix { channel: &'a str, thread: &'a str },
-    Background(Caller<'a>),
+    Background(Caller<'a>, Environment),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
@@ -39,6 +40,7 @@ struct JobRow {
     scheduled: bool,
     requester: Option<String>,
     requester_guild: Option<String>,
+    environment: Option<Environment>,
 }
 enum Work<'a> {
     Background,
@@ -53,7 +55,8 @@ enum Work<'a> {
 }
 impl JobRow {
     fn caller(&self) -> Option<Caller<'_>> {
-        if self.scheduled
+        if self.environment != Some(Environment::Private)
+            || self.scheduled
             || self.branch.is_some()
             || self.run_id.is_some()
             || self.pr.is_some()
@@ -282,26 +285,35 @@ impl Bot {
     }
 
     pub async fn enqueue(&self, id: &str, kind: Task<'_>, task: &str) -> Result<()> {
+        let environment = match kind {
+            Task::Background(_, env) => Some(env),
+            Task::Fix { .. } => None,
+        };
         let (ch, thread, branch, requester, guild) = match kind {
             Task::Fix { channel, thread } => (channel, thread, Some("main"), None, None),
-            Task::Background(caller) if self.origin == Origin::Chat => (
+            Task::Background(caller, Environment::Private) if self.origin == Origin::Chat => (
                 caller.channel.0,
                 caller.channel.0,
                 None,
                 Some(caller.user.0),
                 Some(caller.guild),
             ),
-            Task::Background(caller) => (caller.channel.0, caller.channel.0, None, None, None),
+            Task::Background(_, Environment::Private) => {
+                anyhow::bail!("private tasks require a requester")
+            }
+            Task::Background(caller, Environment::Network) => {
+                (caller.channel.0, caller.channel.0, None, None, None)
+            }
         };
         let inserted = sqlx::query!(
-            "insert into samebot.jobs(id,channel,thread,task,status,branch,scheduled,requester,requester_guild)
-            values($1,$2,$3,$4,'queued',$5,$6,$7,$8) on conflict do nothing",
+            "insert into samebot.jobs(id,channel,thread,task,status,branch,scheduled,requester,requester_guild,environment)
+            values($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9) on conflict do nothing",
             id,
             ch,
             thread,
             clip(task, 8000),
             branch,
-            self.origin == Origin::Scheduled, requester, guild
+            self.origin == Origin::Scheduled, requester, guild, environment as Option<Environment>
         )
         .execute(&self.db)
         .await?;
@@ -312,15 +324,21 @@ impl Bot {
         let jobs:Vec<Value>=sqlx::query_scalar!(r#"select jsonb_build_object('task',left(task,160),'status',status,'pr',pr,'thread',thread) as "value!" from samebot.jobs where channel=$1 or thread=$1 order by created desc limit 5"#,ch).fetch_all(&self.db).await?;
         Ok(json!(jobs))
     }
+    fn simulated_agents(&self) -> bool {
+        self.test && env_or("FAKECORD_HOSTED", "0") != "1"
+    }
     fn agents(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
-        let (base, key) = if self.test {
+        self.agent_endpoint(method, &format!("/sessions{path}"))
+    }
+    fn agent_endpoint(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
+        let (base, key) = if self.simulated_agents() {
             (required("FAKECORD_URL")?, "fakecord".into())
         } else {
             ("https://api.openai.com".into(), required("OPENAI_API_KEY")?)
         };
         Ok(self
             .http
-            .request(method, format!("{base}/v1/agents/sessions{path}"))
+            .request(method, format!("{base}/v1/agents{path}"))
             .bearer_auth(key)
             .header("OpenAI-Beta", "agents=v1"))
     }
@@ -396,19 +414,49 @@ impl Bot {
             cap = cap.min((remaining * 100.) as i32);
             ensure!(cap > 0, "insufficient automation budget");
         }
-        let body = json!({
+        let mut body = json!({
             "environment":env, "agent":agent, "input":task,
             "spend_control":{"limit":cap}, "metadata":{"samebot_job":id}
         });
+        let private = row.environment == Some(Environment::Private);
+        if self.test && env_or("FAKECORD_HOSTED", "0") == "1" {
+            ensure!(
+                private,
+                "only private background trials can contact hosted agents"
+            );
+        }
+        let snapshot = private && self.archived(&row.channel);
+        if private {
+            body["expires_after"] = json!({"anchor":"last_active_at","minutes":30});
+        }
+        if snapshot {
+            body.as_object_mut()
+                .context("missing job body")?
+                .remove("input");
+        }
+        #[derive(Deserialize)]
+        struct Created {
+            id: String,
+            environment: Option<wire::Id>,
+        }
         let session = self
             .agents(Method::POST, "")?
             .json(&body)
             .send()
             .await?
             .error_for_status()?
-            .json::<wire::Id>()
+            .json::<Created>()
             .await?;
         let session_id = session.id.as_str();
+        if snapshot {
+            let result = self
+                .attach_history(row, session_id, session.environment)
+                .await;
+            if let Err(err) = result {
+                self.discard_private(session_id).await;
+                return Err(err);
+            }
+        }
         self.running(id, session_id, parent).await
     }
     async fn running(&self, id: &str, session_id: &str, parent: Option<String>) -> Result<()> {
@@ -494,7 +542,12 @@ impl Bot {
             if ready {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(if self.test { 10 } else { 2000 })).await;
+            tokio::time::sleep(Duration::from_millis(if self.simulated_agents() {
+                10
+            } else {
+                2000
+            }))
+            .await;
             files = list().await?;
         }
         if !code {
@@ -606,8 +659,15 @@ impl Bot {
         match row.work()? {
             Work::Background => {
                 self.set_job(id, JobState::Starting).await?;
-                let env = json!({"type":"openai_hosted","network":{"access":"enabled"},"container_size":"small"});
-                let agent = json!({"model":"gpt-6.3-astra","multi_agent":{"enabled":false},"tools":self.tools.background(row.caller().is_some()),"instructions":include_str!("background.md")});
+                let private = row.environment == Some(Environment::Private);
+                let archive = private && self.archived(&row.channel);
+                if private {
+                    self.discord
+                        .authorize_history(row.caller().context("missing caller")?)
+                        .await?;
+                }
+                let env = json!({"type":"openai_hosted","network":{"access":if private {"disabled"} else {"enabled"}},"container_size":"small"});
+                let agent = json!({"model":"gpt-6.3-astra","multi_agent":{"enabled":false},"tools":self.tools.background(private,archive),"instructions":include_str!("background.md")});
                 self.start_agent(row, None, env, agent, 200).await
             }
             Work::Fix { run, revision } => {
@@ -657,6 +717,9 @@ impl Bot {
                     client.archive(session).await;
                     return result;
                 }
+                if let Some(caller) = row.caller() {
+                    self.discord.authorize_history(caller).await?;
+                }
                 let Some(info) =
                     poll_result(self.agent_get::<Session>(&format!("/{session}")).await)?
                 else {
@@ -678,17 +741,22 @@ impl Bot {
                 sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,'agents',$3,$4,$5) on conflict do nothing",session,&row.channel,&info.usage,cost,row.scheduled).execute(&self.db).await?;
                 ensure!(info.status == AgentState::Idle, "job stopped");
                 self.set_job(id, JobState::Publishing).await?;
-                self.finish_job(row, session, None).await
+                self.finish_job(row, session, None).await?;
+                if row.caller().is_some() {
+                    self.discard_private(session).await;
+                }
+                Ok(())
             }
         }
     }
     pub async fn jobs(self) {
         loop {
-            match sqlx::query_as!(JobRow,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled,requester,requester_guild from samebot.jobs
+            match sqlx::query_as!(JobRow,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled,requester,requester_guild,environment as "environment?: Environment" from samebot.jobs
                 where status in ('queued','starting','running','publishing') order by created"#).fetch_all(&self.db).await {
                 Ok(rows) => {
                     for row in rows {
                         if let Err(e) = self.advance(&row).await {
+                            if row.caller().is_some() && let Some(session)=&row.session{self.discard_private(session).await;}
                             let id: &str = &row.id;
                             log(Log::JobFailed, json!({"id":id,"error":e.to_string()}));
                             let changed = optional(Log::JobStateWriteFailed,sqlx::query!("update samebot.jobs set status='failed',updated=now() where id=$1 and status<>'review'",id).execute(&self.db).await);
@@ -703,7 +771,12 @@ impl Bot {
                 }
                 Err(e) => log(Log::JobQueueUnavailable, json!({"error":e.to_string()})),
             }
-            tokio::time::sleep(Duration::from_millis(if self.test { 200 } else { 5000 })).await;
+            tokio::time::sleep(Duration::from_millis(if self.simulated_agents() {
+                200
+            } else {
+                5000
+            }))
+            .await;
         }
     }
 }

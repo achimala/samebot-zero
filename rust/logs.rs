@@ -25,6 +25,8 @@ macro_rules! messages {
 messages! {
     AccountSetupFailed = 40, "account setup failed";
     AnnounceDeployFailed = 40, "could not announce deployment";
+    ArchiveAttached = 30, "history snapshot attached";
+    PrivateCleanupFailed = 40, "private session cleanup failed";
     ArchiveFailed = 40, "history scan failed";
     ArchiveComplete = 30, "history scan complete";
     BackfillFailed = 40, "backfill failed";
@@ -45,6 +47,7 @@ messages! {
     FailedToSendMessage = 40, "Failed to send message";
     FollowUpDecision = 30, "follow-up decision";
     GatewayError = 40, "gateway error";
+    HistoryFailed = 40, "history read failed";
     ImageHistoryFailed = 40, "image history failed";
     InteractionReplyFailed = 40, "interaction reply failed";
     JobFailed = 50, "job failed";

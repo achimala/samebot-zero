@@ -148,3 +148,7 @@ create table if not exists samebot.history_sync (
 );
 create index if not exists chat_snowflake on samebot.chat(channel,lpad(id,20,'0'))
  where author_id is not null;
+
+alter table samebot.jobs add column if not exists environment text
+ check (environment is null or environment in ('private','network') and branch is null and run_id is null
+ and (environment='network' or (not scheduled and requester is not null and requester_guild is not null and channel=thread)));

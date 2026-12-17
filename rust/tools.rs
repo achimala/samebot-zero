@@ -178,8 +178,8 @@ impl Bot {
             Tool::StartFix(args) => self.start_fix(id, caller.channel, caller.user, args).await,
             Tool::CodingAccount {} => self.coding_button(ch).await,
             Tool::JobStatus {} => self.status(ch).await,
-            Tool::BackgroundTask { task } => {
-                self.enqueue(id, jobs::Task::Background(caller), task)
+            Tool::BackgroundTask { task, environment } => {
+                self.enqueue(id, jobs::Task::Background(caller, *environment), task)
                     .await?;
                 Ok(json!("queued"))
             }
@@ -205,6 +205,7 @@ impl Bot {
                 self.remember(ch, name, text, id).await?;
                 Ok(json!("saved"))
             }
+            Tool::History(filters) => self.read_history(caller, filters).await,
             Tool::SearchHistory(args) => Ok(self
                 .discord_history(caller, history::Request::search(args))
                 .await),

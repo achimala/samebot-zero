@@ -257,7 +257,7 @@ impl Bot {
                         silent = true;
                         continue;
                     }
-                    Tool::SearchHistory(_) | Tool::HistoryContext { .. } => {
+                    Tool::History(_) | Tool::SearchHistory(_) | Tool::HistoryContext { .. } => {
                         history_reads += 1;
                         if self.origin == Origin::Scheduled || history_reads > 4 {
                             Ok(json!(
@@ -320,9 +320,11 @@ impl Bot {
         prev: Option<(&str, usize)>,
         computer: Value,
     ) -> Result<String> {
-        let mut tools = self
-            .tools
-            .definitions(ch == self.home, self.origin == Origin::Scheduled);
+        let mut tools = self.tools.definitions(
+            ch == self.home,
+            self.origin == Origin::Scheduled,
+            self.archived(ch),
+        );
         tools.push(computer);
         let schema = contract::output_schema::<Reply>()?;
         let req = json!({

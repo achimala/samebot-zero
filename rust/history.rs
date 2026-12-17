@@ -135,7 +135,7 @@ impl Discord {
 }
 
 const EPOCH: i64 = 1_420_070_400_000;
-fn boundary(date: &str) -> Result<u64> {
+pub(crate) fn boundary(date: &str) -> Result<u64> {
     let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")?;
     let millis = day
         .and_time(chrono::NaiveTime::MIN)
@@ -380,10 +380,16 @@ impl Bot {
             .await
         {
             Ok(Ok(page)) => json!(page),
-            Ok(Err(_)) => json!(
-                "History unavailable. Access, message or Discord response could not be verified. Coverage is incomplete."
-            ),
-            Err(_) => json!("History timed out. Coverage is incomplete."),
+            Ok(Err(e)) => {
+                log(Log::HistoryFailed, json!({"error":reason(&e)}));
+                json!(
+                    "History unavailable. Access, message or Discord response could not be verified. Coverage is incomplete."
+                )
+            }
+            Err(_) => {
+                log(Log::HistoryFailed, json!({"error":"timeout"}));
+                json!("History timed out. Coverage is incomplete.")
+            }
         }
     }
 }

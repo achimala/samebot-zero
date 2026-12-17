@@ -1,0 +1,57 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id,author,author_id as \"author_id!\",\n            to_char(created at time zone 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as \"timestamp!\",\n            coalesce(original,body) as \"content!\",reply_id as reply_to\n            from samebot.chat where channel=$1 and author_id is not null\n            and lpad(id,20,'0')>=lpad($2,20,'0') and lpad(id,20,'0')<lpad($3,20,'0')\n            and ($4::text is null or author_id=$4)\n            and ($5::text is null or to_tsvector('simple',body) @@ websearch_to_tsquery('simple',$5))\n            order by lpad(id,20,'0') desc limit $6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "author",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "author_id!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "timestamp!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "content!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "reply_to",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      null,
+      null,
+      true
+    ]
+  },
+  "hash": "7b13177df8d9cc8ac7cd2f72574587045881628d083e26277fa25ec3ffcf3196"
+}

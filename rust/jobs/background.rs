@@ -78,7 +78,9 @@ impl Bot {
         // also account for permission changes since the task was queued.
         if !matches!(
             tool,
-            contract::Tool::SearchHistory(_) | contract::Tool::HistoryContext { .. }
+            contract::Tool::History(_)
+                | contract::Tool::SearchHistory(_)
+                | contract::Tool::HistoryContext { .. }
         ) {
             self.discord.authorize_history(caller).await?;
         }
@@ -152,6 +154,9 @@ impl Bot {
             }
             Ok(files)
         };
+        if let Some(caller) = row.caller() {
+            self.discord.authorize_history(caller).await?;
+        }
         self.deliver_with(
             &format!("j{}", row.id),
             &row.channel,

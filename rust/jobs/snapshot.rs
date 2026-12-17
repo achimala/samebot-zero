@@ -1,0 +1,126 @@
+//! Ship a repeatable-read snapshot straight to a private hosted environment.
+// Never give generated code credentials, an unrestricted URL or SQL access.
+use super::*;
+use flate2::{Compression, write::GzEncoder};
+use std::io::Write;
+
+impl Bot {
+    pub(super) async fn attach_history(
+        &self,
+        row: &JobRow,
+        session: &str,
+        environment: Option<wire::Id>,
+    ) -> Result<()> {
+        let caller = row.caller().context("missing archive requester")?;
+        let env = environment.context("missing hosted environment")?.id;
+        let path = format!("/environments/{env}");
+        #[derive(Deserialize)]
+        struct State {
+            status: String,
+        }
+        let connect = async {
+            loop {
+                let state = self
+                    .agent_endpoint(Method::GET, &path)?
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .json::<State>()
+                    .await?;
+                match state.status.as_str() {
+                    "ready" | "connected" => return Ok(()),
+                    "provisioning" | "pending" => {
+                        tokio::time::sleep(Duration::from_millis(500)).await
+                    }
+                    _ => anyhow::bail!("hosted environment unavailable"),
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(100), connect).await??;
+        let mut dataset = self.transcript(caller).await?;
+        // Keep the question, acknowledgement and later live traffic out of the sample.
+        let mut before = Some(row.id.clone());
+        let mut count = 0;
+        let mut parts = 0;
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        loop {
+            let rows = dataset
+                .page(
+                    &row.channel,
+                    &contract::History::default(),
+                    before.as_deref(),
+                    1000,
+                )
+                .await?;
+            let done = rows.is_empty();
+            if let Some(last) = rows.last() {
+                before = Some(last.id.clone());
+            }
+            count += rows.len();
+            for entry in rows {
+                serde_json::to_writer(&mut gzip, &entry)?;
+                gzip.write_all(b"\n")?;
+            }
+            // Inline uploads allow 5 MiB. Split the compressed byte stream
+            // exactly at the limit, then concatenate in order before decoding.
+            if done {
+                gzip.try_finish()?;
+            }
+            const MAX: usize = 5 * 1024 * 1024;
+            while gzip.get_ref().len() >= MAX || done && !gzip.get_ref().is_empty() {
+                let take = gzip.get_ref().len().min(MAX);
+                let data = STANDARD.encode(&gzip.get_ref()[..take]);
+                self.discord.authorize_history(caller).await?;
+                let file = format!("/workspace/history.gz.part{parts:06}");
+                self.agent_endpoint(Method::POST, &format!("{path}/files"))?
+                    .json(&json!({"type":"inline","path":file,"data":data}))
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                gzip.get_mut().drain(..take);
+                parts += 1;
+            }
+            if done {
+                break;
+            }
+        }
+        let coverage = dataset.coverage.clone();
+        drop(dataset);
+        self.discord.authorize_history(caller).await?;
+        let text = format!(
+            "{}\n\nPrivate channel snapshot in /workspace/history.gz.part* ({} parts). Concatenate in filename order, then gzip-decompress as JSONL, newest first. {} messages. Use Python for exact computations. Cite https://discord.com/channels/{}/{}/MESSAGE_ID. Coverage metadata {}. A null completed timestamp means a partial scan. Exclusions include nonconversation events, other bots, temporary previews and protected credentials. Describe the scope accurately.",
+            row.task, parts, count, caller.guild, caller.channel.0, coverage
+        );
+        self.agents(Method::POST,&format!("/{session}/events"))?.json(&json!({"events":[{"type":"agent.session.input.message","input":[{"role":"user","content":[{"type":"input_text","text":text}]}]}]})).send().await?.error_for_status()?;
+        log(Log::ArchiveAttached, json!({"rows":count,"parts":parts}));
+        Ok(())
+    }
+
+    pub(super) async fn discard_private(&self, session: &str) {
+        let result = async {
+            let path = format!("/{session}");
+            let delete = || async {
+                self.agents(Method::DELETE, &path)?
+                    .send()
+                    .await
+                    .map_err(anyhow::Error::from)
+            };
+            let mut r = delete().await?;
+            if r.status() == reqwest::StatusCode::CONFLICT {
+                self.agents(Method::POST, &format!("{path}/events"))?
+                    .json(&json!({"events":[{"type":"agent.session.input.cancel"}]}))
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                r = delete().await?;
+            }
+            if r.status() != reqwest::StatusCode::NOT_FOUND {
+                r.error_for_status()?;
+            }
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
+        optional(Log::PrivateCleanupFailed, result);
+    }
+}
