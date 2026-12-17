@@ -77,8 +77,8 @@ impl JobRow {
         // A pre-upgrade hosted session may have both a network and a
         // delegated requester. It cannot be converted into a private session.
         ensure!(
-            self.environment.is_some() || self.caller().is_none(),
-            "unisolated legacy job"
+            (self.environment == Some(Environment::Private)) == self.caller().is_some(),
+            "missing private requester or unisolated legacy job"
         );
         let run = self.run_id.as_deref();
         let sha = self.sha.as_deref();
@@ -159,8 +159,33 @@ struct HostedTurn {
     status: TurnState,
 }
 const RECHECK_SECONDS: [u64; 5] = [1, 2, 4, 8, 16];
+const PRIVATE_MINUTES: u32 = 30;
+#[derive(Deserialize)]
+struct Created {
+    id: String,
+    environment: Option<HostedEnvironment>,
+    spend_control: Option<Spend>,
+    expires_after: Option<Expiry>,
+}
+#[derive(Deserialize)]
+struct HostedEnvironment {
+    id: String,
+    #[serde(rename = "type")]
+    kind: String,
+    network: Option<Network>,
+}
+#[derive(Deserialize)]
+struct Network {
+    access: String,
+}
+#[derive(Deserialize)]
+struct Expiry {
+    anchor: String,
+    minutes: u32,
+}
 #[derive(Deserialize)]
 struct Spend {
+    limit: Option<i32>,
     consumed: Option<f64>,
 }
 
@@ -464,7 +489,6 @@ impl Bot {
         mut cap: i32,
     ) -> Result<()> {
         let id = &row.id;
-        let task = &row.task;
         let private = row.environment == Some(Environment::Private);
         if private {
             cap = self.reserve_session(row, cap).await?;
@@ -476,7 +500,7 @@ impl Bot {
             }
         }
         let mut body = json!({
-            "environment":env, "agent":agent, "input":task,
+            "environment":env, "agent":agent,
             "spend_control":{"limit":cap}, "metadata":{"samebot_job":id}
         });
         if self.test && env_or("FAKECORD_HOSTED", "0") == "1" {
@@ -485,19 +509,10 @@ impl Bot {
                 "only private background trials can contact hosted agents"
             );
         }
-        let snapshot = private && self.archived(&row.channel);
         if private {
-            body["expires_after"] = json!({"anchor":"last_active_at","minutes":30});
-        }
-        if snapshot {
-            body.as_object_mut()
-                .context("missing job body")?
-                .remove("input");
-        }
-        #[derive(Deserialize)]
-        struct Created {
-            id: String,
-            environment: Option<wire::Id>,
+            body["expires_after"] = json!({"anchor":"last_active_at","minutes":PRIVATE_MINUTES});
+        } else {
+            body["input"] = json!(row.task);
         }
         let response = self.agents(Method::POST, "")?.json(&body).send().await?;
         if private
@@ -512,7 +527,7 @@ impl Bot {
         let session_id = session.id.as_str();
         // Save the session before transferring any private data. A restarted
         // worker can then close an interrupted upload instead of losing its ID.
-        let state = if snapshot {
+        let state = if private {
             JobState::Starting
         } else {
             JobState::Running
@@ -523,14 +538,9 @@ impl Bot {
             }
             return Err(e);
         }
-        if snapshot {
-            let result = self
-                .attach_history(row, session_id, session.environment)
-                .await;
-            if let Err(err) = result {
-                self.abort_private(row, session_id).await;
-                return Err(err);
-            }
+        if private && let Err(err) = self.submit_private(row, &session, cap).await {
+            self.abort_private(row, session_id).await;
+            return Err(err);
         }
         Ok(())
     }
@@ -884,7 +894,7 @@ impl Bot {
     async fn process_job(&self, row: JobRow) -> String {
         if let Err(e) = self.advance(&row).await {
             let id = &row.id;
-            if row.caller().is_some() {
+            if row.environment == Some(Environment::Private) || row.caller().is_some() {
                 if let Some(session) = &row.session {
                     self.abort_private(&row, session).await;
                 }

@@ -154,11 +154,7 @@ impl Bot {
             // Losing this acknowledgement can only leave extra funds reserved.
             #[derive(Deserialize)]
             struct Updated {
-                spend_control: Cap,
-            }
-            #[derive(Deserialize)]
-            struct Cap {
-                limit: i32,
+                spend_control: Spend,
             }
             let adjusted = self
                 .agents(Method::POST, &format!("/{session}"))?
@@ -169,7 +165,7 @@ impl Bot {
                 .json::<Updated>()
                 .await?;
             ensure!(
-                adjusted.spend_control.limit == limit,
+                adjusted.spend_control.limit == Some(limit),
                 "unconfirmed spending limit"
             );
             let mut tx = self.db.begin().await?;

@@ -514,8 +514,12 @@ export class Fakecord {
         const scripted = this.options.agent?.(path, body.length ? JSON.parse(body.toString()) : null);
         if (scripted !== undefined) return json(response, 200, scripted);
         if (path.endsWith("/sessions")) {
-          const { metadata, environment } = JSON.parse(body.toString());
-          json(response, 200, { id: (environment.files ? "code_" : "background_") + metadata.samebot_job });
+          const { metadata, environment, spend_control, expires_after } = JSON.parse(body.toString());
+          json(response, 200, {
+            id: (environment.files ? "code_" : "background_") + metadata.samebot_job,
+            environment: { id: "fixture", type: environment.type, network: environment.network },
+            spend_control, expires_after,
+          });
         } else if (path.endsWith("/turns")) {
           json(response, 200, { data: [{ status: "completed" }] });
         } else if (path.endsWith("/artifacts")) {

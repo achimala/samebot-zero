@@ -7,6 +7,7 @@ it("delegates eight years of history, rechecks the requester after restart and r
   const task = "Estimate the total size of our Discord text history over the past 8 years and compare it to an LLM context size.";
   const results: { call_id: string; turn_id: string; success: boolean; output?: string }[] = [];
   const sessions: unknown[] = [];
+  const inputs: string[] = [];
   const downloads: string[] = [];
   const call = (call_id: string, name: string, args: object) =>
     ({ type: "function_call", turn_id: "turn", call_id, name, arguments: args });
@@ -15,9 +16,19 @@ it("delegates eight years of history, rechecks the requester after restart and r
   let done = false;
   const server = new Fakecord({
     agent(path, body) {
-      if (path.endsWith("/sessions")) sessions.push(body);
+      if (path.endsWith("/sessions")) {
+        sessions.push(body);
+        if (sessions.length === 3) return {
+          ...(body as object), id: "unsafe", environment: { type: "openai_hosted", id: "fixture", network: {access: "enabled"} },
+        };
+      }
       if (path.endsWith("/events")) {
-        if ((body as {events: {type:string}[]}).events[0]?.type === "agent.session.input.cancel") {
+        const event = (body as {events: {type: string, input: {content: {text:string}[]}[]}[]}).events[0];
+        if (event?.type === "agent.session.input.message") {
+          inputs.push(event.input[0]!.content[0]!.text);
+          return {};
+        }
+        if (event?.type === "agent.session.input.cancel") {
           done = true;
           return {};
         }
@@ -67,11 +78,12 @@ it("delegates eight years of history, rechecks the requester after restart and r
   try {
     await server.gateway.ready;
     server.say("archive", "alice", "Samebot " + task);
-    // Wait for the first poll so the worker has durably saved the session ID.
-    await wait(() => replies().includes("Checking.") &&
-      server.trace.events.some(e => e.kind === "agent" && String(e.path).includes("/background_")));
+    await wait(() => replies().includes("Checking.") && sessions.length === 1);
+    expect(sessions[0]).not.toHaveProperty("input");
+    await wait(() => inputs.length === 1);
+    expect(inputs).toEqual([task]);
     expect(sessions[0]).toMatchObject({
-      input: task, environment: { network: { access: "disabled" } },
+      environment: { network: { access: "disabled" } },
       agent: { multi_agent: { enabled: false }, tools: expect.arrayContaining([
         expect.objectContaining({ name: "search_history" }), expect.objectContaining({ name: "history_context" }),
       ]) },
@@ -115,7 +127,14 @@ it("delegates eight years of history, rechecks the requester after restart and r
     expect(replies().slice(-2)).toEqual(["Checking.", "About 1% of a 100k context for this channel."]);
     expect(downloads).toEqual([expect.stringMatching(/\/artifacts\/table\/content$/)]);
     expect(server.read("archive").flatMap(m => m.attachments.map(a => a.filename))).toEqual(["estimate.csv"]);
-    expect(sessions).toHaveLength(2);
+    // If the host enables networking against our instructions, no question
+    // or result is allowed to cross the boundary.
+    server.say("archive", "alice", "Samebot " + task);
+    await wait(() => replies().length === 6);
+    expect(sessions).toHaveLength(3);
+    expect(sessions[2]).not.toHaveProperty("input");
+    expect(inputs).toEqual([task,task]);
+    expect(downloads).toHaveLength(1);
     expect(server.unknownRoutes).toEqual([]);
   } finally {
     await stopBot(child);

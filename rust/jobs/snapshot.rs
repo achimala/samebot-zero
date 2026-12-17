@@ -27,15 +27,33 @@ impl Bot {
         Ok(())
     }
 
-    pub(super) async fn attach_history(
+    pub(super) async fn submit_private(
         &self,
         row: &JobRow,
-        session: &str,
-        environment: Option<wire::Id>,
+        session: &Created,
+        cap: i32,
     ) -> Result<()> {
+        // No question, files or caller details until the host confirms isolation.
+        let env = session
+            .environment
+            .as_ref()
+            .context("missing hosted environment")?;
+        ensure!(
+            env.kind == "openai_hosted"
+                && env.network.as_ref().is_some_and(|n| n.access == "disabled")
+                && session.spend_control.as_ref().and_then(|s| s.limit) == Some(cap)
+                && session
+                    .expires_after
+                    .as_ref()
+                    .is_some_and(|e| e.anchor == "last_active_at"
+                        && (1..=PRIVATE_MINUTES).contains(&e.minutes)),
+            "unconfirmed private session settings"
+        );
+        if !self.archived(&row.channel) {
+            return self.submit_task(row, &session.id, &row.task).await;
+        }
         let caller = row.caller().context("missing archive requester")?;
-        let env = environment.context("missing hosted environment")?.id;
-        let path = format!("/environments/{env}");
+        let path = format!("/environments/{}", env.id);
         #[derive(Deserialize)]
         struct State {
             status: String,
@@ -113,11 +131,19 @@ impl Bot {
         let coverage = dataset.coverage.clone();
         drop(dataset);
         drop(transfer);
-        self.discord.authorize_history(caller).await?;
         let text = format!(
             "{}\n\nPrivate channel snapshot in /workspace/history.gz.part* ({} parts). Concatenate in filename order, then gzip-decompress as JSONL, newest first. {} messages before this request. Use Python for exact computations. Cite https://discord.com/channels/{}/{}/MESSAGE_ID. Coverage metadata {}. A null completed timestamp means a partial scan. Counts describe the current Discord walk, which can overlap previously synced data. Later live events may have gaps. Exclusions include nonconversation events, other bots, temporary previews and protected credentials. Empty text can mean a media-only post. Describe the scope accurately.",
             row.task, parts, count, caller.guild, caller.channel.0, coverage
         );
+        self.submit_task(row, &session.id, &text).await?;
+        log(Log::ArchiveAttached, json!({"rows":count,"parts":parts}));
+        Ok(())
+    }
+
+    async fn submit_task(&self, row: &JobRow, session: &str, text: &str) -> Result<()> {
+        self.discord
+            .authorize_history(row.caller().context("missing private requester")?)
+            .await?;
         let event = json!({"type":"agent.session.input.message","input":[{
             "role":"user","content":[{"type":"input_text","text":text}]
         }]});
@@ -129,7 +155,6 @@ impl Bot {
             .send()
             .await?
             .error_for_status()?;
-        log(Log::ArchiveAttached, json!({"rows":count,"parts":parts}));
         Ok(())
     }
 
