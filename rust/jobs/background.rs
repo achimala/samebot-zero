@@ -141,6 +141,11 @@ impl Bot {
         if row.scheduled {
             samebot.origin = Origin::Scheduled;
         }
+        // Access can change while we wait for the report. The next model
+        // request is a separate disclosure, even if delivery later fails.
+        if let Some(caller) = row.caller() {
+            self.discord.authorize_history(caller).await?;
+        }
         let response = samebot
             .response(&row.channel, &format!("job-{}", row.id), request, None)
             .await?;
@@ -174,6 +179,9 @@ impl Bot {
                         && !name.chars().any(char::is_control),
                     "invalid task filename"
                 );
+                if let Some(caller) = row.caller() {
+                    self.discord.authorize_history(caller).await?;
+                }
                 files.push(discord::File {
                     name: name.to_owned(),
                     bytes: self.artifact(session, item, None).await?,
@@ -181,9 +189,6 @@ impl Bot {
             }
             Ok(files)
         };
-        if let Some(caller) = row.caller() {
-            self.discord.authorize_history(caller).await?;
-        }
         self.deliver_with(
             &format!("j{}", row.id),
             &row.channel,

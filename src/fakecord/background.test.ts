@@ -14,6 +14,7 @@ it("delegates eight years of history, rechecks the requester after restart and r
   const search = { start: "2018-12-17", end: "2026-12-17", keywords: [], author_id: null, before: null };
   let pending: ReturnType<typeof call>[] = [];
   let done = false;
+  let onReport: (() => void) | undefined;
   const server = new Fakecord({
     agent(path, body) {
       if (path.endsWith("/sessions")) {
@@ -44,9 +45,13 @@ it("delegates eight years of history, rechecks the requester after restart and r
         downloads.push(path);
         return "count,words";
       }
-      if (path.endsWith("/items")) return { data: [{
-        type: "message", role: "assistant", content: [{ type: "output_text", text: "internal worksheet: 800 words" }],
-      }, { type: "function_call", name: "search_history", arguments: search, call_id: "count" }] };
+      if (path.endsWith("/items")) {
+        onReport?.();
+        const text = onReport ? "internal worksheet: withdrawn" : "internal worksheet: 800 words";
+        return { data: [{
+          type: "message", role: "assistant", content: [{ type: "output_text", text }],
+        }, { type: "function_call", name: "search_history", arguments: search, call_id: "count" }] };
+      }
       if (!done && path.includes("/background_")) return {
         status: pending.length ? "requires_action" : "in_progress", required_actions: pending, usage: null, spend_control: { limit: 200, consumed: null },
       };
@@ -134,6 +139,14 @@ it("delegates eight years of history, rechecks the requester after restart and r
     expect(sessions).toHaveLength(3);
     expect(sessions[2]).not.toHaveProperty("input");
     expect(inputs).toEqual([task,task]);
+    // Access can disappear while the hosted report is in flight. Even a
+    // failed delivery must not send that report through a new model call.
+    onReport = () => {
+      channel.permission_overwrites = [{ id: author.id, type: 1, allow: "0", deny: "65536" }];
+    };
+    server.say("archive", "alice", "Samebot " + task);
+    await wait(() => channel.permission_overwrites.length > 0 && replies().length === 8);
+    expect(server.trace.events.some(e => e.kind === "brain.request" && String(e.text).includes("withdrawn"))).toBe(false);
     expect(downloads).toHaveLength(1);
     expect(server.unknownRoutes).toEqual([]);
   } finally {
