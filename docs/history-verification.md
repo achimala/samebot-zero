@@ -119,6 +119,8 @@ The chat calls used 21,526 and 21,172 input tokens respectively. Readers saw 806
 
 The second trial also exposed a timing issue. Its $0.37 hold preceded a $0.009554 acknowledgement, making the combined estimate $0.48586 against a $0.48 trial allowance before settlement. The final spend was below that allowance. With the same race in a controlled Fakecord turn the ledger reached $1.00056 against $1.0005. At `1908193` the real queue waits for the originating event before it reserves. The same check passed on PostgreSQL 17 and PGlite. Unrelated in-flight requests and provider reporting lag still matter. The worker threshold is an estimate.
 
+At `e468f27` the trial and `pnpm prod usage` use the same grouping. A synthetic PostgreSQL ledger with Terra in all three roles previously reported the reader against chat and hid the hosted model under `agents`. After the change the two reports agreed on chat, host, reader and remaining hold. Verified that the CLI still reads the previous schema, then shows Terra for an actual scripted turn with the setting changed on restart.
+
 ## Synthetic cases with live models
 
 | Case | Observed result | Seconds and USD |
@@ -204,6 +206,14 @@ A 404 verifies loss of session access through the API. Erasure from all provider
 
 ## Linux handoff and rollback rehearsal
 
+### Applying the schema under load
+
+Used the [operator command](history-rollout.md#2-install-the-compatible-reader-first) on a disposable PostgreSQL 17 database with the schema from `4e804c4`. Generated 12,060 chat rows and events with 8,771 in the main channel, 233 legacy IDs, 28 reply previews, 37 notes and a summary cursor with 187 live messages outstanding. The content was synthetic. There were also three existing jobs, including queued and scheduled work.
+
+An open read on the chat table triggered the two-second lock timeout. None of the earlier job columns or the checkpoint table remained after rollback. With the lock released the same transaction succeeded in 84 ms, and applying it again took 45 ms including local client startup. Every original chat field and insertion sequence matched the pre-migration table. All 28 reply IDs were restored, the notes and outstanding count were unchanged, and only the queued job with a real requester in the fixture became private. No invalid chat indexes, scan or usage entries. The table and indexes grew from 6,635,520 to 8,085,504 bytes. These timings do not predict Supabase latency or free space.
+
+### Worker replacement
+
 Built `4463492` from a Git archive on Linux arm64 with Rust 1.100.1, Node 24, pnpm 10.23.0, frozen dependencies, `RENDER=true pnpm build` and the actual `node dist/index.js` command. A minimal Debian runtime without a CA bundle failed before connecting. Including the Debian CA bundle fixed it. Render uses its existing Node environment. No new production container is required.
 
 Three successive worker containers shared a PostgreSQL 17 database and a Fakecord gateway. Each worker had its own Render instance ID, 0.5 CPU and 512 MiB with no swap. The driver and database ran separately on the same isolated loopback network. This test used synthetic messages, accelerated pages and scripted model responses. It measures local synchronization, lease ownership, normal chat and a quick history query. It excludes hosted execution, real Discord latency and production load.
@@ -215,6 +225,7 @@ Three successive worker containers shared a PostgreSQL 17 database and a Fakecor
 | Pause in both runs | A third worker waited for the lease, connected with synchronization off and replied normally. The saved progress stayed unchanged. Four test questions, four replies, one history tool response with a continuation and the edited text. Exactly three gateway identifies, zero unsolicited model calls, delegated jobs or OOM kills. |
 | Repeat on `eebe4fd` | 220,850 starting posts. Interrupted at 3,100 scanned. The second instance waited 89.57 s, resumed the checkpoint and matched every surviving ID and body. Both tombstones were clean. The third connected with sync off and the checkpoint stayed fixed. All four chat replies and a history lookup passed, 58,134,528 bytes peak across the workers, 163 s overall. |
 | After the backlog fix on `5f91b07` | Rebuilt the Linux image. With 220,850 starting posts the worker died after 3,200. The replacement waited 89.52 s and resumed at 3,200. Every surviving ID and body matched and both tombstones were empty. All four chat replies, the history lookup and the sync-off check passed. Peak memory was 31,698,944 bytes, 149 s overall. |
+| With the model and budget changes on `e468f27` | Rebuilt Linux from the committed sources. Interrupted at 2,900 of 220,850. The replacement waited 89.45 s, resumed at 2,900 and included the 145 missed posts. All surviving IDs and bodies matched. Two empty tombstones. Four replies, a paged history lookup and a stopped checkpoint on the third instance. Worker peak 33,292,288 bytes, 187 s overall. |
 
 ### Daily synchronization on a continuous worker
 
@@ -222,6 +233,8 @@ Ran the unchanged Linux worker at `eebe4fd` with the same limits and a test-only
 
 - On 45,000 posts, the first sweep completed in 3.72 s. After adding 145 posts, correcting an old one and removing another, the next sweep started at 30.38 s and ended at 32.56 s. All 45,144 surviving IDs and bodies matched.
 - At 220,850 posts, midnight arrived while the first sweep was still in progress. The first large rehearsal timed out at the driver's 120 s limit during the second pass. Repeated with a 300 s window, changing the list after 110,600 posts had been seen. The changed and deleted posts were inside the committed region. The first walk finished with 220,850. The second began at 68.53 s, caught the 145 additions, edit and deletion and completed at 134.37 s. Every one of the 220,994 surviving IDs and bodies matched. The tombstone held no text, reply or author ID. Fifty rows remained live, with 220,944 historical rows. A single gateway connection, zero jobs or charges and 36,139,008 bytes peak worker memory. The accelerated local timings exclude real Discord pacing.
+
+Repeated at `e468f27` with 20 synthetic accounts, some empty posts and a new measurement of database writes. The second walk started at 71.58 s and ended at 138.90 s. Again matched all 220,994 surviving posts after 145 additions, one edit and one deletion with no gateway event for those changes. One connection, no jobs or charges, 36,052,992 bytes peak worker memory. The PostgreSQL 17 write-ahead log advanced 227,565,040 bytes from just before worker startup to the early second sweep and 14,874,776 bytes from that sample to just after completion. The chat table and indexes occupied 98,787,328 bytes at both samples. PostgreSQL reported two row updates across both passes. Sequence allocation still advances for inserts that encounter existing rows. These are local cluster-wide samples and include checkpoint, schema and lease work. Production checkpoints, WAL compression, other indexes and concurrent writes can change the figures.
 
 ### Live models under the worker limits
 
