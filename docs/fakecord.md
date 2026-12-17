@@ -53,6 +53,8 @@ Open replay.html in each directory. Inspect trace.jsonl for model requests, acti
 
 Both commands run the Rust worker against a new local Fakecord server and temporary database. They never read production notes or write recordings. **By default, these commands use the real OpenAI API and incur charges.** Set `OPENAI_API_KEY` in the environment or `.env`. Only use synthetic messages, notes, questions and answers. The grading model also receives the expected answers. Add `--offline` to exercise the worker with scripted replies and no model calls or grades.
 
+Paid local chat here and in `pnpm fakecord --brain real` defaults to Terra. Use `CHAT_MODEL=astra pnpm brain` for the worker's production chat setting. Memory evaluation has a separate grader, which still defaults to Astra. Choose `--judge gpt-6.1-terra` for a lower-cost check. These commands are separate from the history trial's spending record. The history runner sets its models explicitly from its own flags.
+
 ```sh
 pnpm brain --channel lunch --as alice
 pnpm brain --offline "hello" "what did I just say?"

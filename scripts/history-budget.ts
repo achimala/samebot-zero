@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Client } from "pg";
 import type { LanguageModel } from "../src/fakecord/tools.generated";
+import { DEFAULT_TEST_MODEL } from "../src/fakecord/bot";
 import { usageQuery } from "./database";
 
 const ids = {
@@ -11,7 +12,7 @@ const ids = {
   terra: "gpt-6.1-terra",
 } satisfies Record<LanguageModel, string>;
 
-export function trialModel(name = "terra"): LanguageModel {
+export function trialModel(name: string = DEFAULT_TEST_MODEL): LanguageModel {
   if (!Object.hasOwn(ids, name)) throw Error("Use astra, sol or terra");
   return name as LanguageModel;
 }

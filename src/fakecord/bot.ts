@@ -8,6 +8,8 @@ import { DEFAULT_IDS } from "./server";
 
 export type BrainMode = "scripted" | "real";
 
+export const DEFAULT_TEST_MODEL = "terra";
+
 export interface BotOptions {
   /** The samebot checkout to run (default: this one). Needs node_modules. */
   botDir?: string;
@@ -50,6 +52,9 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
     GITHUB_TOKEN: "fakecord",
     RENDER_API_KEY: "fakecord",
     OPENAI_API_KEY: options.brain === "real" ? keys.openai : "fakecord",
+    // Paid local chat opts into the smaller model. Scripted scenarios still
+    // exercise worker defaults. Explicit trial settings below take priority.
+    ...(options.brain === "real" && { CHAT_MODEL: process.env.CHAT_MODEL ?? DEFAULT_TEST_MODEL }),
     OPENROUTER_API_KEY: "fakecord",
     ...options.env,
   };
