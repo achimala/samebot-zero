@@ -753,14 +753,13 @@ impl Bot {
             Work::Background => {
                 self.set_job(id, JobState::Starting).await?;
                 let private = row.environment == Some(Environment::Private);
-                let archive = private && self.archived(&row.channel);
                 if private {
                     self.discord
                         .authorize_history(row.caller().context("missing caller")?)
                         .await?;
                 }
                 let env = json!({"type":"openai_hosted","network":{"access":if private {"disabled"} else {"enabled"}},"container_size":"small"});
-                let mut tools = self.tools.background(private, archive);
+                let mut tools = self.tools.background(private);
                 if private {
                     tools.push(inference::definition()?);
                 }

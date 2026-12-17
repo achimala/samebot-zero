@@ -320,10 +320,11 @@ pub fn output_schema<T: JsonSchema>() -> Result<Value> {
     Ok(schema)
 }
 pub fn background_tool(name: &str) -> bool {
+    // The delegated archive is the frozen file. The chat reader would
+    // also see the question, its acknowledgement and later messages.
     matches!(
         name,
-        "history"
-            | "search_history"
+        "search_history"
             | "history_context"
             | "read_images"
             | "search_memory"
@@ -406,13 +407,13 @@ impl Tools {
                 .collect::<Result<_>>()?,
         ))
     }
-    pub fn background(&self, private: bool, archive: bool) -> Vec<Value> {
+    pub fn background(&self, private: bool) -> Vec<Value> {
         if !private {
             return vec![json!({"type":"web_search"})];
         }
         let mut tools = Vec::new();
         for (name, definition) in &self.0 {
-            if !background_tool(name) || (name == "history" && !archive) {
+            if !background_tool(name) {
                 continue;
             }
             let mut function = definition.clone();
