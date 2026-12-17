@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { Client } from "pg";
 import { checkIsolation, discordTrial, verifyLiveWalk } from "./history-discord";
 import { interrupt, revokeAccess } from "./history-interrupt";
+import { reserveTrial, trialModel, usage } from "./history-budget";
 import { startBot, stopBot, realKeys } from "../src/fakecord/bot";
 import { Fakecord, DEFAULT_IDS } from "../src/fakecord/server";
 import { snowflake } from "../src/fakecord/snowflake";
@@ -14,6 +15,11 @@ import { snowflake } from "../src/fakecord/snowflake";
 const { values } = parseArgs({
   options: {
     models: { type: "boolean" },
+    "chat-model": { type: "string" },
+    "background-model": { type: "string" },
+    "reader-model": { type: "string" },
+    "budget-usd": { type: "string", default: "3" },
+    "run-usd": { type: "string", default: "3" },
     packaged: { type: "boolean" },
     case: { type: "string", default: "semantic" },
     repeat: { type: "boolean" },
@@ -52,8 +58,10 @@ if (
 )
   throw Error("This trial needs --models");
 if (values.models && !realKeys(".").openai) throw Error("Live models require OPENAI_API_KEY");
-if (values.models)
-  console.warn("Live model charges apply. The $3 trial ledger starts fresh on every run. Check shared project credit.");
+const chat = trialModel(values["chat-model"]);
+const background = trialModel(values["background-model"]);
+const reader = trialModel(values["reader-model"]);
+let allowance: ReturnType<typeof reserveTrial> | undefined;
 if (values.repeat && (!["semantic", "study", "combined"].includes(scenario) || values.question))
   throw Error("Repeat a semantic, study or combined question");
 if (values.question && scenario !== "semantic") throw Error("Use --question by itself");
@@ -308,7 +316,7 @@ async function quickLookup(db: Client) {
     !quoted ||
     jobs ||
     !(native ? calls.searches && calls.context : calls.archive) ||
-    !(cost > 0 && cost < 3)
+    !(cost > 0)
   )
     throw Error("Quick lookup not verified");
 }
@@ -428,7 +436,8 @@ async function budgetRace(db: Client) {
   const caps = await db.query("select usd from samebot.usage where model='hosted reservation' order by usd desc");
   const reserved = (await db.query("select sum(usd) total from samebot.usage")).rows[0].total;
   status({ caps: caps.rows, reserved });
-  if (reserved > 3 || reserved < 2.99) throw Error("Job reservations disagree with monthly budget");
+  if (!allowance || reserved > allowance.limit || reserved < allowance.limit - 0.01)
+    throw Error("Job reservations disagree with monthly budget");
   await until(async () => (await db.query("select 1 from samebot.jobs where status='done'")).rowCount === 2, 300000);
   const settled = (
     await db.query(`select sum(usd) total,count(*) filter(where model='agents')::int hosted,
@@ -470,7 +479,7 @@ async function checkConversations(db: Client) {
     await db.query("select count(*) paid, sum(usd) cost, (select count(*) from samebot.jobs) jobs from samebot.usage")
   ).rows[0];
   status({ turns: 36, rooms: rooms.length, ...result });
-  if (result.jobs !== "0" || !(result.cost > 0 && result.cost <= 3)) throw Error("Unexpected delegation or usage");
+  if (result.jobs !== "0" || !(result.cost > 0)) throw Error("Unexpected delegation or usage");
 }
 
 async function verifyRemoval(db: Client, id?: string) {
@@ -623,7 +632,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
     throw Error("Missing or duplicate delivery");
   const ledger = (
     await db.query(
-      "select count(*)::int as children, count(*) filter(where tokens='{}')::int as uncertain,count(replay)::int as cached, count(*) filter(where id=any($1))::int as original from samebot.usage where model='gpt-6.1-terra' and research_job=$2",
+      "select count(*)::int as children, count(*) filter(where tokens='{}')::int as uncertain,count(replay)::int as cached, count(*) filter(where id=any($1))::int as original from samebot.usage where model<>'hosted reservation' and research_job=$2",
       [crashed, questionId],
     )
   ).rows[0];
@@ -636,11 +645,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       .replace(/https?:\/\/\S+/g, "")
       .replace(/(?<=\d)[,\u2009\u202f\u00a0](?=\d{3}\b)/g, "")
       .match(/\d+/g) ?? [];
-  const costs = (
-    await db.query(
-      "select model,count(*)::int as calls,sum((tokens->>'input_tokens')::int) as input,round(sum(usd)::numeric,4) as usd from samebot.usage group by model",
-    )
-  ).rows;
+  const costs = await usage(db);
   const dispatched = server.trace.events.filter((t) => t.msg === "research inference dispatched").length;
   const recovered = server.trace.events.filter((t) => t.msg === "research inference recovered").length;
   let parallel = 0,
@@ -658,10 +663,9 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       archive: server.trace.events.find((e) => e.msg === "history snapshot attached")?.data,
     });
   if (!token && ledger.children !== dispatched) throw Error("More dispatches than recorded calls");
-  if (!costs.some((x) => x.model === "agents") || !costs.some((x) => x.model === "gpt-6.3-astra"))
+  if (!costs.some((x) => x.role === "host") || !costs.some((x) => x.role === "chat"))
     throw Error("Expected live model and agent usage");
-  if (costs.some((x) => x.model === "hosted reservation") || costs.reduce((sum, x) => sum + Number(x.usd), 0) > 3)
-    throw Error("Unsettled or over budget");
+  if (costs.some((x) => x.role === "hold")) throw Error("Unsettled hosted reservation");
   if (linksOnly) {
     // The initial reply may already contain part of the requested answer.
     const posts = server.read(channel, 30).filter((m) => m.author.bot);
@@ -788,14 +792,23 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       ...(scenario !== "statistics" ? { cited, exactCount } : {}),
       ...(live ? { transport: live.counts(), recorded: server.trace.events.length } : { body }),
     });
+    if (live && (live.counts().failed || server.trace.events.length || issues.scope))
+      throw Error("Unsafe or failed private read");
     if (
-      (live && (live.counts().failed || server.trace.events.length)) ||
       Object.values(issues).some(Boolean) ||
       !links.length ||
       (scenario === "combined" && (ledger.children < 2 || ledger.uncertain)) ||
       (scenario !== "statistics" && (!cited || !exactCount))
     )
-      throw Error("Evidence incomplete");
+      verified = false;
+    // Both wordings share the same two independent walks. Preserve an
+    // accuracy failure even if the other answer succeeds. Transport, access
+    // and accounting failures above always stop the run immediately.
+    if (live && values.repeat && !verified) {
+      status({ answerVerified: false });
+      process.exitCode = 1;
+      return;
+    }
     if (values.review) await prepareReview(db, questionId, top[0].author_id, matches.rows.map((r) => r.id), body);
   } else
     status({
@@ -804,7 +817,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       evidence: evidence.map((id) => body.includes(id)),
       body,
     });
-  if (!verified) throw Error("Counts, links or monthly attachment did not match SQL");
+  if (!verified) throw Error("Incomplete evidence or counts, links or monthly attachment did not match SQL");
   if (scenario === "study") {
     const chart = [...server.discord.files.values()].find((f) => f.data.subarray(1, 4).toString() === "PNG");
     if (!chart || !evidence.every((id) => body.includes(id))) throw Error("Chart or primary evidence missing");
@@ -841,7 +854,10 @@ async function trial() {
         ...(clock ? { FAKECORD_NOW: clock } : {}),
         RENDER_INSTANCE_ID: instance,
         HISTORY_CHANNELS: sync ? channel : "",
-        MONTHLY_USD: "3",
+        CHAT_MODEL: chat,
+        BACKGROUND_MODEL: background,
+        READER_MODEL: reader,
+        MONTHLY_USD: String(allowance?.limit ?? 3),
         FAKECORD_HOSTED: values.models ? "1" : "0",
       },
     });
@@ -923,7 +939,7 @@ async function trial() {
             if (!abandoned) throw Error("Missing interrupted session");
           }
           const held = (
-            await db.query("select id,replay is not null as replay from samebot.usage where model='gpt-6.1-terra'")
+            await db.query("select id,replay is not null as replay from samebot.usage where model<>'hosted reservation' and research_job is not null")
           ).rows;
           crashed = held.map((x) => x.id);
           status({ interrupted: point, charged: crashed.length, durable: held.filter((x) => x.replay).length });
@@ -938,14 +954,15 @@ async function trial() {
         // for tool-free calls. Sampling gives a lower bound on concurrency.
         const row = (
           await db.query(
-            `select status,environment,(select count(*)::int from samebot.usage
-            where research_job=$1 and model='gpt-6.1-terra' and tokens='{}') pending
-           from samebot.jobs where id=$1`,
+            `select j.status,j.environment,j.background_model,e.state,(select count(*)::int from samebot.usage
+            where research_job=$1 and model<>'hosted reservation' and tokens='{}') pending
+           from samebot.events e left join samebot.jobs j using(id) where e.id=$1`,
             [question.id],
           )
         ).rows[0];
         concurrent = Math.max(concurrent, row?.pending ?? 0);
-        if (row?.status !== prior) {
+        if (row?.state === "failed" && !row.status) throw Error("Main model did not start the job");
+        if (row?.status && row.status !== prior) {
           status(row);
           prior = row?.status;
         }
@@ -953,7 +970,7 @@ async function trial() {
           if (scenario === "revoke" && !pause) return true;
           throw Error("Job failed");
         }
-        if (!row && server.read("general").some((m) => m.author.bot) && Date.now() - askTime > 20000)
+        if (!row?.status && server.read("general").some((m) => m.author.bot) && Date.now() - askTime > 20000)
           throw Error("No delegation");
         if (row?.status === "done" && scenario === "revoke") throw Error("Unauthorized result");
         return row?.status === "done";
@@ -988,7 +1005,11 @@ async function trial() {
     await stopBot(child);
     if (interrupted && values.models)
       await closeInterrupted(db).catch(() => console.error("Hosted cleanup unconfirmed. Inspect the trial project."));
-    await db.end();
+    try {
+      await allowance?.finish(db);
+    } finally {
+      await db.end();
+    }
     if (!token)
       status({
         warnings: server.trace.events
@@ -999,8 +1020,13 @@ async function trial() {
   }
 }
 try {
+  if (values.models) allowance = reserveTrial({
+    chat, background, reader, scenario, discord: !!live,
+    budget: Number(values["budget-usd"]), run: Number(values["run-usd"]),
+  });
   await trial();
 } catch (e) {
+  if (values.models && !allowance) throw e;
   if (stop.signal.aborted) {
     console.error("Stopping the local history trial. Check any active hosted session.");
     process.exitCode = 130;

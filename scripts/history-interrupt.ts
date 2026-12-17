@@ -57,7 +57,7 @@ export async function interrupt(db: Client, server: Fakecord, point: string) {
     await db.query("select pg_advisory_lock(41288)");
     const intercept =
       point === "dispatch"
-        ? "insert on samebot.usage for each row when (new.model='gpt-6.1-terra')"
+        ? "insert on samebot.usage for each row when (new.research_job is not null and new.model<>'hosted reservation')"
         : `update on samebot.usage for each row when (${point === "response" ? "new.replay is not null" : "old.replay is not null and new.replay is null"})`;
     await db.query(`create function stop_inference() returns trigger language plpgsql as $$
       begin perform pg_advisory_xact_lock(41288); return new; end $$;
