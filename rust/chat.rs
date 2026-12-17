@@ -65,8 +65,9 @@ impl Bot {
     pub async fn wake_turn(&self, id: &str, caller: Caller<'_>, trigger: &str) -> Result<()> {
         let ch = caller.channel.0;
         let (items, prev) = self.begin(id, ch, trigger, None).await?;
-        if let Some(msg) = self.turn(id, caller, items, prev).await? {
-            self.deliver(id, ch, &msg.content, &msg.attachments).await?;
+        if let Some((msg, requester)) = self.turn(id, caller, items, prev).await? {
+            self.deliver(id, ch, &msg.content, &msg.attachments, requester)
+                .await?;
         }
         Ok(())
     }
@@ -104,7 +105,10 @@ impl Bot {
             }
         };
         let outcome = match result {
-            Ok(Some(msg)) => self.deliver(id, ch, &msg.content, &msg.attachments).await,
+            Ok(Some((msg, requester))) => {
+                self.deliver(id, ch, &msg.content, &msg.attachments, requester)
+                    .await
+            }
             Ok(None) => Ok(()),
             Err(e) => Err(e),
         };
@@ -114,14 +118,21 @@ impl Bot {
         outcome
     }
     pub async fn say(&self, id: &str, ch: &str, text: &str) -> Result<()> {
-        self.deliver(id, ch, text, &[]).await
+        self.deliver(id, ch, text, &[], None).await
     }
-    async fn deliver(&self, id: &str, ch: &str, text: &str, paths: &[String]) -> Result<()> {
+    async fn deliver(
+        &self,
+        id: &str,
+        ch: &str,
+        text: &str,
+        paths: &[String],
+        requester: Option<Caller<'_>>,
+    ) -> Result<()> {
         self.deliver_with(
             id,
             ch,
             text,
-            None,
+            requester,
             (!paths.is_empty()).then(|| self.attachments(ch, paths)),
         )
         .await
@@ -214,13 +225,13 @@ impl Bot {
         let response = self.submit(id, ch, &mut items, None, computer).await?;
         Ok((items, Some(response)))
     }
-    async fn turn(
+    async fn turn<'a>(
         &self,
         id: &str,
-        caller: Caller<'_>,
+        caller: Caller<'a>,
         mut items: Vec<Value>,
         mut prev: Option<String>,
-    ) -> Result<Option<Reply>> {
+    ) -> Result<Option<(Reply, Option<Caller<'a>>)>> {
         let ch = caller.channel.0;
         let used = usize::from(prev.is_some());
         for step in used..=8 {
@@ -235,11 +246,14 @@ impl Bot {
                 model::Turn::Calls(items) => items,
                 model::Turn::Answer(text) => {
                     if history_reads > 0 && self.discord.authorize_history(caller).await.is_err() {
-                        return Ok(Some(Reply {
-                            content: "i couldn't verify access to this conversation's history."
-                                .into(),
-                            attachments: vec![],
-                        }));
+                        return Ok(Some((
+                            Reply {
+                                content: "i couldn't verify access to this conversation's history."
+                                    .into(),
+                                attachments: vec![],
+                            },
+                            None,
+                        )));
                     }
                     let reply: Reply =
                         serde_json::from_str(&text).context("invalid Discord message")?;
@@ -249,7 +263,7 @@ impl Bot {
                             || output.iter().any(|i| matches!(i, Item::FunctionCallOutput)),
                         "empty final answer"
                     );
-                    return Ok(Some(reply));
+                    return Ok(Some((reply, (history_reads > 0).then_some(caller))));
                 }
                 model::Turn::Resume => &[],
             };

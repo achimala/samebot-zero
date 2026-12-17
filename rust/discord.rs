@@ -60,6 +60,7 @@ impl Discord {
     }
 
     pub async fn message(&self, channel: &str, id: &str) -> Result<Option<wire::Message>> {
+        ensure!(tools::snowflake(id), "invalid message id");
         let request = self.request(Method::GET, &format!("/channels/{channel}/messages/{id}"));
         let response = Self::send(request, false).await?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
@@ -90,7 +91,7 @@ impl Discord {
         let m = wire::Message::deserialize(raw)?;
         ensure!(
             m.id == id && m.channel_id == channel,
-            "wrong edited message"
+            "wrong Discord message"
         );
         Ok(Some(m))
     }

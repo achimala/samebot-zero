@@ -52,7 +52,10 @@ it("resumes a channel scan across a filtered page and reconciles missed edits an
   await server.startDb();
   const db = new Client({ connectionString: server.db!.url });
   await db.connect();
-  const channel = server.discord.addChannel("history");
+  const channel = server.discord.addChannel("history", undefined, {
+    type: 11,
+    parent_id: server.discord.findChannel("general")!.id,
+  });
   const alice = server.discord.user("alice");
   const pages = Array.from({ length: 245 }, (_, i) => {
     const message = server.discord.createMessage(channel.id, alice, { content: "entry " + i });
@@ -84,8 +87,17 @@ it("resumes a channel scan across a filtered page and reconciles missed edits an
     }
     const list = server.rest.handle.bind(server.rest);
     let denied = true;
+    let attempts = 0;
+    const retries: unknown[] = [];
     server.rest.handle = async (request, match) => {
-      if (denied && request.path.endsWith(channel.id + "/messages")) return { status: 403, body: { code: 50001 } };
+      if (request.path.endsWith(channel.id + "/messages")) {
+        if (denied) return { status: 403, body: { code: 50001 } };
+        if (++attempts <= 3) {
+          retries.push(await cursor());
+          if (attempts === 1) return { status: 200, body: [{ ...pages.at(-1), channel_id: channel.parent_id }] };
+          if (attempts === 2) return { status: 429, body: { retry_after: 0.05 } };
+        }
+      }
       return list(request, match);
     };
     child = launch();
@@ -95,6 +107,7 @@ it("resumes a channel scan across a filtered page and reconciles missed edits an
     expect(await cursor()).toEqual(checkpoint);
     denied = false;
     await expect.poll(cursor, { timeout: 8000 }).toMatchObject({ done: true });
+    expect(retries).toEqual([checkpoint, checkpoint, checkpoint]);
     expect(await cursor()).toMatchObject({ scanned: pages.length, excluded: 100 });
     expect(await read()).toEqual(pages.filter((m) => m.type === 0).map(({ id, content }) => ({ id, body: content })));
     await stopBot(child);

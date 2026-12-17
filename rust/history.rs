@@ -379,21 +379,24 @@ impl Bot {
                 "Invalid history filters. Check UTC date range, keywords and numeric IDs."
             );
         };
-        // Never propagate response bodies, request URLs or caller-supplied data to logs.
-        match tokio::time::timeout(Duration::from_secs(12), request.read(&self.discord, caller))
-            .await
-        {
-            Ok(Ok(page)) => json!(page),
-            Ok(Err(e)) => {
-                log(Log::HistoryFailed, json!({"error":reason(&e)}));
-                json!(
-                    "History unavailable. Access, message or Discord response could not be verified. Coverage is incomplete."
-                )
-            }
-            Err(_) => {
-                log(Log::HistoryFailed, json!({"error":"timeout"}));
-                json!("History timed out. Coverage is incomplete.")
-            }
+        guarded(request.read(&self.discord, caller)).await
+    }
+}
+
+// All interactive history reads use the same deadline and redacted failures.
+// Never propagate response bodies, request URLs or caller-supplied data to logs.
+pub async fn guarded<T: serde::Serialize>(read: impl Future<Output = Result<T>>) -> Value {
+    match tokio::time::timeout(Duration::from_secs(12), read).await {
+        Ok(Ok(page)) => json!(page),
+        Ok(Err(e)) => {
+            log(Log::HistoryFailed, json!({"error":reason(&e)}));
+            json!(
+                "History unavailable. Access, message or Discord response could not be verified. Coverage is incomplete."
+            )
+        }
+        Err(_) => {
+            log(Log::HistoryFailed, json!({"error":"timeout"}));
+            json!("History timed out. Coverage is incomplete.")
         }
     }
 }

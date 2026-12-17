@@ -172,19 +172,11 @@ impl Bot {
                 .message_id
                 .as_deref()
                 .filter(|id| crate::tools::snowflake(id))
-            && let Some(m) = optional(
-                Log::ReplyLookupFailed,
-                self.discord
-                    .api(
-                        Method::GET,
-                        &format!("/channels/{ch}/messages/{id}"),
-                        Value::Null,
-                    )
-                    .await,
-            )
-            && !m.to_string().contains("sk-ant-")
         {
-            v.referenced_message = optional(Log::ReplyLookupFailed, serde_json::from_value(m));
+            v.referenced_message =
+                optional(Log::ReplyLookupFailed, self.discord.message(ch, id).await)
+                    .flatten()
+                    .map(Box::new);
         }
     }
     async fn message_row<'a>(&self, v: &'a Message) -> MessageRow<'a> {

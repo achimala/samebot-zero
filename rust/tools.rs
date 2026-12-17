@@ -55,27 +55,6 @@ impl Bot {
             .await?;
         Ok(json!("reacted"))
     }
-    pub async fn source_message(&self, ch: &str, id: &str) -> Result<Option<wire::Message>> {
-        ensure!(snowflake(id), "invalid message id");
-        match self
-            .discord
-            .api(
-                Method::GET,
-                &format!("/channels/{ch}/messages/{id}"),
-                Value::Null,
-            )
-            .await
-        {
-            Ok(message) => Ok(Some(serde_json::from_value(message)?)),
-            Err(e)
-                if e.downcast_ref::<reqwest::Error>().and_then(|e| e.status())
-                    == Some(reqwest::StatusCode::NOT_FOUND) =>
-            {
-                Ok(None)
-            }
-            Err(e) => Err(e),
-        }
-    }
     async fn chat_media(&self, caller: Caller<'_>, id: &str, args: &Media) -> Result<Value> {
         let ch = caller.channel.0;
         let kind = args.kind;
@@ -88,7 +67,7 @@ impl Bot {
         let source = if target.is_empty() {
             None
         } else {
-            let Some(source) = self.source_message(ch, target).await? else {
+            let Some(source) = self.discord.message(ch, target).await? else {
                 return Ok(json!(format!(
                     "couldn't find an image on message {target} (Discord 404)"
                 )));
@@ -159,7 +138,7 @@ impl Bot {
         let ch = caller.channel.0;
         match tool {
             Tool::ReadImages { message_id } => {
-                let Some(message) = self.source_message(ch, &message_id.0).await? else {
+                let Some(message) = self.discord.message(ch, &message_id.0).await? else {
                     return Ok(json!("Discord message not found"));
                 };
                 let images = self.vision_inputs(&message).await;
@@ -205,7 +184,9 @@ impl Bot {
                 self.remember(ch, name, text, id).await?;
                 Ok(json!("saved"))
             }
-            Tool::History(filters) => self.read_history(caller, filters).await,
+            Tool::History(filters) => {
+                Ok(history::guarded(self.read_history(caller, filters)).await)
+            }
             Tool::SearchHistory(args) => Ok(self
                 .discord_history(caller, history::Request::search(args))
                 .await),

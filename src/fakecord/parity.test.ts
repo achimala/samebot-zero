@@ -377,14 +377,6 @@ it("reads older Discord messages without indexing them and rechecks access on ea
     expect(hits).toContain(`https://discord.com/channels/${channel.guild_id}/${channel.id}/${old.id}`);
     expect(nearby).toContain("later 0");
     expect(nearby).not.toContain("later 54");
-    const db = new Client({ connectionString: server.db!.url });
-    await db.connect();
-    try {
-      expect((await db.query("select id from samebot.chat where id=$1", [old.id])).rows).toEqual([]);
-    } finally {
-      await db.end();
-    }
-
     // Remove Administrator from the synthetic @everyone role so member denies apply.
     const original = server.discord.guildPayload.bind(server.discord);
     server.discord.guildPayload = () => {
@@ -402,6 +394,35 @@ it("reads older Discord messages without indexing them and rechecks access on ea
       expect(result).toContain("unavailable");
       expect(result).not.toContain("Orchard");
     }
+
+    // A real answer can span several Discord posts. Revoke the requester
+    // immediately after the first write, before the following post starts.
+    const denied = channel.permission_overwrites;
+    channel.permission_overwrites = [];
+    const handlePost = server.rest.handle.bind(server.rest);
+    server.rest.handle = async (req, match) => {
+      const result = await handlePost(req, match);
+      if (req.method === "POST" && req.path === `/channels/${channel.id}/messages`) {
+        channel.permission_overwrites = denied;
+      }
+      return result;
+    };
+    const first = "a".repeat(2000);
+    server.brain.setScript({ replies: [{ steps: [context, { say: first + "\nprivate continuation" }] }] });
+    const request = server.say("archive", "alice", "samebot find the earlier plan");
+    const db = new Client({ connectionString: server.db!.url });
+    await db.connect();
+    try {
+      await until(async () => {
+        const state = await db.query("select state from samebot.events where id=$1", [request.id]);
+        return ["done", "failed"].includes(state.rows[0]?.state);
+      });
+      expect((await db.query("select id from samebot.chat where id=$1", [old.id])).rows).toEqual([]);
+    } finally {
+      await db.end();
+    }
+    expect(says("archive", first)).toBe(true);
+    expect(says("archive", "private continuation")).toBe(false);
   } finally {
     await stopBot(child);
     await server.stop();
