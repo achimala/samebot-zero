@@ -374,16 +374,19 @@ pub fn truncate(text: &str, mut remaining: usize) -> &str {
     text
 }
 
-// Keep paragraphs intact when the last newline is close to Discord's limit.
+// Prefer a nearby line break, then a word boundary so a citation or
+// number does not get cut in two. Fall back to UTF-16 for long runs.
 pub fn chunk_message(text: &str) -> &str {
     let chunk = truncate(text, 2000);
-    if chunk.len() < text.len()
-        && let Some((head, _)) = chunk.rsplit_once('\n')
-        && head.encode_utf16().count() >= 1800
-    {
-        return head;
+    if chunk.len() == text.len() {
+        return text;
     }
+    let close = |(head, _): &(&str, &str)| head.encode_utf16().count() >= 1800;
     chunk
+        .rsplit_once('\n')
+        .filter(close)
+        .or_else(|| chunk.rsplit_once(char::is_whitespace).filter(close))
+        .map_or(chunk, |(head, _)| head)
 }
 
 #[cfg(test)]
@@ -395,6 +398,12 @@ mod tests {
         assert_eq!(chunk_message(&format!("{line}\n{}", "a".repeat(200))), line);
         let whole = format!("{line}\n{}", "a".repeat(199));
         assert_eq!(chunk_message(&whole), whole);
+        let source = "[Source](https://discord.com/channels/123456789012345678/987654321098765432/123456789012345678)";
+        let report = format!(
+            "Earlier events\n{}{source}",
+            "several years later, ".repeat(91)
+        );
+        assert_eq!(report[chunk_message(&report).len()..].trim_start(), source);
         assert_eq!(
             chunk_message(&format!("x\n{}", "🌲".repeat(1000)))
                 .encode_utf16()
