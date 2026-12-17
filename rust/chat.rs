@@ -234,6 +234,15 @@ impl Bot {
     ) -> Result<Option<(Reply, Option<Caller<'a>>)>> {
         let ch = caller.channel.0;
         let used = usize::from(prev.is_some());
+        let denied = || {
+            Some((
+                Reply {
+                    content: "i couldn't verify access to this conversation's history.".into(),
+                    attachments: vec![],
+                },
+                None,
+            ))
+        };
         for step in used..=8 {
             let start = items.len();
             use model::Item;
@@ -249,13 +258,7 @@ impl Bot {
                 && (prev.is_none() || matches!(turn, model::Turn::Answer(_)))
                 && self.discord.authorize_history(caller).await.is_err()
             {
-                return Ok(Some((
-                    Reply {
-                        content: "i couldn't verify access to this conversation's history.".into(),
-                        attachments: vec![],
-                    },
-                    None,
-                )));
+                return Ok(denied());
             }
             let latest = match turn {
                 model::Turn::Calls(items) => items,
@@ -357,6 +360,11 @@ impl Bot {
             }
             ensure!(step < 8, "turn limit");
             let continuation = prev.as_deref().map(|p| (p, start));
+            // A page or batch can outlive the access checked before a read.
+            // Check again before sending retrieved content to the model.
+            if history_reads > 0 && self.discord.authorize_history(caller).await.is_err() {
+                return Ok(denied());
+            }
             prev = Some(
                 self.submit(id, ch, &mut items, continuation, self.computer(ch).await?)
                     .await?,

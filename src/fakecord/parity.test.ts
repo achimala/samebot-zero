@@ -387,20 +387,32 @@ it("reads older Discord messages without indexing them and rechecks access on ea
     };
     channel.permission_overwrites = [{ id: user.id, type: 1, allow: "0", deny: "65536" }];
     server.brain.setScript({ replies: [{ steps: [search, context, { say: "checked access" }] }] });
+    const beforeDenial = server.brain.toolResults.length;
     server.say("archive", "alice", "@samebot try again");
     await until(() => server.read("archive").filter(m => m.author.bot).length === 2);
     expect(says("archive", "checked access")).toBe(false);
     expect(queries).toHaveLength(3);
-    for (const result of server.brain.toolResults.slice(-2)) {
-      expect(result).toContain("unavailable");
-      expect(result).not.toContain("Orchard");
-    }
+    expect(server.brain.toolResults).toHaveLength(beforeDenial);
 
-    // Interrupt the second read with the first result already journaled.
-    // Losing access while down must prevent resending the journal to the model.
     const denied = channel.permission_overwrites;
     channel.permission_overwrites = [];
     const handlePost = server.rest.handle.bind(server.rest);
+    // Also lose access while a previously authorized read is in flight.
+    server.rest.handle = async (req, match) => {
+      const result = await handlePost(req, match);
+      if (req.query.has("around")) channel.permission_overwrites = denied;
+      return result;
+    };
+    const sent = server.brain.toolResults.length;
+    server.brain.setScript({ replies: [{ steps: [context, { say: "stale lookup" }] }] });
+    server.say("archive", "alice", "samebot fetch nearby");
+    await until(() => server.read("archive").filter(m => m.author.bot).length === 3);
+    expect(server.brain.toolResults.slice(sent).join(" ")).not.toContain(old.content);
+    expect(says("archive", "stale lookup")).toBe(false);
+
+    // Interrupt the second read with the first result already journaled.
+    // Losing access while down must prevent resending the journal to the model.
+    channel.permission_overwrites = [];
     const db = new Client({ connectionString: server.db!.url });
     await db.connect();
     try {
