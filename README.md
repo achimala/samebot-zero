@@ -10,6 +10,18 @@ Samebot is a Discord bot for one server and its members' DMs. A Rust worker owns
 
 See the [feature comparison](docs/parity.md) and [test inventory](docs/parity-tests.md) for the behavior carried across the Rust rewrite.
 
+## Searching older Discord conversations
+
+Ask in the server channel or thread you want to search, for example “Find Bob’s orchard picnic plans from last April and link the messages around the decision.” Local recall uses `search_memory`. On demand, `search_history` uses Discord’s [Search Guild Messages](https://docs.discord.com/developers/resources/message#search-guild-messages) with bot authentication. Scheduled turns cannot use history tools. Guild search is unavailable in DMs.
+
+Enable [Message Content Intent](https://docs.discord.com/developers/events/gateway#privileged-intents) in the Developer Portal and obtain approval where required. Both the bot and requester need **View Channel** and **Read Message History**. Threads inherit parent permissions and private threads require verifiable requester membership and bot access. Normal reply permissions still apply. No user token or Administrator grant is needed.
+
+- Discord filters by the current channel or thread ID, optional author ID and UTC dates from 2015 onward. Use YYYY-MM-DD for inclusive `start` and exclusive `end`. Use null for open bounds, any author or the initial `before`. The worker converts dates to exclusive snowflake bounds.
+- Up to eight trimmed keywords (128 bytes each, 1024 characters combined including spaces) form **one** space-separated `content` query. Discord uses token proximity with a default slop of two words. Order and spacing can matter. Use fewer terms to broaden the search or [] to omit the content filter.
+- One page returns up to eight linked hits, newest first. Repeat the filters with the returned `before` ID to lower `max_id`. Totals can change, cold messages can be omitted, and the default search excludes age-restricted channels. Treat results as best effort. An empty partial page has no safe cursor. Retry later if indexing is incomplete.
+- `history_context` uses [Get Channel Messages](https://docs.discord.com/developers/resources/message#get-channel-messages) for 11 nearby messages in the same conversation (including one-to-one bot DMs) and requires the linked anchor. Each tool has a 12-second deadline including permission checks and retries. A search retries indexing (202) and rate limits (429) up to three times combined using `retry_after`. A chat turn permits four history calls. Failures and exhausted budgets leave coverage incomplete.
+- Results go to the chat model and normal turn state. These tools do not backfill the local index or write notes. Keep examples and recordings synthetic.
+
 ## Run locally without Discord
 
 Install stable Rust with Cargo, Node 22 and pnpm. Use a current Linux or macOS system with a C compiler.

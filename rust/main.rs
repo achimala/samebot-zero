@@ -8,6 +8,7 @@ mod decisions;
 mod discord;
 mod funding;
 mod github;
+mod history;
 mod input;
 mod jobs;
 mod lease;

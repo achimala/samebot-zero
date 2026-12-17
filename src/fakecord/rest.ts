@@ -96,6 +96,40 @@ export class FakeRest {
     this.add("PUT", /^\/applications\/(\d+)\/commands$/, "commands", (_req, _params, body) =>
       ok(Array.isArray(body.json) ? body.json : []),
     );
+    this.add("GET", /^\/guilds\/(\d+)\/messages\/search$/, "messages.search", ({ query }, [guild]) => {
+      const channel = d.channels.get(query.get("channel_id") ?? "");
+      if (!channel || channel.guild_id !== guild) return notFound("Channel", 10003);
+      const limit = Number(query.get("limit") ?? 25);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 25) return { status: 400 };
+      const min = query.get("min_id");
+      const max = query.get("max_id");
+      const author = query.get("author_id");
+      // Approximate Discord's default token proximity for simple scripted queries.
+      const tokens = (value: string): string[] => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+      const terms = tokens(query.get("content") ?? "");
+      const hits = d.channelMessages(channel.id).filter(m => {
+        if (m.ephemeral_to || (author && author !== m.author.id)) return false;
+        if (min && BigInt(m.id) <= BigInt(min)) return false;
+        if (max && BigInt(m.id) >= BigInt(max)) return false;
+        if (!terms.length) return true;
+        const words = tokens(m.content);
+        return words.some((word, i) => {
+          if (word !== terms[0]) return false;
+          let previous = i;
+          for (const term of terms.slice(1)) {
+            const next = words.indexOf(term, previous + 1);
+            if (next < 0 || next > previous + 3) return false;
+            previous = next;
+          }
+          return true;
+        });
+      });
+      return ok({
+        doing_deep_historical_index: false,
+        total_results: hits.length,
+        messages: hits.slice(-limit).reverse().map(hit => [d.publicMessage(hit)]),
+      });
+    });
     this.add("GET", /^\/guilds\/(\d+)$/, "guild", () => ok(d.guildPayload()));
     this.add("GET", /^\/guilds\/(\d+)\/channels$/, "guild", () => ok(d.guildPayload().channels));
     this.add("POST", /^\/guilds\/(\d+)\/emojis$/, "emoji.create", (_req, _, body) => {
@@ -233,6 +267,13 @@ export class FakeRest {
     }
     const limit = Math.min(Number(query.get("limit") ?? 50) || 50, 100);
     let list = this.discord.channelMessages(channelId).filter((message) => !message.ephemeral_to);
+    const around = query.get("around");
+    if (around) {
+      const index = list.findIndex((m) => m.id === around);
+      if (index < 0) return ok([]);
+      const half = Math.floor(limit / 2);
+      list = list.slice(Math.max(0, index - half), index + half + 1);
+    }
     const before = query.get("before");
     const after = query.get("after");
     if (before) {

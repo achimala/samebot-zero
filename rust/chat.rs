@@ -197,6 +197,7 @@ impl Bot {
     ) -> Result<Option<Reply>> {
         let ch = caller.channel.0;
         let used = usize::from(prev.is_some());
+        let mut history_reads = 0;
         for step in used..=8 {
             let start = items.len();
             use model::Item;
@@ -240,6 +241,16 @@ impl Bot {
                         ensure!(self.origin == Origin::Scheduled, "unexpected silent turn");
                         silent = true;
                         continue;
+                    }
+                    Tool::SearchHistory(_) | Tool::HistoryContext { .. } => {
+                        history_reads += 1;
+                        if self.origin == Origin::Scheduled || history_reads > 4 {
+                            Ok(json!(
+                                "History unavailable for this turn. Coverage is incomplete."
+                            ))
+                        } else {
+                            action.await
+                        }
                     }
                     Tool::ReadImages { .. }
                     | Tool::ReadLogs(_)

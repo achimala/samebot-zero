@@ -23,7 +23,13 @@ pub enum Tool {
     },
     /// Save or replace a durable channel note under a stable name.
     Remember { name: String, text: String },
-    /// Search channel history and notes. A file path reads the named note.
+    /// Search Discord in this server channel or thread only, newest first. Both dates are UTC YYYY-MM-DD (start inclusive, end exclusive). Keywords form one space-separated Discord token proximity query (default slop 2, [] for any). Use null for open bounds, any author or first page. Repeat filters with the returned before ID to continue. Report gaps. Results are best effort.
+    #[cfg_attr(test, ts(skip))]
+    SearchHistory(HistorySearch),
+    /// Read the visible messages around a hit in this channel by message ID. Cite message links.
+    #[cfg_attr(test, ts(skip))]
+    HistoryContext { message_id: MessageId },
+    /// Search locally indexed channel history and notes. A file path reads the named note.
     SearchMemory { query: String },
     /// Publish a public GitHub issue on explicit request. Omit private and identifying details.
     FileIssue { title: String, description: String },
@@ -52,6 +58,15 @@ pub enum Tool {
 #[derive(Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MessageId(pub String);
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistorySearch {
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub keywords: Vec<String>,
+    pub author_id: Option<String>,
+    pub before: Option<String>,
+}
 #[derive(Clone, Copy)]
 pub struct ChannelId<'a>(pub &'a str);
 #[derive(Clone, Copy)]
@@ -325,7 +340,10 @@ impl Tools {
                 self.0
                     .iter()
                     .filter(|(name, _)| {
-                        (home || name != "scrapbook") && (scheduled || name != "stay_silent")
+                        (home || name != "scrapbook")
+                            && (scheduled || name != "stay_silent")
+                            && !(scheduled
+                                && matches!(name.as_str(), "search_history" | "history_context"))
                     })
                     .map(|(_, tool)| tool.clone()),
             )
@@ -379,7 +397,8 @@ impl Tool {
 fn strict_tool_schemas() {
     let catalog = Tools::new().unwrap();
     let tools = catalog.definitions(true, true);
-    for t in &tools[1..] {
+    let chat = catalog.definitions(false, false);
+    for t in tools[1..].iter().chain(&chat[1..]) {
         assert!(t["name"].is_string() && t["description"].is_string(), "{t}");
         let p = &t["parameters"];
         assert_eq!(p["additionalProperties"], false, "{t}");
@@ -389,7 +408,17 @@ fn strict_tool_schemas() {
         );
         assert!(!p.to_string().contains("$ref"));
     }
-    assert_eq!(tools.len(), catalog.definitions(false, false).len() + 2);
+    assert!(Tool::decode("search_history", r#"{"start":null,"end":null,"keywords":[],"author_id":null,"before":null,"channel_id":"1"}"#).is_err());
+    assert!(Tool::decode("history_context", r#"{"message_id":"7","channel_id":"1"}"#).is_err());
+    for name in ["search_history", "history_context"] {
+        assert!(chat.iter().any(|t| t["name"] == name));
+        assert!(!tools.iter().any(|t| t["name"] == name));
+    }
+    assert!(
+        !chat
+            .iter()
+            .any(|t| matches!(t["name"].as_str(), Some("scrapbook" | "stay_silent")))
+    );
     assert!(Tool::decode("schedule", r#"{"request":{"action":"cancel"}}"#).is_err());
     assert!(Tool::decode("schedule", r#"{"request":{"action":"cancel","id":1}}"#).is_ok());
     let mut plan = json!({"task":"award","at":"2030-01-01T10:00","proactive":false,"timezone":null,"repeat":"weekly"});

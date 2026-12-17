@@ -37,36 +37,66 @@ impl Discord {
         )?)
     }
     pub async fn api(&self, method: Method, path: &str, data: Value) -> Result<Value> {
+        let mut req = self.request(method, path);
+        if !data.is_null() {
+            req = req.json(&data);
+        }
+        let response = Self::send(req, false)
+            .await?
+            .error_for_status()
+            .map_err(reqwest::Error::without_url)?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NO_CONTENT {
+            return Ok(Value::Null);
+        }
+        ensure!(status.is_success(), "unexpected Discord status {status}");
+        Ok(response.json().await.map_err(reqwest::Error::without_url)?)
+    }
+
+    fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        self.http
+            .request(method, format!("{}{path}", self.base))
+            .header("Authorization", format!("Bot {}", self.token))
+    }
+
+    pub async fn search_messages(
+        &self,
+        guild: &str,
+        query: &impl serde::Serialize,
+    ) -> Result<reqwest::Response> {
+        Self::send(
+            self.request(Method::GET, &format!("/guilds/{guild}/messages/search"))
+                .query(query),
+            true,
+        )
+        .await
+    }
+
+    async fn send(request: reqwest::RequestBuilder, search: bool) -> Result<reqwest::Response> {
         let mut retries = 3;
         loop {
-            let mut req = self
-                .http
-                .request(method.clone(), format!("{}{path}", self.base))
-                .header("Authorization", format!("Bot {}", self.token));
-            if !data.is_null() {
-                req = req.json(&data);
-            }
+            let req = request
+                .try_clone()
+                .context("unable to repeat Discord request")?;
             let response = req.send().await.map_err(|e| e.without_url())?;
             let status = response.status();
-            if status.as_u16() == 429 && retries > 0 {
+            let indexing = search && status.as_u16() == 202;
+            if (status.as_u16() == 429 || indexing) && retries > 0 {
                 retries -= 1;
                 #[derive(Deserialize)]
-                struct RateLimit {
+                struct Retry {
                     retry_after: f64,
                 }
-                let body: RateLimit = response.json().await.map_err(reqwest::Error::without_url)?;
-                let delay = body.retry_after;
+                let body: Retry = response.json().await.map_err(reqwest::Error::without_url)?;
+                let delay = if indexing && body.retry_after == 0.0 {
+                    1.0
+                } else {
+                    body.retry_after
+                };
                 tokio::time::sleep(Duration::try_from_secs_f64(delay)?).await;
                 continue;
             }
-            let response = response
-                .error_for_status()
-                .map_err(reqwest::Error::without_url)?;
-            if status == reqwest::StatusCode::NO_CONTENT {
-                return Ok(Value::Null);
-            }
-            ensure!(status.is_success(), "unexpected Discord status {status}");
-            return Ok(response.json().await.map_err(reqwest::Error::without_url)?);
+            return Ok(response);
         }
     }
     pub async fn register(&self, guild: &str, emoji_guild: &str) -> Result<()> {

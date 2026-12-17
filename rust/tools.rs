@@ -204,6 +204,12 @@ impl Bot {
                 self.remember(ch, name, text, id).await?;
                 Ok(json!("saved"))
             }
+            Tool::SearchHistory(args) => Ok(self
+                .discord_history(caller, history::Request::search(args))
+                .await),
+            Tool::HistoryContext { message_id } => Ok(self
+                .discord_history(caller, history::Request::context(&message_id.0))
+                .await),
             Tool::SearchMemory { query } => Ok(json!(self.recall(ch, query).await?)),
             Tool::Scrapbook { action, query } => {
                 self.scrapbook(ch, call_id, action, query.as_deref()).await

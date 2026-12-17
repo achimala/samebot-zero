@@ -329,3 +329,142 @@ it("keeps the full 50-message history and ranks competing speaker notes across o
     await server.stop();
   }
 }, 30000);
+
+it("reads older Discord messages without indexing them and rechecks access on each call", async () => {
+  const server = new Fakecord();
+  await server.start();
+  await server.startDb();
+  const channel = server.discord.addChannel("archive");
+  const old = server.discord.createMessage(channel.id, server.discord.user("bob"), { content: "Orchard plan" });
+  for (let i = 0; i < 120; i++) server.discord.createMessage(channel.id, old.author, { content: "later " + i });
+  const child = startBot(server, { brain: "scripted" });
+  try {
+    await server.gateway.ready;
+    const says = (name: string, text: string) => server.read(name).some(m => m.author.bot && m.content === text);
+    const start = old.timestamp.slice(0, 10);
+    const end = new Date(Date.parse(start) + 86400000).toISOString().slice(0, 10);
+    const search = {
+      tool: "search_history" as const,
+      input: { start, end, keywords: ["ORCHARD", "plan"], before: null, author_id: old.author.id },
+    };
+    const context = { tool: "history_context" as const, input: { message_id: old.id } };
+    server.brain.setScript({
+      replies: [{ steps: [search, context, { say: "finished lookup" }] }],
+    });
+    const route = server.rest.match("GET", `/guilds/${channel.guild_id}/messages/search`)!.route;
+    const handle = route.handler;
+    const queries: URLSearchParams[] = [];
+    route.handler = (...args) => {
+      queries.push(args[0].query);
+      if (queries.length === 1) return { status: 202, body: { code: 110000, retry_after: 0.05 } };
+      if (queries.length === 2) return { status: 429, body: { retry_after: 0.05 } };
+      return handle(...args);
+    };
+    const user = server.say("archive", "alice", "@samebot look up the plan").author;
+    await until(() => says("archive", "finished lookup"));
+    expect(queries).toHaveLength(3);
+    const midnight = (BigInt(Date.parse(start)) - 1420070400000n) << 22n;
+    for (const query of queries) {
+      expect(query.getAll("channel_id")).toEqual([channel.id]);
+      expect(Object.fromEntries(query)).toEqual({
+        channel_id: channel.id, author_id: old.author.id, content: "ORCHARD plan",
+        min_id: String(midnight - 1n), max_id: String(midnight + (86400000n << 22n)),
+        sort_by: "timestamp", sort_order: "desc", limit: "8",
+      });
+    }
+    const [hits, nearby] = server.brain.toolResults.slice(-2);
+    expect(hits).toContain("Orchard plan");
+    expect(hits).toContain(`https://discord.com/channels/${channel.guild_id}/${channel.id}/${old.id}`);
+    expect(nearby).toContain("later 0");
+    expect(nearby).not.toContain("later 54");
+    const db = new Client({ connectionString: server.db!.url });
+    await db.connect();
+    try {
+      expect((await db.query("select id from samebot.chat where id=$1", [old.id])).rows).toEqual([]);
+    } finally {
+      await db.end();
+    }
+
+    // Remove Administrator from the synthetic @everyone role so member denies apply.
+    const original = server.discord.guildPayload.bind(server.discord);
+    server.discord.guildPayload = () => {
+      const guild = original();
+      guild.roles[0]!.permissions = "66560";
+      return guild;
+    };
+    channel.permission_overwrites = [{ id: user.id, type: 1, allow: "0", deny: "65536" }];
+    server.brain.setScript({ replies: [{ steps: [search, context, { say: "checked access" }] }] });
+    server.say("archive", "alice", "@samebot try again");
+    await until(() => says("archive", "checked access"));
+    expect(queries).toHaveLength(3);
+    for (const result of server.brain.toolResults.slice(-2)) {
+      expect(result).toContain("unavailable");
+      expect(result).not.toContain("Orchard");
+    }
+  } finally {
+    await stopBot(child);
+    await server.stop();
+  }
+}, 30000);
+
+it("paginates native thread hits and fails closed on foreign rows and exhausted retries", async () => {
+  const server = new Fakecord();
+  await server.start();
+  await server.startDb();
+  const bob = server.discord.user("bob");
+  const thread = server.discord.startThread(channel, "orchard", bob.id);
+  const parent = server.discord.createMessage(channel, bob, { content: "apple & pear parent" });
+  const rows = Array.from({ length: 9 }, (_, i) =>
+    server.discord.createMessage(thread.id, bob, { content: "apple & pear " + i }),
+  );
+  server.discord.createMessage(thread.id, bob, { content: "apple pie with lots of pear" });
+  const child = startBot(server, { brain: "scripted" });
+  try {
+    await server.gateway.ready;
+    const search = (before: string | null) => ({
+      tool: "search_history" as const,
+      input: { start: null, end: null, keywords: ["apple & pear"], author_id: null, before },
+    });
+    const route = server.rest.match("GET", `/guilds/${thread.guild_id}/messages/search`)!.route;
+    const handle = route.handler;
+    const queries: URLSearchParams[] = [];
+    route.handler = (...args) => {
+      queries.push(args[0].query);
+      return handle(...args);
+    };
+    const cursor = rows[1]!.id;
+    server.brain.setScript({ replies: [{ steps: [search(null), search(cursor), { say: "paged" }] }] });
+    server.say(thread.id, "alice", "samebot find fruit");
+    await until(() => server.read(thread.id).some(m => m.content === "paged"));
+    const [first, second] = server.brain.toolResults.slice(-2);
+    expect(queries.map(q => q.get("channel_id"))).toEqual([thread.id, thread.id]);
+    expect(queries.map(q => q.get("max_id"))).toEqual([null, cursor]);
+    expect(queries[0]!.get("content")).toBe("apple & pear");
+    expect(first).toContain("before=" + cursor);
+    expect(first).not.toContain("pear 0");
+    expect(second).toContain("pear 0");
+    expect(second).not.toContain("parent");
+
+    let attempts = 0;
+    route.handler = () => {
+      attempts++;
+      if (attempts === 1) return { status: 200, body: {
+        total_results: 1, doing_deep_historical_index: false, messages: [[parent]],
+      } };
+      return { status: attempts <= 5 ? 202 : 429, body: { retry_after: 0.01 } };
+    };
+    server.brain.setScript({ replies: [{ steps: [search(null), search(null), search(null), { say: "checked" }] }] });
+    server.say(thread.id, "alice", "samebot check again");
+    await until(() => server.read(thread.id).some(m => m.content === "checked"));
+    expect(attempts).toBe(9);
+    const [foreign, indexing, limited] = server.brain.toolResults.slice(-3);
+    expect(foreign).toContain("unavailable");
+    expect(foreign).not.toContain("parent");
+    expect(indexing).toContain("indexing");
+    expect(limited).toContain("rate limited");
+    expect(server.unknownRoutes).toEqual([]);
+  } finally {
+    await stopBot(child);
+    await server.stop();
+  }
+}, 30000);
