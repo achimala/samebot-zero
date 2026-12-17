@@ -74,6 +74,9 @@ alter table samebot.jobs add column if not exists scheduled boolean not null def
 alter table samebot.jobs add column if not exists environment text
  check (environment is null or environment in ('private','archive','network') and branch is null and run_id is null
  and (environment='network' or (not scheduled and requester is not null and requester_guild is not null and channel=thread)));
+-- Pin the resolved choice across worker replacement and interrupted uploads.
+alter table samebot.jobs add column if not exists background_model text
+ check (background_model is null or (environment is not null and background_model in ('astra','sol','terra')));
 
 alter table samebot.chat add column if not exists images jsonb not null default '[]';
 alter table samebot.chat add column if not exists reply text not null default '';

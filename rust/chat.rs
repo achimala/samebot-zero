@@ -65,7 +65,7 @@ impl Bot {
     pub async fn wake_turn(&self, id: &str, caller: Caller<'_>, trigger: &str) -> Result<()> {
         let ch = caller.channel.0;
         let (items, prev) = self.begin(id, ch, trigger, None).await?;
-        if let Some((msg, requester)) = self.turn(id, caller, items, prev).await? {
+        if let Some((msg, requester)) = self.turn(id, caller, items, prev, None).await? {
             self.deliver(id, ch, &msg.content, &msg.attachments, requester)
                 .await?;
         }
@@ -94,7 +94,7 @@ impl Bot {
             // Finish typing before any tool or reply can clear the indicator.
             let (initial, _) = tokio::join!(self.begin(id, ch, trigger, Some(v)), typing());
             let (items, prev) = initial?;
-            self.turn(id, caller, items, prev).await
+            self.turn(id, caller, items, prev, Some(&v.content)).await
         };
         tokio::pin!(future);
         let result = loop {
@@ -231,6 +231,7 @@ impl Bot {
         caller: Caller<'a>,
         mut items: Vec<Value>,
         mut prev: Option<String>,
+        request: Option<&str>,
     ) -> Result<Option<(Reply, Option<Caller<'a>>)>> {
         let ch = caller.channel.0;
         let used = usize::from(prev.is_some());
@@ -304,6 +305,17 @@ impl Bot {
                         ))
                 {
                     items.push(json!({"type":"function_call_output","call_id":call_id,"output":"Unavailable during private research. Keep conversation data private."}));
+                    continue;
+                }
+                // The agent interprets the request. Only the triggering user's
+                // own words can supply the name, even on journal replay.
+                if let Tool::BackgroundTask {
+                    requested_model: Some(model),
+                    ..
+                } = &tool
+                    && !request.is_some_and(|text| model.named_in(text))
+                {
+                    items.push(json!({"type":"function_call_output","call_id":call_id,"output":"The user did not name that model in this request. Use requested_model null for the default."}));
                     continue;
                 }
                 let action = self.tool(caller, id, call_id, &tool);

@@ -3,8 +3,6 @@
 use super::*;
 use tokio::sync::Mutex;
 
-const MODEL: &str = "gpt-6.1-terra";
-
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Inference {
@@ -118,7 +116,8 @@ impl Bot {
         }
         let consumed = consumed.context("missing hosted spend")?;
         let args = Inference::deserialize(args)?;
-        let mut body = json!({"model":MODEL,"instructions":args.instructions,"input":args.input,
+        let reader = self.model.reader;
+        let mut body = json!({"model":reader.id(),"instructions":args.instructions,"input":args.input,
             "reasoning":{"effort":"low"}});
         if let Some(schema) = args.schema {
             let schema: Value = serde_json::from_str(&schema)?;
@@ -137,7 +136,7 @@ impl Bot {
             .error_for_status()?
             .json::<Count>()
             .await?;
-        let estimate = model::inference_ceiling(count.input_tokens, args.max_output_tokens);
+        let estimate = reader.ceiling(count.input_tokens, args.max_output_tokens);
         let held = hold(&row.id);
         {
             // Serialize cap changes only. Counts and paid inference run concurrently.
@@ -174,7 +173,7 @@ impl Bot {
               values($1,$2,$3,'{}',$4,$5)",
                 key,
                 row.channel,
-                MODEL,
+                reader.id(),
                 estimate,
                 row.id
             )
@@ -203,7 +202,7 @@ impl Bot {
         // Single HTTP attempt. On an ambiguous result the existing charge prevents replay.
         log(
             Log::InferenceStarted,
-            json!({"tokens":count.input_tokens,"reserved":estimate}),
+            json!({"model":reader.id(),"tokens":count.input_tokens,"reserved":estimate}),
         );
         let response = self
             .model
@@ -214,7 +213,7 @@ impl Bot {
             .error_for_status()?
             .json::<model::Completion>()
             .await?;
-        let cost = model::inference_cost(&response.usage)?;
+        let cost = reader.price(&response.usage)?;
         let answer = response.completed_text();
         let mut tx = self.db.begin().await?;
         sqlx::query!(

@@ -41,6 +41,8 @@ pub enum Tool {
     BackgroundTask {
         task: String,
         environment: Environment,
+        /// Use null unless the author explicitly asks for a named background model in this message.
+        requested_model: Option<LanguageModel>,
     },
     /// Post a private account management button. Never request credentials in chat.
     CodingAccount {},
@@ -68,6 +70,16 @@ pub enum Environment {
     Private,
     Archive,
     Network,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema, sqlx::Type)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum LanguageModel {
+    Astra,
+    Sol,
+    Terra,
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
@@ -495,6 +507,7 @@ fn fakecord_contract() {
     for decl in [
         History::decl(),
         Environment::decl(),
+        LanguageModel::decl(),
         MessageId::decl(),
         Aspect::decl(),
         MediaKind::decl(),

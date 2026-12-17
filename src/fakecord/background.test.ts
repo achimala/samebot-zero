@@ -1,3 +1,4 @@
+import { Client } from "pg";
 import { expect, it } from "vitest";
 import { startBot, stopBot } from "./bot";
 import { Fakecord } from "./server";
@@ -59,11 +60,17 @@ it("delegates eight years of history, rechecks the requester after restart and r
     },
     brainScript: { replies: [
       { match: "internal worksheet", steps: [{ say: "About 1% of a 100k context for this channel.", attachments: ["/workspace/outputs/estimate.csv"] }] },
-      { match: "Estimate", steps: [{ tool: "background_task", input: { task, environment: "private" } }, { say: "Checking." }] },
+      { match: "Use Astra|Revisit", steps: [
+        { tool: "background_task", input: { task, environment: "private", requested_model: "astra" } },
+        { say: "Checking." },
+      ] },
+      { match: "Estimate", steps: [{ tool: "background_task", input: { task, environment: "private", requested_model: null } }, { say: "Checking." }] },
     ] },
   });
   await server.start();
   await server.startDb();
+  const db = new Client({ connectionString: server.db!.url });
+  await db.connect();
   const channel = server.discord.addChannel("archive");
   const author = server.discord.user("alice");
   const other = server.discord.addChannel("elsewhere");
@@ -91,7 +98,7 @@ it("delegates eight years of history, rechecks the requester after restart and r
     expect(inputs).toEqual([task]);
     expect(sessions[0]).toMatchObject({
       environment: { network: { access: "disabled" } },
-      agent: { multi_agent: { enabled: false }, tools: expect.arrayContaining([
+      agent: { model: "gpt-6.2-sol", multi_agent: { enabled: false }, tools: expect.arrayContaining([
         expect.objectContaining({ name: "search_history" }), expect.objectContaining({ name: "history_context" }),
       ]) },
     });
@@ -129,8 +136,9 @@ it("delegates eight years of history, rechecks the requester after restart and r
 
     channel.permission_overwrites = [];
     pending = [];
-    server.say("archive", "alice", "Samebot " + task);
+    server.say("archive", "alice", "Samebot Use Astra. " + task);
     await wait(() => replies().length > 3);
+    expect(sessions[1]).toMatchObject({agent: {model: "gpt-6.3-astra"}});
     expect(replies().slice(-2)).toEqual(["Checking.", "About 1% of a 100k context for this channel."]);
     expect(downloads).toEqual([expect.stringMatching(/\/artifacts\/table\/content$/)]);
     expect(server.read("archive").flatMap(m => m.attachments.map(a => a.filename))).toEqual(["estimate.csv"]);
@@ -150,9 +158,18 @@ it("delegates eight years of history, rechecks the requester after restart and r
     await wait(() => channel.permission_overwrites.length > 0 && replies().length === 8);
     expect(server.trace.events.some(e => e.kind === "brain.request" && String(e.text).includes("withdrawn"))).toBe(false);
     expect(downloads).toHaveLength(1);
+    // A model name in a previous request or referenced post is not a new
+    // request. Even a syntactically valid override must not launch a session.
+    channel.permission_overwrites = [];
+    const previous = server.read("archive", 50).find((m) => m.content.includes("Use Astra"))!;
+    const again = server.say("archive", "alice", "Samebot Revisit that calculation", [], previous.id);
+    await wait(() => replies().length === 9);
+    expect(sessions).toHaveLength(4);
+    expect((await db.query("select 1 from samebot.jobs where id=$1", [again.id])).rowCount).toBe(0);
     expect(server.unknownRoutes).toEqual([]);
   } finally {
     await stopBot(child);
+    await db.end();
     await server.stop();
   }
 }, 30000);

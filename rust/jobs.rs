@@ -4,12 +4,12 @@ mod snapshot;
 use super::*;
 use background::PendingCall;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use contract::{Caller, ChannelId, Environment, UserId};
+use contract::{Caller, ChannelId, Environment, LanguageModel, UserId};
 use reqwest::Method;
 
 pub enum Task<'a> {
     Fix { channel: &'a str, thread: &'a str },
-    Background(Caller<'a>, Environment),
+    Background(Caller<'a>, Environment, LanguageModel),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
@@ -42,6 +42,7 @@ struct JobRow {
     requester: Option<String>,
     requester_guild: Option<String>,
     environment: Option<Environment>,
+    background_model: Option<LanguageModel>,
 }
 enum Work<'a> {
     Background,
@@ -356,16 +357,18 @@ impl Bot {
     }
 
     pub async fn enqueue(&self, id: &str, kind: Task<'_>, task: &str) -> Result<()> {
-        let environment = match kind {
-            Task::Background(_, env) => Some(env),
-            Task::Fix { .. } => None,
+        let (environment, model) = match kind {
+            Task::Background(_, env, model) => (Some(env), Some(model)),
+            Task::Fix { .. } => (None, None),
         };
         let (ch, thread, branch, requester, guild) = match kind {
             Task::Fix { channel, thread } => (channel, thread, Some("main"), None, None),
-            Task::Background(caller, Environment::Archive) if !self.archived(caller.channel.0) => {
+            Task::Background(caller, Environment::Archive, _)
+                if !self.archived(caller.channel.0) =>
+            {
                 anyhow::bail!("archive unavailable")
             }
-            Task::Background(caller, Environment::Private | Environment::Archive)
+            Task::Background(caller, Environment::Private | Environment::Archive, _)
                 if self.origin == Origin::Chat =>
             {
                 (
@@ -376,22 +379,22 @@ impl Bot {
                     Some(caller.guild),
                 )
             }
-            Task::Background(_, Environment::Private | Environment::Archive) => {
+            Task::Background(_, Environment::Private | Environment::Archive, _) => {
                 anyhow::bail!("private tasks require a requester")
             }
-            Task::Background(caller, Environment::Network) => {
+            Task::Background(caller, Environment::Network, _) => {
                 (caller.channel.0, caller.channel.0, None, None, None)
             }
         };
         let inserted = sqlx::query!(
-            "insert into samebot.jobs(id,channel,thread,task,status,branch,scheduled,requester,requester_guild,environment)
-            values($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9) on conflict do nothing",
+            "insert into samebot.jobs(id,channel,thread,task,status,branch,scheduled,requester,requester_guild,environment,background_model)
+            values($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9,$10) on conflict do nothing",
             id,
             ch,
             thread,
             clip(task, 8000),
             branch,
-            self.origin == Origin::Scheduled, requester, guild, environment as Option<Environment>
+            self.origin == Origin::Scheduled, requester, guild, environment as Option<Environment>,model as Option<LanguageModel>
         )
         .execute(&self.db)
         .await?;
@@ -481,7 +484,8 @@ impl Bot {
         let env = json!({"type":"openai_hosted","network":{"access":"enabled"},"container_size":"large","files":[
  {"type":"inline","path":"/workspace/source.tgz","data":STANDARD.encode(archive)},
  {"type":"inline","path":"/workspace/logs.json","data":STANDARD.encode(logs.to_string())}]});
-        let agent = json!({"model":"gpt-6.3-astra","instructions":include_str!("job.md")});
+        let agent =
+            json!({"model":LanguageModel::Astra.id(),"instructions":include_str!("job.md")});
         self.start_agent(
             row,
             Some(sha),
@@ -779,7 +783,8 @@ impl Bot {
                 if private {
                     tools.push(inference::definition()?);
                 }
-                let agent = json!({"model":"gpt-6.3-astra","multi_agent":{"enabled":false},"tools":tools,"instructions":include_str!("background.md")});
+                let model = row.background_model.unwrap_or(self.model.background);
+                let agent = json!({"model":model.id(),"multi_agent":{"enabled":false},"tools":tools,"instructions":include_str!("background.md")});
                 self.start_agent(row, None, env, agent, 200).await
             }
             Work::Fix { run, revision } => {
@@ -951,7 +956,7 @@ impl Bot {
             tokio::select! {
                 Some(id) = work.next(), if !work.is_empty() => { active.remove(&id); }
                 _ = tick.tick() => {
-                    let rows = sqlx::query_as!(JobRow,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled,requester,requester_guild,environment as "environment?: Environment" from samebot.jobs
+                    let rows = sqlx::query_as!(JobRow,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled,requester,requester_guild,environment as "environment?: Environment",background_model as "background_model?: LanguageModel" from samebot.jobs
                         where status in ('queued','starting','running','publishing') order by created"#)
                         .fetch_all(&self.db).await;
                     match rows {

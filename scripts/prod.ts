@@ -152,7 +152,7 @@ async function inspect(kind: string, channel?: string) {
       "select channel,name,body,source from samebot.notes where $1::text is null or channel=$1 order by updated desc",
     usage:
       "select channel,model,count(*),sum(usd) as estimated_usd, sum((tokens->>'input_tokens')::bigint) as input,sum((tokens->'input_tokens_details'->>'cached_tokens')::bigint) as cached from samebot.usage where created>=date_trunc('month',now()) group by channel,model order by estimated_usd desc",
-    jobs: "select channel,thread,status,pr,updated from samebot.jobs order by updated desc",
+    jobs: "select channel,thread,status,pr,to_jsonb(j)->>'background_model' as background_model,updated from samebot.jobs j order by updated desc",
   };
   const client = databaseClient();
   await client.connect();

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.jobs(id,channel,thread,task,status,branch,scheduled,requester,requester_guild,environment,background_model)\n            values($1,$2,$3,$4,'queued',$5,$6,$7,$8,$9,$10) on conflict do nothing",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8bfa648d487bfc11b1393afa8426192323739c7ab2523b1fdd4fc387257d8b24"
+}

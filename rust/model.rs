@@ -4,6 +4,7 @@ use super::*;
 use async_openai::types::responses::websocket::{
     ResponsesClientEvent, ResponsesClientEventResponseCreate,
 };
+use contract::LanguageModel;
 use futures_util::SinkExt;
 use serde::Deserialize;
 use std::time::Instant;
@@ -129,6 +130,9 @@ fn omit_cache_hints(request: &mut Value) {
 
 #[derive(Clone)]
 pub struct Model {
+    pub chat: LanguageModel,
+    pub background: LanguageModel,
+    pub reader: LanguageModel,
     tx: mpsc::Sender<Pending>,
     base: String,
     key: String,
@@ -174,42 +178,70 @@ struct CacheWrites {
     ttl_12h_tokens: Option<u64>,
 }
 
-// Standard USD per million tokens, including the full-request long-context multiplier.
-pub fn inference_ceiling(input: u64, output: u32) -> f64 {
-    // Even an entirely new cache write must fit the reservation.
-    let long = input > 272_000;
-    (input as f64 * if long { 2.5 } else { 1.25 } + output as f64 * if long { 7.5 } else { 5. })
-        / 1e6
-}
-pub fn inference_cost(u: &Value) -> Result<f64> {
-    price(u, 1., 5.)
-}
-fn dollars(u: &Value) -> Result<f64> {
-    price(u, 8., 40.)
-}
+impl LanguageModel {
+    fn configured(key: &str, default: Self) -> Result<Self> {
+        let Some(value) = env::var_os(key) else {
+            return Ok(default);
+        };
+        let value = value.to_str().context("invalid model setting")?;
+        serde_json::from_value(json!(value))
+            .map_err(|_| anyhow::anyhow!("invalid {key}, expected astra, sol or terra"))
+    }
 
-fn price(u: &Value, input: f64, output: f64) -> Result<f64> {
-    let usage = Usage::deserialize(u)?;
-    let (input, output) = if usage.input_tokens > 272_000 {
-        (input * 2., output * 1.5)
-    } else {
-        (input, output)
-    };
-    let d = usage.input_tokens_details;
-    let long = d
-        .cache_write_tokens_details
-        .and_then(|v| v.ttl_12h_tokens)
-        .unwrap_or(0);
-    let fresh = usage
-        .input_tokens
-        .saturating_sub(d.cached_tokens)
-        .saturating_sub(d.cache_write_tokens);
-    Ok(((fresh as f64
-        + d.cached_tokens as f64 * 0.05
-        + (d.cache_write_tokens as f64 + long as f64) * 1.25)
-        * input
-        + usage.output_tokens as f64 * output)
-        / 1e6)
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Astra => "gpt-6.3-astra",
+            Self::Sol => "gpt-6.2-sol",
+            Self::Terra => "gpt-6.1-terra",
+        }
+    }
+
+    pub fn named_in(self, request: &str) -> bool {
+        let name = self.id().rsplit('-').next().unwrap_or_default();
+        request
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|part| part.eq_ignore_ascii_case(name))
+    }
+
+    // Standard USD per million tokens. Pricing and the reservation must
+    // use the same rates, including the full-request long-context uplift.
+    fn rates(self, tokens: u64) -> (f64, f64) {
+        let (input, output) = match self {
+            Self::Astra => (8., 40.),
+            Self::Sol => (2., 10.),
+            Self::Terra => (1., 5.),
+        };
+        if tokens > 272_000 {
+            (input * 2., output * 1.5)
+        } else {
+            (input, output)
+        }
+    }
+
+    pub fn ceiling(self, tokens: u64, max_output: u32) -> f64 {
+        let (input, output) = self.rates(tokens);
+        (tokens as f64 * input * 1.25 + max_output as f64 * output) / 1e6
+    }
+
+    pub fn price(self, u: &Value) -> Result<f64> {
+        let usage = Usage::deserialize(u)?;
+        let (input, output) = self.rates(usage.input_tokens);
+        let d = usage.input_tokens_details;
+        let long = d
+            .cache_write_tokens_details
+            .and_then(|v| v.ttl_12h_tokens)
+            .unwrap_or(0);
+        let fresh = usage
+            .input_tokens
+            .saturating_sub(d.cached_tokens)
+            .saturating_sub(d.cache_write_tokens);
+        Ok(((fresh as f64
+            + d.cached_tokens as f64 * 0.05
+            + (d.cache_write_tokens as f64 + long as f64) * 1.25)
+            * input
+            + usage.output_tokens as f64 * output)
+            / 1e6)
+    }
 }
 impl Model {
     pub fn new(http: reqwest::Client, test: bool) -> Result<Self> {
@@ -230,6 +262,9 @@ impl Model {
             }
         });
         Ok(Self {
+            chat: LanguageModel::configured("CHAT_MODEL", LanguageModel::Astra)?,
+            background: LanguageModel::configured("BACKGROUND_MODEL", LanguageModel::Sol)?,
+            reader: LanguageModel::configured("READER_MODEL", LanguageModel::Terra)?,
             tx,
             base,
             key,
@@ -437,7 +472,7 @@ impl Bot {
         mut body: Value,
         prev: Option<(&str, &[Value])>,
     ) -> Result<Completion> {
-        let model = "gpt-6.3-astra";
+        let model = self.model.chat.id();
         body["model"] = json!(model);
         body["store"] = json!(false);
         body["prompt_cache_options"] = json!({"mode":"explicit","ttl":"30m"});
@@ -447,11 +482,11 @@ impl Bot {
         let r: Completion = serde_json::from_value(self.model.generate(lane, body, prev).await?)?;
         ensure!(!r.id.is_empty(), "empty response id");
         let received = std::time::Instant::now();
-        let cost = dollars(&r.usage)?;
+        let cost = self.model.chat.price(&r.usage)?;
         sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,$3,$4,$5,$6) on conflict do nothing",r.id,channel,model,&r.usage,cost,self.origin==Origin::Scheduled).execute(&self.db).await?;
         log(
             Log::ModelUsage,
-            json!({"channel":channel,"cost":cost,"usage":r.usage,"id":lane,
+            json!({"channel":channel,"model":model,"cost":cost,"usage":r.usage,"id":lane,
                 "budget_ms":(request-start).as_millis(),"model_ms":(received-request).as_millis(),
                 "usage_write_ms":received.elapsed().as_millis()}),
         );
@@ -614,13 +649,21 @@ fn reads_rejection_paths_without_logging_provider_prose() {
 #[test]
 fn cache_prices_are_not_additive() {
     let u = json!({"input_tokens":10000,"output_tokens":500,"input_tokens_details":{"cached_tokens":6000,"cache_write_tokens":3000,"cache_write_tokens_details":{"ttl_12h_tokens":1000}}});
-    assert!((dollars(&u).unwrap() - 0.0704).abs() < 1e-8);
+    assert!((LanguageModel::Astra.price(&u).unwrap() - 0.0704).abs() < 1e-8);
 }
 
 #[test]
 fn incomplete_accounting_is_not_free() {
-    assert!(dollars(&json!({"input_tokens":200})).is_err());
-    assert!(dollars(&json!({"input_tokens":"200","output_tokens":10})).is_err());
+    assert!(
+        LanguageModel::Astra
+            .price(&json!({"input_tokens":200}))
+            .is_err()
+    );
+    assert!(
+        LanguageModel::Astra
+            .price(&json!({"input_tokens":"200","output_tokens":10}))
+            .is_err()
+    );
     assert!(serde_json::from_value::<Completion>(json!({"output":[],"usage":{}})).is_err());
 }
 

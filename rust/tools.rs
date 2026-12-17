@@ -157,9 +157,18 @@ impl Bot {
             Tool::StartFix(args) => self.start_fix(id, caller.channel, caller.user, args).await,
             Tool::CodingAccount {} => self.coding_button(ch).await,
             Tool::JobStatus {} => self.status(ch).await,
-            Tool::BackgroundTask { task, environment } => {
-                self.enqueue(id, jobs::Task::Background(caller, *environment), task)
-                    .await?;
+            Tool::BackgroundTask {
+                task,
+                environment,
+                requested_model,
+            } => {
+                let model = requested_model.unwrap_or(self.model.background);
+                self.enqueue(
+                    id,
+                    jobs::Task::Background(caller, *environment, model),
+                    task,
+                )
+                .await?;
                 Ok(json!("queued"))
             }
             Tool::FileIssue { title, description } => self.issue(title, description).await,
