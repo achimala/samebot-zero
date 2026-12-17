@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Client } from "pg";
 import type { LanguageModel } from "../src/fakecord/tools.generated";
+import { usageQuery } from "./database";
 
 const ids = {
   astra: "gpt-6.3-astra",
@@ -16,15 +17,7 @@ export function trialModel(name = "terra"): LanguageModel {
 }
 
 export async function usage(db: Client) {
-  // Chat and child calls may now use the same model. Only child charges
-  // reference the job. The hosted receipt uses its session ID.
-  return (await db.query(`
-    select case when u.model='agents' then 'host' when u.model='hosted reservation' then 'hold'
-                when u.research_job is not null then 'reader' else 'chat' end as role,
-           coalesce(j.background_model,u.model) as model, count(*)::int as calls,
-           sum((u.tokens->>'input_tokens')::bigint) as input, sum(u.usd) as usd
-    from samebot.usage u left join samebot.jobs j on u.model='agents' and u.id=j.session
-    group by 1,2 order by 1,2`)).rows;
+  return (await db.query(usageQuery("trial"))).rows;
 }
 
 export function reserveTrial(options: {

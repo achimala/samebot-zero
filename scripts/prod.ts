@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { databaseClient } from "./database";
+import { databaseClient, usageQuery } from "./database";
 import pino from "pino";
 import { RENDER_SERVICE_ID, type ReadLogsInput, RenderLogs } from "./render-logs";
 
@@ -25,6 +25,9 @@ const RENDER_API = "https://api.render.com/v1";
 /** Settings worth knowing about. Only whether they're set is shown, never values. */
 const SETTINGS = [
   "OPENAI_API_KEY",
+  "CHAT_MODEL",
+  "BACKGROUND_MODEL",
+  "READER_MODEL",
   "GOOGLE_API_KEY",
   "OPENROUTER_API_KEY",
   "SUPABASE_DB_CONNECTION_URI",
@@ -164,6 +167,7 @@ async function inspect(kind: string, channel?: string) {
       return;
     }
     if (rows[0].archive) {
+      queries.usage = usageQuery("month");
       queries.sessions = "select channel,count(*),max(created) as last from samebot.chat where origin='live' group by channel order by last desc";
       queries.session = "select created,author,body from samebot.chat where channel=$1 and origin='live' order by seq desc";
     } else if (kind === "history") {

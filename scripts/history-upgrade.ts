@@ -51,6 +51,7 @@ try {
     });
   assert.ok(!cli("history").includes(channel));
   assert.ok(cli("sessions").includes(channel));
+  cli("usage");
   const old = await inspect(reply.id);
   assert.equal(old.reply_id, undefined);
   assert.ok(old.reply.includes("old orchard"));
@@ -126,7 +127,7 @@ try {
   await stopBot(child);
 
   last = server.gateway.identifiedAt;
-  child = startBot(server, { brain: "scripted" });
+  child = startBot(server, { brain: "scripted", env: { CHAT_MODEL: "terra" } });
   await until(async () => last !== server.gateway.identifiedAt);
   await delay(1000);
   assert.deepEqual((await db.query("select completed::text,scanned from samebot.history_sync")).rows, checkpoint);
@@ -137,6 +138,8 @@ try {
   server.brain.setScript({ replies: [{ steps: [{ say: "ordinary reply" }] }] });
   server.say("general", "alice", "@samebot are you still here?");
   await until(async () => server.read("general").some((m) => m.author.bot && m.content === "ordinary reply"));
+  const costs = cli("usage");
+  assert.ok(costs.includes("chat") && costs.includes("gpt-6.1-terra"));
   console.log("Disabling sync preserved the checkpoint, imports, note and job. Ordinary chat still replied.");
 } finally {
   await stopBot(child);

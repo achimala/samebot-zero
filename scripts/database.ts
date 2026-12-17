@@ -21,3 +21,19 @@ export function databaseClient() {
   if (!uri) throw new Error("Set SUPABASE_DB_CONNECTION_URI");
   return new Client({ connectionString: databaseUrl(uri) });
 }
+
+// A model can serve more than one role. A hosted receipt uses its session
+// ID. Reader charges reference the job even while the result is uncertain.
+export function usageQuery(scope: "trial" | "month") {
+  const monthly = scope === "month";
+  return `select case when u.model='agents' then 'host' when u.model='hosted reservation' then 'hold'
+                      when u.research_job is not null then 'reader' else 'chat' end as role,
+                 coalesce(j.background_model,u.model) as model, ${monthly ? "u.channel," : ""}
+                 count(*)::int as calls, sum(u.usd) as ${monthly ? "estimated_usd" : "usd"},
+                 count(*) filter(where u.research_job is not null and u.tokens='{}')::int as pending,
+                 sum((u.tokens->>'input_tokens')::bigint) as input,
+                 sum((u.tokens->'input_tokens_details'->>'cached_tokens')::bigint) as cached
+          from samebot.usage u left join samebot.jobs j on u.model='agents' and u.id=j.session
+          ${monthly ? "where u.created>=date_trunc('month',now())" : ""}
+          group by 1,2 ${monthly ? ",u.channel order by estimated_usd desc" : "order by 1,2"}`;
+}
