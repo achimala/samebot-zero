@@ -10,8 +10,6 @@ create table if not exists samebot.chat (
  seq bigserial primary key, id text unique not null, channel text not null,
  author text not null, body text not null, created timestamptz not null default now()
 );
-create index if not exists history on samebot.chat(channel,seq desc);
-create index if not exists chat_time on samebot.chat(channel,created desc,seq desc);
 create index if not exists words on samebot.chat using gin(to_tsvector('simple',body));
 create table if not exists samebot.notes (
  channel text not null, name text not null, body text not null, source text not null,
@@ -87,6 +85,10 @@ alter table samebot.chat add column if not exists reply_id text;
 alter table samebot.chat add column if not exists edited timestamptz;
 alter table samebot.chat add column if not exists origin text not null default 'live'
  check (origin in ('live','history','deleted'));
+-- An archive walk can insert years of history above the live summary cursor.
+-- Keep recent context and consolidation independent of the size of that walk.
+create index if not exists live_seq on samebot.chat(channel,seq desc) where origin='live';
+create index if not exists live_time on samebot.chat(channel,created desc,seq desc) where origin='live';
 create index if not exists chat_reply on samebot.chat(channel,reply_id) where reply_id is not null;
 
 create table if not exists samebot.computers (
