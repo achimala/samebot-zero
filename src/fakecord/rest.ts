@@ -233,6 +233,13 @@ export class FakeRest {
     }
     const limit = Math.min(Number(query.get("limit") ?? 50) || 50, 100);
     let list = this.discord.channelMessages(channelId).filter((message) => !message.ephemeral_to);
+    const around = query.get("around");
+    if (around) {
+      const index = list.findIndex((m) => m.id === around);
+      if (index < 0) return ok([]);
+      const half = Math.floor(limit / 2);
+      list = list.slice(Math.max(0, index - half), index + half + 1);
+    }
     const before = query.get("before");
     const after = query.get("after");
     if (before) {

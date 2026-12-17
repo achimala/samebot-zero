@@ -10,6 +10,18 @@ type Step =
   | { delay: number }
   | { say: string }
   | Tool
+  // Scripted history calls are checked against the worker's strict schema below.
+  | {
+      tool: "search_history";
+      input: {
+        start: string | null;
+        end: string | null;
+        keywords: string[];
+        author_id: string | null;
+        before: string | null;
+      };
+    }
+  | { tool: "history_context"; input: { message_id: string } }
   | { invalidCall: { tool: string; input: unknown } }
   | { error: { code: string; param?: string; message?: string } }
   | { disconnect: true };

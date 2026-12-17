@@ -329,3 +329,69 @@ it("keeps the full 50-message history and ranks competing speaker notes across o
     await server.stop();
   }
 }, 30000);
+
+it("reads older Discord messages without indexing them and rechecks access on each call", async () => {
+  const server = new Fakecord();
+  await server.start();
+  await server.startDb();
+  const channel = server.discord.addChannel("archive");
+  const old = server.discord.createMessage(channel.id, server.discord.user("bob"), { content: "Orchard plan" });
+  for (let i = 0; i < 55; i++) server.discord.createMessage(channel.id, old.author, { content: "later " + i });
+  const child = startBot(server, { brain: "scripted" });
+  try {
+    await server.gateway.ready;
+    const says = (name: string, text: string) => server.read(name).some(m => m.author.bot && m.content === text);
+    const search = {
+      tool: "search_history" as const,
+      input: { start: null, end: null, keywords: ["ORCHARD"], before: null, author_id: old.author.id },
+    };
+    const context = { tool: "history_context" as const, input: { message_id: old.id } };
+    server.brain.setScript({
+      replies: [{ steps: [search, context, { say: "finished lookup" }] }],
+    });
+    const route = server.rest.match("GET", `/channels/${channel.id}/messages`)!.route;
+    const handle = route.handler;
+    let attempts = 0;
+    route.handler = (...args) => {
+      if (args[0].query.get("limit") === "100" && ++attempts === 1) {
+        return { status: 429, body: { retry_after: 0.05 } };
+      }
+      return handle(...args);
+    };
+    const user = server.say("archive", "alice", "@samebot look up the plan").author;
+    await until(() => says("archive", "finished lookup"));
+    expect(attempts).toBe(2);
+    const [hits, nearby] = server.brain.toolResults.slice(-2);
+    expect(hits).toContain("Orchard plan");
+    expect(hits).toContain(`https://discord.com/channels/${channel.guild_id}/${channel.id}/${old.id}`);
+    expect(nearby).toContain("later 0");
+    expect(nearby).not.toContain("later 54");
+    const db = new Client({ connectionString: server.db!.url });
+    await db.connect();
+    try {
+      expect((await db.query("select id from samebot.chat where id=$1", [old.id])).rows).toEqual([]);
+    } finally {
+      await db.end();
+    }
+
+    // Remove Administrator from the synthetic @everyone role so member denies apply.
+    const original = server.discord.guildPayload.bind(server.discord);
+    server.discord.guildPayload = () => {
+      const guild = original();
+      guild.roles[0]!.permissions = "66560";
+      return guild;
+    };
+    channel.permission_overwrites = [{ id: user.id, type: 1, allow: "0", deny: "65536" }];
+    server.brain.setScript({ replies: [{ steps: [search, context, { say: "checked access" }] }] });
+    server.say("archive", "alice", "@samebot try again");
+    await until(() => says("archive", "checked access"));
+    expect(attempts).toBe(2);
+    for (const result of server.brain.toolResults.slice(-2)) {
+      expect(result).toContain("unavailable");
+      expect(result).not.toContain("Orchard");
+    }
+  } finally {
+    await stopBot(child);
+    await server.stop();
+  }
+}, 30000);

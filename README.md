@@ -10,6 +10,17 @@ Samebot is a Discord bot for one server and its members' DMs. A Rust worker owns
 
 See the [feature comparison](docs/parity.md) and [test inventory](docs/parity-tests.md) for the behavior carried across the Rust rewrite.
 
+## Searching older Discord conversations
+
+Ask in the conversation you want to search, for example “Find the picnic plans from last April and link the messages around the decision.” Local recall uses `search_memory`. On demand, `search_history` and `history_context` use Discord's bot-authenticated [Get Channel Messages](https://discord.com/developers/docs/resources/message#get-channel-messages) endpoint. They read only the current channel, thread or one-to-one bot DM. Scheduled turns cannot use them.
+
+Enable **Message Content Intent** in the Developer Portal. Both the bot and requester need **View Channel** and **Read Message History** in the server channel. Threads inherit parent permissions and private threads require verifiable requester membership and bot access. Normal reply permissions still apply. No user token or Administrator grant is needed.
+
+- Search uses UTC dates from 2015 onward, with inclusive `start` and exclusive `end` in YYYY-MM-DD format. Supply null for either open bound, optional `author_id` or initial `before`. All keywords must occur in the message text, ignoring case (up to eight terms, 128 bytes each, empty list for any). Attachments and embeds are outside text search.
+- Each search reads up to 100 messages newest first and returns up to eight linked snippets. Keep filters unchanged and pass the returned `before` ID to continue. A partial page with zero matches leaves older messages unchecked. Completion applies only to the remaining visible range for that cursor.
+- Context requests 11 messages around a message ID and requires the anchor to be present. Each tool has a 12-second deadline including permission checks and Discord rate-limit retries. A chat turn permits four history calls. An access failure, timeout or exhausted budget leaves coverage incomplete.
+- Results go to the chat model and normal turn state. These tools do not backfill the local index or write notes. Keep examples and recordings synthetic.
+
 ## Run locally without Discord
 
 Install stable Rust with Cargo, Node 22 and pnpm. Use a current Linux or macOS system with a C compiler.
