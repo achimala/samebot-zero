@@ -52,6 +52,10 @@ messages! {
     FollowUpDecision = 30, "follow-up decision";
     GatewayError = 40, "gateway error";
     HistoryFailed = 40, "history read failed";
+    HistoryPage = 30, "history page read";
+    HistoryRetry = 30, "Discord search retry";
+    HistoryBudget = 30, "quick history allowance used";
+    HistoryLimited = 40, "history coverage limited";
     ImageHistoryFailed = 40, "image history failed";
     InteractionReplyFailed = 40, "interaction reply failed";
     JobFailed = 50, "job failed";
@@ -200,6 +204,8 @@ fn diagnostic(row: &Row) -> Option<Diagnostic<'_>> {
         "" => None,
         "Missing Access"
         | "Discord rate limited"
+        | "Discord indexing"
+        | "invalid history filters"
         | "monthly model limit reached"
         | "monthly automation limit reached"
         | "invalid tool arguments"

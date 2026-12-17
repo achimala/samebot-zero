@@ -343,6 +343,11 @@ impl Bot {
             .count();
         let more = rows.len() > take;
         rows.truncate(take);
+        log(
+            Log::HistoryPage,
+            json!({"tool":"history","rows":take,"more":more,
+             "partial":transcript.coverage["completed"].is_null()}),
+        );
         let next = rows.last().filter(|_| more).map(|r| r.id.as_str());
         let prefix = format!(
             "https://discord.com/channels/{}/{}/",

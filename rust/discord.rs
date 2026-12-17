@@ -119,6 +119,9 @@ impl Discord {
             let indexing = search && status.as_u16() == 202;
             if (status.as_u16() == 429 || indexing) && retries > 0 {
                 retries -= 1;
+                if search {
+                    log(Log::HistoryRetry, json!({"status":status.as_u16()}));
+                }
                 #[derive(Deserialize)]
                 struct Retry {
                     retry_after: f64,

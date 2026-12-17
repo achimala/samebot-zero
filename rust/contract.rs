@@ -343,6 +343,8 @@ pub fn history_tool(name: &str) -> bool {
     matches!(name, "history" | "search_history" | "history_context")
 }
 
+pub const QUICK_HISTORY_READS: usize = 4;
+
 // Once a lookup enters a chat turn, keep retrieved text out of public
 // delegates, persistent computer files, side effects and web requests.
 pub fn research_tool(name: &str) -> bool {
@@ -366,10 +368,14 @@ impl Tools {
         }
         tool
     }
-    pub fn research(&self, archive: bool) -> Vec<Value> {
+    pub fn research(&self, archive: bool, reads: usize) -> Vec<Value> {
         self.0
             .iter()
-            .filter(|(name, _)| research_tool(name) && (archive || name != "history"))
+            .filter(|(name, _)| {
+                research_tool(name)
+                    && (archive || name != "history")
+                    && (reads < QUICK_HISTORY_READS || !history_tool(name))
+            })
             .map(|(name, definition)| Self::chat_tool(name, definition, Some(Environment::Private)))
             .collect()
     }

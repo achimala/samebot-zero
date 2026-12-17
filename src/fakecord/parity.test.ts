@@ -509,15 +509,32 @@ it("paginates native thread hits and fails closed on foreign rows and exhausted 
       } };
       return { status: attempts <= 5 ? 202 : 429, body: { retry_after: 0.01 } };
     };
-    server.brain.setScript({ replies: [{ steps: [search(null), search(null), search(null), { say: "checked" }] }] });
+    const reply = server.brain.reply.bind(server.brain);
+    let offered: (string | undefined)[] = [];
+    server.brain.reply = (req, http) => {
+      offered = req.tools?.map(t => t.name) ?? [];
+      return reply(req, http);
+    };
+    server.brain.setScript({ replies: [{ steps: [
+      search(null), search(null), search(null),
+      { tool: "history_context", input: { message_id: rows[0]!.id } },
+      { say: "checked" },
+    ] }] });
     server.say(thread.id, "alice", "samebot check again");
     await until(() => server.read(thread.id).some(m => m.content === "checked"));
     expect(attempts).toBe(9);
-    const [foreign, indexing, limited] = server.brain.toolResults.slice(-3);
+    const [foreign, indexing, limited, last] = server.brain.toolResults.slice(-4);
     expect(foreign).toContain("unavailable");
     expect(foreign).not.toContain("parent");
     expect(indexing).toContain("indexing");
     expect(limited).toContain("rate limited");
+    expect(last).toContain(rows[0]!.id);
+    expect(offered).toContain("background_task");
+    expect(offered).not.toContain("search_history");
+    expect(offered).not.toContain("history_context");
+    const gaps = server.trace.events.filter(e => e.msg === "history coverage limited").map(e => e.data);
+    expect(gaps).toEqual([expect.objectContaining({ status: 202 }), expect.objectContaining({ status: 429 })]);
+    expect(JSON.stringify(gaps)).not.toContain("pear");
     expect(server.unknownRoutes).toEqual([]);
   } finally {
     await stopBot(child);

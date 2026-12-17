@@ -228,19 +228,32 @@ impl Request {
                 let response = discord.search_messages(caller.guild, &query).await?;
                 match response.status().as_u16() {
                     202 => {
+                        log(
+                            Log::HistoryLimited,
+                            json!({"status":202,"error":"Discord indexing"}),
+                        );
                         return Ok(
                             "Discord is still indexing. Coverage incomplete. Try again later."
                                 .into(),
                         );
                     }
                     429 => {
+                        log(
+                            Log::HistoryLimited,
+                            json!({"status":429,"error":"Discord rate limited"}),
+                        );
                         return Ok(
                             "Discord search rate limited. Coverage incomplete. Try again later."
                                 .into(),
                         );
                     }
                     200 => (),
-                    _ => anyhow::bail!("Discord search failed"),
+                    _ => {
+                        response
+                            .error_for_status()
+                            .map_err(reqwest::Error::without_url)?;
+                        anyhow::bail!("unexpected Discord search status")
+                    }
                 }
                 let page: SearchPage =
                     response.json().await.map_err(reqwest::Error::without_url)?;
@@ -314,12 +327,20 @@ impl Request {
         let heading = match self {
             Self::Context(_) => {
                 ensure!(anchor_seen, "missing anchor");
+                log(
+                    Log::HistoryPage,
+                    json!({"tool":"history_context","rows":lines.len()}),
+                );
                 lines.reverse();
                 "Nearby messages (oldest first)".into()
             }
             Self::Search { start, .. } => {
                 let (total, indexing) = metadata.context("missing search metadata")?;
                 let count = lines.len();
+                log(
+                    Log::HistoryPage,
+                    json!({"tool":"search_history","rows":count,"indexing":indexing,"matches":total}),
+                );
                 let mut status =
                     format!("Discord search · {count} returned · approximately {total} matches");
                 if indexing {
@@ -375,6 +396,10 @@ struct Row {
 impl Bot {
     pub async fn discord_history(&self, caller: Caller<'_>, request: Result<Request>) -> Value {
         let Ok(request) = request else {
+            log(
+                Log::HistoryFailed,
+                json!({"error":"invalid history filters"}),
+            );
             return json!(
                 "Invalid history filters. Check UTC date range, keywords and numeric IDs."
             );

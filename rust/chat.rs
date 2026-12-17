@@ -222,7 +222,7 @@ impl Bot {
             Log::ChatPrepared,
             json!({"id":id,"age_ms":age,"queue_ms":queue_ms,"prepare_ms":preparing.elapsed().as_millis()}),
         );
-        let response = self.submit(id, ch, &mut items, None, computer).await?;
+        let response = self.submit(id, ch, &mut items, None, computer, 0).await?;
         Ok((items, Some(response)))
     }
     async fn turn<'a>(
@@ -315,11 +315,17 @@ impl Bot {
                     }
                     Tool::History(_) | Tool::SearchHistory(_) | Tool::HistoryContext { .. } => {
                         history_reads += 1;
-                        if self.origin == Origin::Scheduled || history_reads > 4 {
+                        if self.origin == Origin::Scheduled {
+                            Ok(json!("History is unavailable on scheduled turns."))
+                        } else if history_reads > contract::QUICK_HISTORY_READS {
+                            // Parallel calls can exhaust the allowance in a single response.
                             Ok(json!(
-                                "History unavailable for this turn. Coverage is incomplete."
+                                "Quick lookup allowance used. For more evidence, delegate a private background_task."
                             ))
                         } else {
+                            if history_reads == contract::QUICK_HISTORY_READS {
+                                log(Log::HistoryBudget, json!({}));
+                            }
                             action.await
                         }
                     }
@@ -366,8 +372,15 @@ impl Bot {
                 return Ok(denied());
             }
             prev = Some(
-                self.submit(id, ch, &mut items, continuation, self.computer(ch).await?)
-                    .await?,
+                self.submit(
+                    id,
+                    ch,
+                    &mut items,
+                    continuation,
+                    self.computer(ch).await?,
+                    history_reads,
+                )
+                .await?,
             );
         }
         anyhow::bail!("turn limit")
@@ -380,11 +393,10 @@ impl Bot {
         items: &mut Vec<Value>,
         prev: Option<(&str, usize)>,
         computer: Value,
+        reads: usize,
     ) -> Result<String> {
-        let restricted = self.private_trial() || model::turn_items(items)?.iter().any(|item|
-            matches!(item, model::Item::FunctionCall {name, ..} if contract::history_tool(name)));
-        let tools = if restricted {
-            self.tools.research(self.archived(ch))
+        let tools = if self.private_trial() || reads > 0 {
+            self.tools.research(self.archived(ch), reads)
         } else {
             let mut tools = self.tools.definitions(
                 ch == self.home,
