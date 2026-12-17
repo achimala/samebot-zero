@@ -306,7 +306,7 @@ async fn main() -> Result<()> {
         .replace("postgresql+psycopg://", "postgresql://")
         .parse::<sqlx::postgres::PgConnectOptions>()?
         .statement_cache_capacity(0);
-    let db = if test {
+    let db = if test && env_or("FAKECORD_POSTGRES", "") != "docker" {
         sqlx::postgres::PgPoolOptions::new()
             .max_connections(1)
             .connect_with(options)

@@ -10,6 +10,9 @@ pub struct Reply {
 }
 
 impl Bot {
+    fn private_trial(&self) -> bool {
+        self.test && env_or("FAKECORD_PRIVATE", "") == "1"
+    }
     pub async fn chat(&self, id: &str, ch: &str, mut message: wire::Message) -> Result<()> {
         self.fill_reply(ch, &mut message).await;
         let v = &message;
@@ -118,6 +121,7 @@ impl Bot {
             id,
             ch,
             text,
+            None,
             (!paths.is_empty()).then(|| self.attachments(ch, paths)),
         )
         .await
@@ -127,6 +131,7 @@ impl Bot {
         id: &str,
         ch: &str,
         text: &str,
+        requester: Option<Caller<'_>>,
         mut files: Option<impl Future<Output = Result<Vec<discord::File>>>>,
     ) -> Result<()> {
         let mut rest = text.trim();
@@ -141,8 +146,14 @@ impl Bot {
                     "nonce": nonce, "enforce_nonce": true
                 });
                 let path = format!("/channels/{ch}/messages");
-                if let Some(pending) = pending {
-                    let files = pending.await?;
+                let files = match pending {
+                    Some(task) => Some(task.await?),
+                    None => None,
+                };
+                if let Some(caller) = requester {
+                    self.discord.authorize_history(caller).await?;
+                }
+                if let Some(files) = files {
                     self.discord
                         .multipart(Method::POST, path, payload, files, "")
                         .await
@@ -212,14 +223,24 @@ impl Bot {
     ) -> Result<Option<Reply>> {
         let ch = caller.channel.0;
         let used = usize::from(prev.is_some());
-        let mut history_reads = 0;
         for step in used..=8 {
             let start = items.len();
             use model::Item;
             let output = model::turn_items(&items)?;
+            // Count calls already answered, including a persisted turn after restart.
+            let mut history_reads = output.iter().rev().skip_while(|item|
+                !matches!(item, Item::FunctionCallOutput)).filter(|item|
+                matches!(item, Item::FunctionCall {name, ..} if contract::history_tool(name))).count();
             let latest = match model::next_turn(&output)? {
                 model::Turn::Calls(items) => items,
                 model::Turn::Answer(text) => {
+                    if history_reads > 0 && self.discord.authorize_history(caller).await.is_err() {
+                        return Ok(Some(Reply {
+                            content: "i couldn't verify access to this conversation's history."
+                                .into(),
+                            attachments: vec![],
+                        }));
+                    }
                     let reply: Reply =
                         serde_json::from_str(&text).context("invalid Discord message")?;
                     ensure!(
@@ -250,6 +271,19 @@ impl Bot {
                         continue;
                     }
                 };
+                if (history_reads > 0 || self.private_trial())
+                    && (!contract::research_tool(name)
+                        || matches!(
+                            tool,
+                            Tool::BackgroundTask {
+                                environment: contract::Environment::Network,
+                                ..
+                            }
+                        ))
+                {
+                    items.push(json!({"type":"function_call_output","call_id":call_id,"output":"Unavailable during private research. Keep conversation data private."}));
+                    continue;
+                }
                 let action = self.tool(caller, id, call_id, &tool);
                 let result = match &tool {
                     Tool::StaySilent {} => {
@@ -320,12 +354,19 @@ impl Bot {
         prev: Option<(&str, usize)>,
         computer: Value,
     ) -> Result<String> {
-        let mut tools = self.tools.definitions(
-            ch == self.home,
-            self.origin == Origin::Scheduled,
-            self.archived(ch),
-        );
-        tools.push(computer);
+        let restricted = self.private_trial() || model::turn_items(items)?.iter().any(|item|
+            matches!(item, model::Item::FunctionCall {name, ..} if contract::history_tool(name)));
+        let tools = if restricted {
+            self.tools.research(self.archived(ch))
+        } else {
+            let mut tools = self.tools.definitions(
+                ch == self.home,
+                self.origin == Origin::Scheduled,
+                self.archived(ch),
+            );
+            tools.push(computer);
+            tools
+        };
         let schema = contract::output_schema::<Reply>()?;
         let req = json!({
             "text": {"format": {"type":"json_schema","name":"discord_message","strict":true,"schema":schema}},

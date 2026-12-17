@@ -29,6 +29,10 @@ messages! {
     PrivateCleanupFailed = 40, "private session cleanup failed";
     ArchiveFailed = 40, "history scan failed";
     ArchiveComplete = 30, "history scan complete";
+    InferenceStarted = 30, "research inference dispatched";
+    InferenceFinished = 30, "research inference settled";
+    InferenceReplayed = 30, "research inference recovered";
+    InferenceUnknown = 40, "unconfirmed research inference";
     BackfillFailed = 40, "backfill failed";
     BuildSuccessful = 30, "==> Build successful";
     ChannelLookupFailed = 40, "channel lookup failed";

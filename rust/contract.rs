@@ -37,7 +37,7 @@ pub enum Tool {
     FileIssue { title: String, description: String },
     /// Implement an explicitly requested change. In a review thread this revises the current PR.
     StartFix(Fix),
-    /// Delegate long work. Choose private for Discord research, private data, analysis and local files (no internet), or network for public web tasks (no Discord tools). Give the goal and relevant constraints. Never pass private context to a network job.
+    /// Delegate one complete job per incoming message. Choose private for Discord research, private data, analysis and local files. It has code, parallel tool-free model calls and no internet. Use network for public web tasks without Discord data or tools. Include all parts of the question and the desired deliverable.
     BackgroundTask {
         task: String,
         environment: Environment,
@@ -333,8 +333,31 @@ pub fn background_tool(name: &str) -> bool {
     )
 }
 
+pub fn history_tool(name: &str) -> bool {
+    matches!(name, "history" | "search_history" | "history_context")
+}
+
+// Once a lookup enters a chat turn, keep retrieved text out of public
+// delegates, persistent computer files, side effects and web requests.
+pub fn research_tool(name: &str) -> bool {
+    history_tool(name) || matches!(name, "search_memory" | "background_task" | "job_status")
+}
+
 pub struct Tools(Vec<(String, Value)>);
 impl Tools {
+    pub fn research(&self, archive: bool) -> Vec<Value> {
+        self.0.iter()
+            .filter(|(name, _)| research_tool(name) && (archive || name != "history"))
+            .map(|(name, definition)| {
+                let mut tool = definition.clone();
+                if name == "background_task" {
+                    tool["parameters"]["properties"]["environment"]["enum"] = json!(["private"]);
+                    tool["description"] = json!("Delegate one complete private job for this message. It has code, independent model calls and no public network.");
+                }
+                tool
+            })
+            .collect()
+    }
     pub fn new() -> Result<Self> {
         // Schemars emits one branch per tagged variant. Validate its structure once
         // so a generator change can't silently advertise null names or arguments.

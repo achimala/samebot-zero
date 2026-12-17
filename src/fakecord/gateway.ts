@@ -28,6 +28,7 @@ export class FakeGateway {
     private readonly discord: FakeDiscord,
     private readonly trace: Trace,
     private readonly onActivity: () => void,
+    private readonly trialToken?: string,
   ) {
     this.ready = new Promise((resolve) => {
       this.markReady = resolve;
@@ -74,6 +75,10 @@ export class FakeGateway {
         this.send(connection, { op: 11, d: null, s: null, t: null });
         return;
       case 2:
+        if (this.trialToken && (payload.d as {token?:string})?.token !== "Bot " + this.trialToken) {
+          connection.socket.close(4004);
+          return;
+        }
         this.trace.record("gateway", { dir: "in", op: 2, event: "IDENTIFY" });
         this.onActivity();
         this.identify(connection);

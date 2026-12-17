@@ -112,8 +112,15 @@ impl Bot {
                     .send()
                     .await?
                     .error_for_status()?;
-                tokio::time::sleep(Duration::from_secs(3)).await;
-                r = delete().await?;
+                // Cancellation is asynchronous. DELETE is safe to repeat
+                // until the provider observes the turn stopping.
+                for seconds in [1, 2, 4, 8, 16] {
+                    tokio::time::sleep(Duration::from_secs(seconds)).await;
+                    r = delete().await?;
+                    if r.status() != reqwest::StatusCode::CONFLICT {
+                        break;
+                    }
+                }
             }
             if r.status() != reqwest::StatusCode::NOT_FOUND {
                 r.error_for_status()?;

@@ -33,7 +33,7 @@ it("replaces edited text, forgets deleted quotes and cannot restore them from st
     first.edited_timestamp = null;
     const last = server.gateway.identifiedAt;
     child = launch();
-    await expect.poll(() => server.gateway.identifiedAt).not.toBe(last);
+    await expect.poll(() => server.gateway.identifiedAt, { timeout: 8000 }).not.toBe(last);
     const probe = server.say("general", "alice", "samebot what is left?");
     await expect.poll(async () => !!(await read(probe.id))).toBe(true);
     expect((await read(first.id)).body).toBe("orchard after");

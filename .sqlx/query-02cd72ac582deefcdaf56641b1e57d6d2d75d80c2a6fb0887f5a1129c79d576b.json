@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.usage set replay=null where research_job=$1 and replay is not null",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "02cd72ac582deefcdaf56641b1e57d6d2d75d80c2a6fb0887f5a1129c79d576b"
+}

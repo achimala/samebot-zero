@@ -19,6 +19,8 @@ export interface FakecordOptions {
   /** Extra ms before a route is handled, by route name or prefix ("typing", "message", "*"). */
   latency?: Record<string, number>;
   tracePath?: string;
+  /** Authenticate the loopback gateway and Discord REST, disable control and recording. */
+  trialToken?: string;
   brainScript?: BrainScript;
   /** Probability answered for each decisions question, by name. Default 0 (fail closed). */
   decisions?: Record<string, number>;
@@ -76,8 +78,13 @@ export class Fakecord {
   private latency: Record<string, number>;
   unknownRoutes: string[] = [];
 
+  get privateTrial() {
+    return !!this.options.trialToken;
+  }
+
   constructor(private readonly options: FakecordOptions = {}) {
-    this.trace = new Trace(options.tracePath);
+    if (options.trialToken && (options.tracePath || options.host)) throw new Error("Private trials require unrecorded loopback");
+    this.trace = new Trace(options.tracePath, !!options.trialToken);
     this.brain = new ScriptedBrain(options.brainScript ?? {}, this.trace, () => this.touch());
     this.github = new FakeGitHub(options.github ?? {}, this.trace);
     this.decisions = options.decisions ?? {};
@@ -87,7 +94,7 @@ export class Fakecord {
   async start(): Promise<string> {
     const server = createServer((request, response) => {
       void this.route(request, response).catch((error: unknown) => {
-        console.error("[fakecord] handler failed", error);
+        if (!this.options.trialToken) console.error("[fakecord] handler failed", error);
         if (!response.headersSent) {
           response.writeHead(500, { "content-type": "application/json" });
         }
@@ -111,7 +118,7 @@ export class Fakecord {
       this.trace,
     );
     this.rest = new FakeRest(this.discord, this.trace);
-    this.gateway = new FakeGateway(this.discord, this.trace, () => this.touch());
+    this.gateway = new FakeGateway(this.discord, this.trace, () => this.touch(), this.options.trialToken);
     server.on("upgrade", (request, socket, head) => {
       if (request.url?.startsWith("/gateway")) {
         this.gateway.handleUpgrade(request, socket, head);
@@ -410,6 +417,10 @@ export class Fakecord {
     const body = await readBody(request);
     const path = url.pathname;
 
+    if (this.options.trialToken && (!path.startsWith("/api/v10/") ||
+        request.headers.authorization !== "Bot " + this.options.trialToken)) {
+      return json(response, 403, {});
+    }
     if (path.startsWith("/_fakecord/")) {
       await this.control(path.slice("/_fakecord/".length), url.searchParams, body, response);
       return;
@@ -505,6 +516,8 @@ export class Fakecord {
         if (path.endsWith("/sessions")) {
           const { metadata, environment } = JSON.parse(body.toString());
           json(response, 200, { id: (environment.files ? "code_" : "background_") + metadata.samebot_job });
+        } else if (path.endsWith("/turns")) {
+          json(response, 200, { data: [{ status: "completed" }] });
         } else if (path.endsWith("/artifacts")) {
           const outputs = ["after.mp4", "before.html", "change.json", "before.mp4"];
           if (this.options.diagram) outputs.unshift("diagram.png");
@@ -640,7 +653,7 @@ export class Fakecord {
     const line = `${method} ${path}`;
     this.unknownRoutes.push(line);
     this.trace.record("unknown-route", { area, method, path });
-    console.error(`\x1b[41m\x1b[97m[fakecord] UNKNOWN ${area.toUpperCase()} ROUTE: ${line}\x1b[0m`);
+    if (!this.options.trialToken) console.error(`\x1b[41m\x1b[97m[fakecord] UNKNOWN ${area.toUpperCase()} ROUTE: ${line}\x1b[0m`);
   }
 
   /** Render's logs and events endpoints, from the scenario's renderLogs. */

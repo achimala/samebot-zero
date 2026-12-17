@@ -26,7 +26,7 @@ export class Trace {
   readonly startedAt = Date.now();
   readonly events: TraceEvent[] = [];
 
-  constructor(private readonly path?: string) {
+  constructor(private readonly path?: string, private readonly disabled = false) {
     if (path) {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, "");
@@ -47,6 +47,7 @@ export class Trace {
   record(kind: string, data: Record<string, unknown> = {}): TraceEvent {
     const at = Date.now();
     const event: TraceEvent = { t: at - this.startedAt, at, kind, ...data };
+    if (this.disabled) return {t: event.t, at, kind};
     this.events.push(event);
     if (this.path) {
       appendFileSync(this.path, `${JSON.stringify(event)}\n`);

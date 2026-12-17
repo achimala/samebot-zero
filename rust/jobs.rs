@@ -1,4 +1,5 @@
 mod background;
+mod inference;
 mod snapshot;
 use super::*;
 use background::PendingCall;
@@ -111,14 +112,31 @@ struct Session {
     usage: Value,
     spend_control: Option<Spend>,
 }
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
 enum AgentState {
     InProgress,
     RequiresAction,
     Idle,
+    BudgetReached,
+    Failed,
     #[serde(other)]
     Stopped,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum TurnState {
+    Queued,
+    InProgress,
+    Waiting,
+    Completed,
+    Failed,
+    Cancelled,
+}
+#[derive(Deserialize)]
+struct HostedTurn {
+    status: TurnState,
 }
 #[derive(Deserialize)]
 struct Spend {
@@ -409,16 +427,20 @@ impl Bot {
     ) -> Result<()> {
         let id = &row.id;
         let task = &row.task;
-        let remaining = self.check_budget(row.scheduled).await?;
-        if row.scheduled {
-            cap = cap.min((remaining * 100.) as i32);
-            ensure!(cap > 0, "insufficient automation budget");
+        let private = row.environment == Some(Environment::Private);
+        if private {
+            cap = self.reserve_session(row, cap).await?;
+        } else {
+            let remaining = self.check_budget(row.scheduled).await?;
+            if row.scheduled {
+                cap = cap.min((remaining * 100.) as i32);
+                ensure!(cap > 0, "insufficient automation budget");
+            }
         }
         let mut body = json!({
             "environment":env, "agent":agent, "input":task,
             "spend_control":{"limit":cap}, "metadata":{"samebot_job":id}
         });
-        let private = row.environment == Some(Environment::Private);
         if self.test && env_or("FAKECORD_HOSTED", "0") == "1" {
             ensure!(
                 private,
@@ -439,15 +461,25 @@ impl Bot {
             id: String,
             environment: Option<wire::Id>,
         }
-        let session = self
-            .agents(Method::POST, "")?
-            .json(&body)
-            .send()
-            .await?
-            .error_for_status()?
-            .json::<Created>()
-            .await?;
+        let response = self.agents(Method::POST, "")?.json(&body).send().await?;
+        if private
+            && response.status().is_client_error()
+            && response.status() != reqwest::StatusCode::REQUEST_TIMEOUT
+        {
+            // A definite rejection never created a billable session. Unknown
+            // outcomes retain the reservation for operator reconciliation.
+            self.release_session(id).await?;
+        }
+        let session = response.error_for_status()?.json::<Created>().await?;
         let session_id = session.id.as_str();
+        // Save the session before transferring any private data. A restarted
+        // worker can then close an interrupted upload instead of losing its ID.
+        if let Err(e) = self.running(id, session_id, parent).await {
+            if private {
+                self.discard_private(session_id).await;
+            }
+            return Err(e);
+        }
         if snapshot {
             let result = self
                 .attach_history(row, session_id, session.environment)
@@ -457,7 +489,7 @@ impl Bot {
                 return Err(err);
             }
         }
-        self.running(id, session_id, parent).await
+        Ok(())
     }
     async fn running(&self, id: &str, session_id: &str, parent: Option<String>) -> Result<()> {
         sqlx::query!(
@@ -667,7 +699,11 @@ impl Bot {
                         .await?;
                 }
                 let env = json!({"type":"openai_hosted","network":{"access":if private {"disabled"} else {"enabled"}},"container_size":"small"});
-                let agent = json!({"model":"gpt-6.3-astra","multi_agent":{"enabled":false},"tools":self.tools.background(private,archive),"instructions":include_str!("background.md")});
+                let mut tools = self.tools.background(private, archive);
+                if private {
+                    tools.push(inference::definition()?);
+                }
+                let agent = json!({"model":"gpt-6.3-astra","multi_agent":{"enabled":false},"tools":tools,"instructions":include_str!("background.md")});
                 self.start_agent(row, None, env, agent, 200).await
             }
             Work::Fix { run, revision } => {
@@ -727,56 +763,133 @@ impl Bot {
                 };
                 if info.status == AgentState::RequiresAction {
                     ensure!(row.branch.is_none(), "unexpected coding session action");
-                    poll_result(self.answer_calls(row, session, info.required_actions).await)?;
+                    if info.required_actions.is_empty() {
+                        log(
+                            Log::PollFailed,
+                            json!({"error":"pending actions unavailable"}),
+                        );
+                        return Ok(());
+                    }
+                    poll_result(
+                        self.answer_calls(
+                            row,
+                            session,
+                            info.required_actions,
+                            info.spend_control.and_then(|s| s.consumed),
+                        )
+                        .await,
+                    )?;
                     return Ok(());
                 }
                 if info.status == AgentState::InProgress {
                     return Ok(());
                 }
-                let cost = info
-                    .spend_control
-                    .and_then(|spend| spend.consumed)
-                    .context("missing agent spend")?
-                    / 100.;
-                sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,'agents',$3,$4,$5) on conflict do nothing",session,&row.channel,&info.usage,cost,row.scheduled).execute(&self.db).await?;
-                ensure!(info.status == AgentState::Idle, "job stopped");
+                // The initial message is submitted as an event after the files.
+                // The session can still read idle before that turn is visible.
+                let mut complete = info.status == AgentState::Idle;
+                if complete && row.caller().is_some() {
+                    let turns = self
+                        .agent_get::<Page<HostedTurn>>(&format!("/{session}/turns?limit=1"))
+                        .await;
+                    let Some(turns) = poll_result(turns)? else {
+                        return Ok(());
+                    };
+                    match turns.data.first().map(|t| &t.status) {
+                        None
+                        | Some(TurnState::Queued | TurnState::Waiting | TurnState::InProgress) => {
+                            log(Log::PollFailed, json!({"error":"waiting for hosted turn"}));
+                            return Ok(());
+                        }
+                        Some(TurnState::Completed) => (),
+                        Some(TurnState::Failed | TurnState::Cancelled) => complete = false,
+                    }
+                }
+                let Some(spent) = info.spend_control.and_then(|s| s.consumed) else {
+                    log(
+                        Log::PollFailed,
+                        json!({"error":"hosted spend unavailable","state":format!("{:?}", info.status)}),
+                    );
+                    ensure!(complete && row.caller().is_some(), "missing agent spend");
+                    return Ok(());
+                };
+                let cost = spent / 100.;
+                self.settle_session(row, session, &info.usage, cost).await?;
+                self.clear_answers(id).await?;
+                if !complete {
+                    log(
+                        Log::PollFailed,
+                        json!({"error":"hosted turn stopped","state":format!("{:?}",info.status)}),
+                    );
+                    anyhow::bail!("job stopped");
+                }
                 self.set_job(id, JobState::Publishing).await?;
                 self.finish_job(row, session, None).await?;
                 if row.caller().is_some() {
                     self.discard_private(session).await;
                 }
+                if row.branch.is_none() {
+                    self.set_job(id, JobState::Done).await?;
+                }
                 Ok(())
             }
         }
     }
+    async fn process_job(&self, row: JobRow) -> String {
+        if let Err(e) = self.advance(&row).await {
+            let id = &row.id;
+            if row.caller().is_some() {
+                if let Some(session) = &row.session {
+                    self.discard_private(session).await;
+                }
+                optional(Log::PrivateCleanupFailed, self.clear_answers(id).await);
+            }
+            log(Log::JobFailed, json!({"id":id,"error":reason(&e)}));
+            let changed = optional(
+                Log::JobStateWriteFailed,
+                sqlx::query!("update samebot.jobs set status='failed',updated=now() where id=$1 and status<>'review'",id)
+                    .execute(&self.db).await,
+            );
+            let text = if changed.is_some_and(|r| r.rows_affected() == 0) {
+                "PR is open, but posting review controls failed. Check GitHub."
+            } else {
+                "job stopped. check the run and any open PR before retrying."
+            };
+            optional(
+                Log::JobNotificationFailed,
+                self.say(&format!("e{id}"), &row.thread, text).await,
+            );
+        }
+        row.id
+    }
+
     pub async fn jobs(self) {
+        // The worker lease is exclusive. Keep at most one advance per ID while
+        // long uploads or pending model calls yield to other sessions.
+        let mut active = std::collections::HashSet::new();
+        let mut work = futures_util::stream::FuturesUnordered::new();
+        let mut tick = tokio::time::interval(Duration::from_millis(if self.simulated_agents() {
+            200
+        } else {
+            5000
+        }));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            match sqlx::query_as!(JobRow,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled,requester,requester_guild,environment as "environment?: Environment" from samebot.jobs
-                where status in ('queued','starting','running','publishing') order by created"#).fetch_all(&self.db).await {
-                Ok(rows) => {
-                    for row in rows {
-                        if let Err(e) = self.advance(&row).await {
-                            if row.caller().is_some() && let Some(session)=&row.session{self.discard_private(session).await;}
-                            let id: &str = &row.id;
-                            log(Log::JobFailed, json!({"id":id,"error":e.to_string()}));
-                            let changed = optional(Log::JobStateWriteFailed,sqlx::query!("update samebot.jobs set status='failed',updated=now() where id=$1 and status<>'review'",id).execute(&self.db).await);
-                            let text = if changed.is_some_and(|r| r.rows_affected()==0) {
-                                "PR is open, but posting review controls failed. Check GitHub."
-                            } else {
-                                "job stopped. check the run and any open PR before retrying."
-                            };
-                            optional(Log::JobNotificationFailed,self.say(&format!("e{id}"), &row.thread, text).await);
-                        }
+            tokio::select! {
+                Some(id) = work.next(), if !work.is_empty() => { active.remove(&id); }
+                _ = tick.tick() => {
+                    let rows = sqlx::query_as!(JobRow,r#"select id,channel,thread,task,status as "status!: JobState",branch,run_id,pr,sha,session,scheduled,requester,requester_guild,environment as "environment?: Environment" from samebot.jobs
+                        where status in ('queued','starting','running','publishing') order by created"#)
+                        .fetch_all(&self.db).await;
+                    match rows {
+                        Ok(rows) => for row in rows {
+                            if active.insert(row.id.clone()) {
+                                work.push(self.process_job(row));
+                            }
+                        },
+                        Err(e) => log(Log::JobQueueUnavailable, json!({"error":reason(&e.into())})),
                     }
                 }
-                Err(e) => log(Log::JobQueueUnavailable, json!({"error":e.to_string()})),
             }
-            tokio::time::sleep(Duration::from_millis(if self.simulated_agents() {
-                200
-            } else {
-                5000
-            }))
-            .await;
         }
     }
 }

@@ -395,7 +395,8 @@ it("reads older Discord messages without indexing them and rechecks access on ea
     channel.permission_overwrites = [{ id: user.id, type: 1, allow: "0", deny: "65536" }];
     server.brain.setScript({ replies: [{ steps: [search, context, { say: "checked access" }] }] });
     server.say("archive", "alice", "@samebot try again");
-    await until(() => says("archive", "checked access"));
+    await until(() => server.read("archive").filter(m => m.author.bot).length === 2);
+    expect(says("archive", "checked access")).toBe(false);
     expect(queries).toHaveLength(3);
     for (const result of server.brain.toolResults.slice(-2)) {
       expect(result).toContain("unavailable");

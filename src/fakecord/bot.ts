@@ -35,6 +35,7 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
   return {
     PATH: dirname(ffmpeg.path) + delimiter + process.env.PATH,
     SAMEBOT_TEST: "1",
+    FAKECORD_POSTGRES: process.env.FAKECORD_POSTGRES,
     FAKECORD_URL: fakecord.url,
     DISCORD_TOKEN: "fakecord-token",
     DISCORD_APP_ID: fakecord.discord.bot.id,
@@ -53,6 +54,7 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
 }
 
 export function startBot(fakecord: Fakecord, options: BotOptions): ChildProcess {
+  if (fakecord.privateTrial && options.logPath) throw new Error("Private trials cannot record logs");
   const botDir = resolve(options.botDir ?? ".");
   const binary = join(process.env.CARGO_TARGET_DIR ?? join(botDir, "target"), "debug", "samebot");
   if (!existsSync(binary)) throw new Error("Run cargo build first");
@@ -88,7 +90,7 @@ export function startBot(fakecord: Fakecord, options: BotOptions): ChildProcess 
 }
 
 export async function stopBot(child: ChildProcess) {
-  if (child.exitCode !== null) {
+  if (child.exitCode !== null || child.signalCode !== null) {
     return;
   }
   const exited = new Promise((resolve) => child.once("exit", resolve));

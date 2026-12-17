@@ -127,7 +127,20 @@ pub struct Completion {
     pub id: String,
     pub output: Vec<Value>,
     // Keep the entire provider record, including fields that don't affect this price.
-    usage: Value,
+    pub usage: Value,
+    status: Option<Status>,
+}
+
+impl Completion {
+    pub fn completed_text(&self) -> Result<String> {
+        ensure!(
+            matches!(self.status, Some(Status::Completed)),
+            "incomplete response"
+        );
+        let result = text(&self.output)?;
+        ensure!(!result.is_empty(), "missing model output");
+        Ok(result)
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -149,8 +162,27 @@ struct CacheWrites {
     ttl_12h_tokens: Option<u64>,
 }
 
+// Standard USD per million tokens, including the full-request long-context multiplier.
+pub fn inference_ceiling(input: u64, output: u32) -> f64 {
+    // Even an entirely new cache write must fit the reservation.
+    let long = input > 272_000;
+    (input as f64 * if long { 2.5 } else { 1.25 } + output as f64 * if long { 7.5 } else { 5. })
+        / 1e6
+}
+pub fn inference_cost(u: &Value) -> Result<f64> {
+    price(u, 1., 5.)
+}
 fn dollars(u: &Value) -> Result<f64> {
+    price(u, 8., 40.)
+}
+
+fn price(u: &Value, input: f64, output: f64) -> Result<f64> {
     let usage = Usage::deserialize(u)?;
+    let (input, output) = if usage.input_tokens > 272_000 {
+        (input * 2., output * 1.5)
+    } else {
+        (input, output)
+    };
     let d = usage.input_tokens_details;
     let long = d
         .cache_write_tokens_details
@@ -160,11 +192,11 @@ fn dollars(u: &Value) -> Result<f64> {
         .input_tokens
         .saturating_sub(d.cached_tokens)
         .saturating_sub(d.cache_write_tokens);
-    Ok((fresh as f64 * 8.
-        + d.cached_tokens as f64 * 0.4
-        + d.cache_write_tokens as f64 * 10.
-        + long as f64 * 10.
-        + usage.output_tokens as f64 * 40.)
+    Ok(((fresh as f64
+        + d.cached_tokens as f64 * 0.05
+        + (d.cache_write_tokens as f64 + long as f64) * 1.25)
+        * input
+        + usage.output_tokens as f64 * output)
         / 1e6)
 }
 impl Model {
@@ -341,12 +373,16 @@ impl Bot {
         Ok(serde_json::from_str(&text(&result.output)?)?)
     }
     pub async fn spending(&self) -> Result<(f64, f64)> {
+        Self::ledger(&mut *self.db.acquire().await?).await
+    }
+    pub(crate) async fn ledger(db: &mut sqlx::PgConnection) -> Result<(f64, f64)> {
         let row = sqlx::query!(r#"select coalesce(sum(usd),0) as "spent!",coalesce(sum(usd) filter(where scheduled),0) as "automatic!"
-            from samebot.usage where created>=date_trunc('month',now())"#).fetch_one(&self.db).await?;
+            from samebot.usage where created>=date_trunc('month',now()) or
+              (model='hosted reservation' and exists(select from samebot.jobs
+                where id=research_job and status in ('starting','running')))"#).fetch_one(db).await?;
         Ok((row.spent, row.automatic))
     }
-    pub async fn check_budget(&self, scheduled: bool) -> Result<f64> {
-        let (spent, automatic) = self.spending().await?;
+    pub(crate) fn remaining((spent, automatic): (f64, f64), scheduled: bool) -> Result<f64> {
         let mut remaining = env_or("MONTHLY_USD", "180").parse::<f64>()? - spent;
         ensure!(remaining > 0., "monthly model limit reached");
         if scheduled {
@@ -354,6 +390,9 @@ impl Bot {
             ensure!(remaining > 0., "monthly automation limit reached");
         }
         Ok(remaining)
+    }
+    pub async fn check_budget(&self, scheduled: bool) -> Result<f64> {
+        Self::remaining(self.spending().await?, scheduled)
     }
     pub async fn response(
         &self,

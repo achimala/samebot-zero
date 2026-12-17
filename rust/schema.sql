@@ -152,3 +152,9 @@ create index if not exists chat_snowflake on samebot.chat(channel,lpad(id,20,'0'
 alter table samebot.jobs add column if not exists environment text
  check (environment is null or environment in ('private','network') and branch is null and run_id is null
  and (environment='network' or (not scheduled and requester is not null and requester_guild is not null and channel=thread)));
+
+-- A held job and each of its in-flight calls count against the same ledger.
+-- Keep the answer only until the session consumes it, for transport replay.
+alter table samebot.usage add column if not exists research_job text;
+alter table samebot.usage add column if not exists replay text;
+create index if not exists pending_answers on samebot.usage(research_job) where replay is not null;
