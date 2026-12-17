@@ -11,6 +11,8 @@ export type BrainMode = "scripted" | "real";
 export interface BotOptions {
   /** The samebot checkout to run (default: this one). Needs node_modules. */
   botDir?: string;
+  /** Use the built package, or run its Rust worker directly for crash tests. */
+  entry?: "package" | "worker";
   brain: BrainMode;
   logPath?: string;
   logLevel?: string;
@@ -56,10 +58,13 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
 export function startBot(fakecord: Fakecord, options: BotOptions): ChildProcess {
   if (fakecord.privateTrial && options.logPath) throw new Error("Private trials cannot record logs");
   const botDir = resolve(options.botDir ?? ".");
-  const binary = join(process.env.CARGO_TARGET_DIR ?? join(botDir, "target"), "debug", "samebot");
-  if (!existsSync(binary)) throw new Error("Run cargo build first");
+  const binary = options.entry
+    ? join(botDir, "dist", "samebot")
+    : join(process.env.CARGO_TARGET_DIR ?? join(botDir, "target"), "debug", "samebot");
+  if (!existsSync(binary)) throw new Error(options.entry ? "Run pnpm build first" : "Run cargo build first");
   mkdirSync(join(botDir, ".fakecord"), { recursive: true });
-  const child = spawn(binary, [], {
+  const launcher = options.entry === "package";
+  const child = spawn(launcher ? process.execPath : binary, launcher ? ["dist/index.js"] : [], {
     cwd: botDir,
     env: botEnv(fakecord, options),
     stdio: ["ignore", "pipe", "pipe"],

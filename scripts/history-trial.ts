@@ -14,6 +14,7 @@ import { snowflake } from "../src/fakecord/snowflake";
 const { values } = parseArgs({
   options: {
     models: { type: "boolean" },
+    packaged: { type: "boolean" },
     case: { type: "string", default: "semantic" },
     repeat: { type: "boolean" },
     review: { type: "boolean" },
@@ -51,6 +52,8 @@ if (
 )
   throw Error("This trial needs --models");
 if (values.models && !realKeys(".").openai) throw Error("Live models require OPENAI_API_KEY");
+if (values.models)
+  console.warn("Live model charges apply. The $3 trial ledger starts fresh on every run. Check shared project credit.");
 if (values.repeat && (!["semantic", "study", "combined"].includes(scenario) || values.question))
   throw Error("Repeat a semantic, study or combined question");
 if (values.question && scenario !== "semantic") throw Error("Use --question by itself");
@@ -72,7 +75,7 @@ if (["statistics", "combined"].includes(scenario) && count < 35) throw Error("Re
 if (scenario === "race" && values.isolated) throw Error("Use --case race with tracing enabled");
 const point = values.interrupt ?? (scenario === "revoke" ? "saved" : undefined);
 const points: Record<string, string[]> = {
-  revoke: ["saved", "dispatch"],
+  revoke: ["saved", "dispatch", "disable"],
   semantic: ["running", "saved", "submitted", "response", "upload"],
   study: ["running", "upload"],
   statistics: ["running", "upload"],
@@ -480,15 +483,45 @@ async function verifyRemoval(db: Client, id?: string) {
   for (const { session } of sessions) await checkRemoved(session);
 }
 
-async function checkRemoved(session: string) {
+async function hosted(session: string, method: "GET" | "DELETE" | "POST") {
   if (!/^([A-Za-z0-9_-]+)$/.test(session)) throw Error("Unexpected hosted session identifier");
-  const check = await fetch("https://api.openai.com/v1/agents/sessions/" + session, {
+  const cancel = method === "POST";
+  const check = await fetch("https://api.openai.com/v1/agents/sessions/" + session + (cancel ? "/events" : ""), {
+    method,
     redirect: "error",
-    headers: { "OpenAI-Beta": "agents=v1", authorization: "Bearer " + realKeys(".").openai },
+    signal: AbortSignal.timeout(15000),
+    headers: { "OpenAI-Beta": "agents=v1", authorization: "Bearer " + realKeys(".").openai, "Content-Type": "application/json" },
+    ...(cancel ? { body: JSON.stringify({ events: [{ type: "agent.session.input.cancel" }] }) } : {}),
   });
   await check.body?.cancel();
-  status({ sessionRemoved: check.status === 404 });
-  if (check.status !== 404) throw Error("Session still available");
+  return check.status;
+}
+
+async function checkRemoved(session: string) {
+  const removed = (await hosted(session, "GET")) === 404;
+  status({ sessionRemoved: removed });
+  if (!removed) throw Error("Session still available");
+}
+
+// Only on a failed or interrupted trial, after its worker stops. Its temporary
+// database will disappear, so no replacement worker can resume these jobs.
+async function closeInterrupted(db: Client) {
+  const sessions = await db.query(
+    "select session from samebot.jobs where environment in ('private','archive') and session is not null",
+  );
+  const closed = await Promise.allSettled(
+    sessions.rows.map(async ({ session }) => {
+      if ((await hosted(session, "DELETE")) === 409) {
+        await hosted(session, "POST");
+        for (const ms of [1000, 2000, 4000, 8000, 16000]) {
+          await delay(ms);
+          if ((await hosted(session, "DELETE")) !== 409) break;
+        }
+      }
+      await checkRemoved(session);
+    }),
+  );
+  if (closed.some((result) => result.status === "rejected")) throw Error("Could not verify every session");
 }
 
 function prompt(repeat: boolean) {
@@ -521,7 +554,7 @@ function prompt(repeat: boolean) {
   if (scenario === "combined") {
     const focus = live ? "" : " Focus on their stance on overnight travel. Cite each stage of the debate.";
     return repeat
-      ? "Give me a retrospective of this channel from the first available message to the last. Start with the numbers. How many posts including bots? How many were direct replies to another account with both ends in the archive? Link the quickest one and tell me how many milliseconds it took. Who was the most prolific human and what was their exact count? Divide the timeline into thirds with equal message counts. Use independent readers to compare that person's recurring interests or changes of opinion, looking for contrary evidence. Give a link to something they wrote in each period and say what the data might miss." +
+      ? "Give me a retrospective of this channel from the first available message to the last. Start with the numbers. How many posts including bots? How many were direct replies to another account with both ends in the archive? Link the quickest one and tell me how many milliseconds it took. Who was the most prolific human and what was their exact count? Divide the timeline into thirds with equal message counts. What kept coming up for that person? Did they really change their mind, or are there counterexamples? Give a link to something they wrote in each period and say what the data might miss." +
           focus +
           " Include a CSV with header month,messages,authors. One row per active month in UTC (YYYY-MM), earliest first, counting all messages and unique accounts including bots."
       : liveQuestion +
@@ -797,19 +830,23 @@ async function trial() {
   const db = new Client({ connectionString: server.db!.url });
   await db.connect();
   const instance = randomBytes(12).toString("hex");
+  let sync = !linksOnly;
   const launch = (clock?: string) =>
     startBot(server, {
       brain: values.models ? "real" : "scripted",
+      // SIGKILL cannot be forwarded by the Node launcher.
+      ...(values.packaged ? { entry: point && point !== "dispatch" ? "worker" : "package" } : {}),
       env: {
         ...(token ? { DISCORD_TOKEN: token, MAIN_CHANNEL_ID: channel, FAKECORD_PRIVATE: "1" } : {}),
         ...(clock ? { FAKECORD_NOW: clock } : {}),
         RENDER_INSTANCE_ID: instance,
-        HISTORY_CHANNELS: linksOnly ? "" : channel,
+        HISTORY_CHANNELS: sync ? channel : "",
         MONTHLY_USD: "3",
         FAKECORD_HOSTED: values.models ? "1" : "0",
       },
     });
   let child = launch(scenario === "recall" ? "2026-12-17T11:55:00Z" : undefined);
+  let interrupted = false;
   try {
     await Promise.race([
       server.gateway.ready,
@@ -867,7 +904,7 @@ async function trial() {
     if (scenario === "race") return await budgetRace(db);
     for (const repeat of live && values.repeat ? [false, true] : [!!values.repeat]) {
       stop.signal.throwIfAborted();
-      let pause = point ? await interrupt(db, server, point) : undefined;
+      let pause = point ? await interrupt(db, server, point === "disable" ? "saved" : point) : undefined;
       const askTime = Date.now();
       const question = server.say("general", "anshu", "@samebot " + prompt(repeat));
       let crashed: string[] = [];
@@ -875,6 +912,7 @@ async function trial() {
       let prior: string | undefined;
       let concurrent = 0;
       await until(async () => {
+        if (child.exitCode !== null || child.signalCode !== null) throw Error("Worker exited during trial");
         if (pause && (await pause(child))) {
           pause = undefined;
           if (point === "dispatch") return false;
@@ -891,7 +929,8 @@ async function trial() {
           status({ interrupted: point, charged: crashed.length, durable: held.filter((x) => x.replay).length });
           if (scenario === "revoke") {
             if (!held.some((x) => x.replay)) throw Error("No saved private inference before revocation");
-            revokeAccess(server);
+            if (point === "disable") sync = false;
+            else revokeAccess(server);
           }
           child = launch();
         }
@@ -942,8 +981,13 @@ async function trial() {
         status({ paraphrase: true });
       }
     }
+  } catch (error) {
+    interrupted = true;
+    throw error;
   } finally {
     await stopBot(child);
+    if (interrupted && values.models)
+      await closeInterrupted(db).catch(() => console.error("Hosted cleanup unconfirmed. Inspect the trial project."));
     await db.end();
     if (!token)
       status({
