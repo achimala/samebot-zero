@@ -14,13 +14,17 @@ See the [feature comparison](docs/parity.md) and [test inventory](docs/parity-te
 
 Ask in the server channel or thread you want to search, for example “Find Bob’s orchard picnic plans from last April and link the messages around the decision.” Local recall uses `search_memory`. On demand, `search_history` uses Discord’s [Search Guild Messages](https://docs.discord.com/developers/resources/message#search-guild-messages) with bot authentication. Scheduled turns cannot use history tools. Guild search is unavailable in DMs.
 
+For a larger question, try “Who actually changed their mind about overnight travel? Check the jokes and counterexamples, link the original posts and give me the evidence in a CSV.” In a synchronized channel, `history` reads full text by author, date, message ID or full-text query. The agent can delegate longer work through the existing `background_task`. When the agent selects `archive`, its private session gets a point-in-time copy, runs its own code and can ask independent language models about selected excerpts. Ordinary private jobs receive no bulk attachment. Files and conclusions return to this conversation. A partial walk, missing text or a sampled analysis limits what an answer can establish.
+
+See the [design](docs/history-research.md), [live verification](docs/history-verification.md) and [rollout and rollback steps](docs/history-rollout.md) before enabling synchronization. [Run trials locally](docs/fakecord.md#history-trials) without posting to Discord.
+
 Enable [Message Content Intent](https://docs.discord.com/developers/events/gateway#privileged-intents) in the Developer Portal and obtain approval where required. Both the bot and requester need **View Channel** and **Read Message History**. Threads inherit parent permissions and private threads require verifiable requester membership and bot access. Normal reply permissions still apply. No user token or Administrator grant is needed.
 
 - Discord filters by the current channel or thread ID, optional author ID and UTC dates from 2015 onward. Use YYYY-MM-DD for inclusive `start` and exclusive `end`. Use null for open bounds, any author or the initial `before`. The worker converts dates to exclusive snowflake bounds.
 - Up to eight trimmed keywords (128 bytes each, 1024 characters combined including spaces) form **one** space-separated `content` query. Discord uses token proximity with a default slop of two words. Order and spacing can matter. Use fewer terms to broaden the search or [] to omit the content filter.
 - One page returns up to eight linked hits, newest first. Repeat the filters with the returned `before` ID to lower `max_id`. Totals can change, cold messages can be omitted, and the default search excludes age-restricted channels. Treat results as best effort. An empty partial page has no safe cursor. Retry later if indexing is incomplete.
-- `history_context` uses [Get Channel Messages](https://docs.discord.com/developers/resources/message#get-channel-messages) for 11 nearby messages in the same conversation (including one-to-one bot DMs) and requires the linked anchor. Each tool has a 12-second deadline including permission checks and retries. A search retries indexing (202) and rate limits (429) up to three times combined using `retry_after`. A chat turn permits four history calls. Failures and exhausted budgets leave coverage incomplete.
-- Results go to the chat model and normal turn state. These tools do not backfill the local index or write notes. Keep examples and recordings synthetic.
+- `history_context` uses [Get Channel Messages](https://docs.discord.com/developers/resources/message#get-channel-messages) for 11 nearby messages in the same conversation (including one-to-one bot DMs) and requires the linked anchor. Each tool has a 12-second deadline including permission checks and retries. A search retries indexing (202) and rate limits (429) up to three times combined using `retry_after`. A chat turn permits four quick history calls. The model can continue through a private background job if it needs more evidence.
+- Native search and context results go to the chat model and normal turn state. These calls do not populate the archive or write notes. Keep examples and recordings synthetic.
 
 ## Run locally without Discord
 
@@ -60,8 +64,9 @@ Render runs `pnpm install --frozen-lockfile && pnpm build`, then `node dist/inde
 | Setting | Use |
 | --- | --- |
 | DISCORD_TOKEN, DISCORD_APP_ID, MAIN_GUILD_ID, MAIN_CHANNEL_ID | Bot, application, allowed guild and home channel. Enable Message Content in Discord. |
+| HISTORY_CHANNELS | Optional comma-separated IDs of individual guild channels or threads. Empty by default. No automatic discovery, child threads or DMs. |
 | SUPABASE_DB_CONNECTION_URI | Postgres with permission to create the samebot schema and use pgvector. |
-| OPENAI_API_KEY | Responses, embeddings and hosted Agents sessions. The project needs access to all three and gpt-6.3-astra. |
+| OPENAI_API_KEY | Responses, embeddings and hosted Agents sessions. Research uses gpt-6.3-astra and gpt-6.1-terra. |
 | OPENROUTER_API_KEY | Jev follow-up, reaction and scrapbook decisions. Missing key disables uninvited participation through Jev. |
 | GOOGLE_API_KEY | Gemini image and video generation. |
 | IMAGE_MODEL, VIDEO_MODEL | Optional Gemini overrides for still images and video. |
@@ -72,7 +77,7 @@ Render runs `pnpm install --frozen-lockfile && pnpm build`, then `node dist/inde
 | AUTOMATION_MONTHLY_USD | Shared automation allowance within MONTHLY_USD (default 15 USD). Zero disables scheduled model calls. |
 | MONTHLY_USD, SELF_FIX_BUDGET_CENTS | Estimated monthly OpenAI threshold (default 180 USD) and individual coding session limit (default 1500 cents). |
 
-The public source stores a SHA-256 digest of the owner's numeric Discord ID in rust/main.rs. Only local fakecord uses a synthetic owner ID. Review the [runtime](docs/rust-runtime.md) and [self-fix](docs/self-fix.md) notes before deployment.
+The public source stores a SHA-256 digest of the owner's numeric Discord ID in `rust/owner.sha256`. Local Fakecord normally uses a synthetic owner ID. The live history trial verifies the configured owner against the digest. Review the [runtime](docs/rust-runtime.md) and [self-fix](docs/self-fix.md) notes before deployment.
 
 ## Optional one-time import
 

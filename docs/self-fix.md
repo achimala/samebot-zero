@@ -6,7 +6,13 @@ The requester asks naturally for an implementation, directly or in a reply. The 
 
 ## Background tasks
 
-Use `background_task` for long-running work. Samebot starts a networked hosted session with web search and code execution. The gateway answers read-only calls using the original requester and conversation saved with the job. It rechecks Discord permissions for every lookup, including after restarts. Scheduled and legacy jobs without a delegated caller receive no Discord tools. The worker cannot post to Discord, create schedules or start subagents. Samebot receives its report and file list, then writes the channel reply and selects attachments.
+Use `background_task` for long-running work. All jobs run code and use the same queue, polling, final reply and attachment delivery.
+
+- `network` handles public web research. It gets no Discord tools or archive. Scheduled jobs can only use this environment.
+- `private` has no public network. The gateway stores the original requester and conversation, rechecks access on reads, polls and delivery, and answers read-only tools. Generated code can call a tool-free model on excerpts. Revoking access stops further results.
+- `archive` selects that same private environment with a [history snapshot](history-research.md) for a synchronized conversation. Only this choice sends the whole eligible transcript.
+
+Only Samebot can post to Discord. Background jobs cannot create schedules or start subagents. Samebot receives the report and file list, then writes the reply and selects attachments. Coding sessions below have their own checkout, funding and publication controls.
 
 ## Hosted job
 
