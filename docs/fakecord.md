@@ -90,3 +90,46 @@ pnpm fakecord replay fakecord-out/history
 The script seeds Bob’s orchard picnic message and 120 newer updates before recording. It asks for yesterday and today in UTC and quotes the worker’s actual result using `$result`. Look for one linked hit and the `messages.search` route. Normal startup backfill can also read recent messages.
 
 Fakecord models the bot’s single-channel, single-author search subset with exclusive snowflake bounds, nested newest-first hits and a simplified ordered token match allowing two intervening words. Discord controls tokenization and ranking in production. The parity tests inspect the outgoing query, paginate a thread, fetch context, revoke access and inject foreign hits, 202 indexing responses and 429 rate limits.
+
+## History trials
+
+Build with `cargo build --locked`. Start local Docker. [The trial runner](../scripts/history-trial.ts) always creates a temporary pgvector PostgreSQL 17 container on loopback, with a random password, tmpfs data and Docker logging disabled. The worker gets only local Discord and database endpoints. These tests never use the production database. The first run may need to download `pgvector/pgvector:pg17`.
+
+Start with synthetic input. The first two commands use no live models. The second runs the existing binary integration scenarios on PostgreSQL in place of PGlite.
+
+```sh
+pnpm history:trial --isolated --rows 600
+FAKECORD_POSTGRES=docker pnpm exec vitest run src/fakecord/{archive,parity,background}.test.ts
+pnpm history:trial --models --case statistics
+pnpm history:trial --models --case semantic
+pnpm history:trial --models --case semantic --repeat
+pnpm history:trial --models --case study --repeat --interrupt running
+pnpm history:trial --models --case race --rows 4500
+pnpm history:trial --models --case revoke --rows 4500
+```
+
+`--models` incurs real charges. Provide `OPENAI_API_KEY` in the environment or the ignored local dotenv file. Use a restricted project with a billing limit. The runner sets a $3 monthly threshold in the empty database. Each private session shares up to $2 with its tool-free model calls. Provider reporting and in-flight requests make these estimates. Use only synthetic text in `--question` and local recordings.
+
+- Synthetic runs default to 100,000 messages. The script checks the sealed answer key against the actual Discord reply and files. Check the conclusions yourself in addition to the machine checks. The study writes its chart under `fakecord-out/`. A repeat substitutes a paraphrase.
+- Use `--case semantic --interrupt response` to kill the process before the answer transaction commits, `saved` after commit or `submitted` during result acknowledgement. `upload` stops the worker after the first file part and `running` stops it after the initial message is sent. Only synthetic runs can use these faults. The worker has no test crash endpoint. Review dispatches, overlap, recoveries, unsettled calls, citations and final deliveries. An ambiguous billable call must never be blindly retried.
+- `--case race` holds the real reservation lock while two jobs queue. `--case revoke` removes the original requester's access across a restart after inference. Both inspect the ledger and check that the hosted sessions return 404 after cleanup.
+
+### Optional live Discord reads
+
+Use only with authorization to read the configured main channel as the configured owner. The adapter needs `DISCORD_TOKEN`, `DISCORD_APP_ID`, `MAIN_GUILD_ID` and `MAIN_CHANNEL_ID` in the launcher's environment. Supply them through a trusted local secret source. Keep them out of arguments, scripts, fixtures and output. `--discord` alone does not enable live models. Running both switches sends private data to OpenAI for processing.
+
+```sh
+pnpm history:trial --discord --rows 200
+pnpm history:trial --discord --models --case quick --rows 200
+pnpm history:trial --discord --models --case native --rows 200
+pnpm history:trial --discord --models --case statistics --rows 2000
+pnpm history:trial --discord --models --case semantic --rows 100000 --repeat
+```
+
+After the bounded run, `pnpm history:trial --discord --models --case combined --rows all` combines the quantitative and qualitative questions in a single authorized full-channel trial. Use it only if both walks can reach the beginning without disrupting the production bot. It requires an independently verified empty page after the oldest result.
+
+[The adapter](../scripts/history-discord.ts) binds the guild and channel before the worker starts. It resolves the owner digest against the guild owner and recent authors, then uses the normal Discord permission checks. An unresolved identity stops the trial. Only fixed-origin, scoped Discord GETs can reach production. The gateway and all writes stay local. The worker uses a random Fakecord token. Local control routes, traces and recordings are off. The isolated model surface excludes public web and network jobs. Never redirect live inputs to a recording.
+
+Use whole pages of 100. A preflight freezes the upper message ID for both walks. At the requested limit the adapter interrupts the scan so a partial collection stays partial. A second walk compares every retained ID, timestamp, author, text, edit and reference. Changes between reads fail the comparison. A large run can take close to an hour. Run one at a time because it shares Discord quotas with the real bot. Stop on sustained contention. For live `--repeat`, both questions use the same database and budget. Local trial messages are removed between them. The log contains only aggregates. Check [the verification record](history-verification.md) for interpretation.
+
+Normal exit stops the worker and container. After a forced machine or process stop, check that the trial container has exited. Review any interrupted hosted session in the test project and confirm expiration or deletion before rerunning.

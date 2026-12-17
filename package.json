@@ -11,6 +11,7 @@
     "lint": "eslint src scripts --ext .ts",
     "test": "vitest",
     "fakecord": "tsx scripts/fakecord.ts",
+    "history:trial": "tsx scripts/history-trial.ts",
     "brain": "tsx scripts/brain-chat.ts",
     "memory:eval": "tsx scripts/memory-eval.ts",
     "prod": "tsx scripts/prod.ts",
