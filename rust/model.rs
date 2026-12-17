@@ -1,10 +1,12 @@
 //! One socket reader, one result per active stream. Only completed responses
 //! leave the adapter, so partial tool arguments can never trigger a side effect.
 use super::*;
-use async_openai::types::responses::websocket::ResponsesClientEvent;
+use async_openai::types::responses::websocket::{
+    ResponsesClientEvent, ResponsesClientEventResponseCreate,
+};
 use futures_util::SinkExt;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 
@@ -49,7 +51,17 @@ struct ResponseStatus {
     error: Option<ProviderError>,
 }
 type Answer = oneshot::Sender<Result<Event>>;
-type Pending = (String, ResponsesClientEvent, Answer);
+type Pending = (String, Box<ResponsesClientEventResponseCreate>, Answer);
+
+// A connection accepts 32 distinct stream IDs over its entire lifetime.
+// Reuse wire IDs, keeping the last response for each active tool loop warm.
+// https://developers.openai.com/api/docs/guides/websocket-mode
+struct Stream {
+    id: String,
+    lane: String,
+    used: Instant,
+    pending: Option<Answer>,
+}
 
 // Provider messages can quote private input. Keep only paths from our request schema.
 pub fn parameter(path: &str) -> Option<&str> {
@@ -236,34 +248,63 @@ impl Model {
         req.headers_mut().insert("Authorization", header);
         let (mut ws, _) =
             tokio::time::timeout(Duration::from_secs(10), connect_async(req)).await??;
-        let mut pending = HashMap::<String, Answer>::new();
+        let mut streams: [Stream; 32] = std::array::from_fn(|i| Stream {
+            id: i.to_string(),
+            lane: String::new(),
+            used: Instant::now(),
+            pending: None,
+        });
         let mut send = Some(first);
         loop {
-            if let Some((lane, body, reply)) = send.take() {
-                if pending.contains_key(&lane) {
+            if let Some((lane, mut body, reply)) = send.take() {
+                // Prefer the same lane, otherwise the least recently used idle
+                // stream. Never evict a request still waiting for its result.
+                let stream = streams
+                    .iter_mut()
+                    .min_by_key(|s| (s.lane != lane, s.pending.is_some(), s.used))
+                    .context("missing stream")?;
+                if stream.pending.is_some() {
                     let _ = reply.send(Err(anyhow::anyhow!("busy lane")));
                     continue;
                 }
-                pending.insert(lane, reply);
+                body.stream_id = Some(stream.id.clone());
+                stream.lane = lane;
+                stream.used = Instant::now();
+                stream.pending = Some(reply);
+                let event = ResponsesClientEvent::Create(body);
                 tokio::time::timeout(
                     Duration::from_secs(10),
-                    ws.send(serde_json::to_string(&body)?.into()),
+                    ws.send(serde_json::to_string(&event)?.into()),
                 )
                 .await??;
             }
             tokio::select! {
-                message=rx.recv()=>send=Some(message.context("shutdown")?),
-                frame=ws.next()=>{
-                    let frame=frame.context("socket ended")??;
-                    if frame.is_close(){return Ok(())}
-                    if !frame.is_text(){continue}
-                    let v:Event=serde_json::from_str(frame.to_text()?)?;
-                    if v.kind != FrameKind::Other {
-                            let reply=v.stream_id.as_ref().and_then(|id|pending.remove(id)).context("unroutable terminal event")?;
-                            let _=reply.send(Ok(v));
-                    }
+                message = rx.recv(), if streams.iter().any(|s| s.pending.is_none()) => {
+                    send = Some(message.context("shutdown")?);
                 }
-                _=tokio::time::sleep(Duration::from_secs(100))=>return Ok(())
+                frame = ws.next() => {
+                    let frame = frame.context("socket ended")??;
+                    if frame.is_close() { return Ok(()) }
+                    if !frame.is_text() { continue }
+                    let v: Event = serde_json::from_str(frame.to_text()?)?;
+                    if v.kind == FrameKind::Other { continue }
+                    if v.kind == FrameKind::Error && v.stream_id.is_none()
+                        && v.error.as_ref().and_then(|e| e.code.as_deref()) == Some("websocket_connection_limit_reached")
+                    {
+                        // Normal one-hour expiry. Outstanding calls use the
+                        // existing full-input recovery when this socket drops.
+                        return Ok(());
+                    }
+                    let Some(reply) = streams.iter_mut()
+                        .find(|s| Some(&s.id) == v.stream_id.as_ref())
+                        .and_then(|s| s.pending.take())
+                    else {
+                        if let Some(error) = &v.error { rejection(error, None); }
+                        anyhow::bail!("unroutable terminal event");
+                    };
+                    let _ = reply.send(Ok(v));
+                }
+                _ = tokio::time::sleep(Duration::from_secs(100)) => return Ok(())
             }
         }
     }
@@ -284,19 +325,14 @@ impl Model {
         continuation: Option<(&str, &[Value])>,
     ) -> Result<Value> {
         let mut body = request.clone();
-        body["type"] = json!("response.create");
-        // Event IDs can contain colons (e.g. an RFC 3339 restart stamp).
-        // A rejected stream ID has no routable reply and resets every lane.
-        let stream_id = sha256_hex(lane);
-        body["stream_id"] = json!(stream_id);
         if let Some((prev, items)) = continuation {
             body["previous_response_id"] = json!(prev);
             body["input"] = json!(items);
         }
-        let typed: ResponsesClientEvent = serde_json::from_value(body)?;
+        let typed = serde_json::from_value(body)?;
         let (tx, rx) = oneshot::channel();
         self.tx
-            .send((stream_id, typed, tx))
+            .send((lane.to_owned(), typed, tx))
             .await
             .map_err(|_| anyhow::anyhow!("reader stopped"))?;
         match tokio::time::timeout(Duration::from_secs(90), rx).await {
