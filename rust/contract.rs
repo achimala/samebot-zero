@@ -293,7 +293,12 @@ fn strict(schema: &mut Value) -> Result<()> {
             strict(choice)?;
         }
     }
-    if obj.get("type") == Some(&json!("object")) {
+    // Schemars also emits nullable objects as type ["object", "null"].
+    // Strict outputs require closed properties in either representation.
+    if obj.get("type").is_some_and(|kind| match kind {
+        Value::Array(kinds) => kinds.iter().any(|k| k == "object"),
+        _ => kind == "object",
+    }) {
         let props = obj
             .entry("properties")
             .or_insert_with(|| json!({}))
