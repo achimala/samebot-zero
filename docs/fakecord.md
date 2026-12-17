@@ -126,10 +126,20 @@ pnpm history:trial --discord --models --case statistics --rows 2000
 pnpm history:trial --discord --models --case semantic --rows 100000 --repeat
 ```
 
-After the bounded run, `pnpm history:trial --discord --models --case combined --rows all` combines the quantitative and qualitative questions in a single authorized full-channel trial. Use it only if both walks can reach the beginning without disrupting the production bot. It requires an independently verified empty page after the oldest result.
+After the bounded run, `pnpm history:trial --discord --models --case combined --rows all` combines the quantitative and qualitative questions in a single authorized full-channel trial. Use it only if both walks can reach the beginning without disrupting the production bot. It requires an independently verified empty page, at least two settled reader calls, fresh citations, the leading human author's count and a link per third, exact reply statistics and a monthly CSV matching SQL. The trial checks the attachment in memory. Its sample of pending charges gives a lower bound on simultaneous calls when every call settles. Inspect qualitative claims separately.
 
 [The adapter](../scripts/history-discord.ts) binds the guild and channel before the worker starts. It resolves the owner digest against the guild owner and recent authors, then uses the normal Discord permission checks. An unresolved identity stops the trial. Only fixed-origin, scoped Discord GETs can reach production. The gateway and all writes stay local. The worker uses a random Fakecord token. Local control routes, traces and recordings are off. The isolated model surface excludes public web and network jobs. Never redirect live inputs to a recording.
 
 Use whole pages of 100. A preflight freezes the upper message ID for both walks. At the requested limit the adapter interrupts the scan so a partial collection stays partial. A second walk compares every retained ID, timestamp, author, text, edit and reference. Changes between reads fail the comparison. A large run can take close to an hour. Run one at a time because it shares Discord quotas with the real bot. Stop on sustained contention. For live `--repeat`, both questions use the same database and budget. Local trial messages are removed between them. The log contains only aggregates. Check [the verification record](history-verification.md) for interpretation.
 
 Normal exit stops the worker and container. After a forced machine or process stop, check that the trial container has exited. Review any interrupted hosted session in the test project and confirm expiration or deletion before rerunning.
+
+To exercise the release build through Render’s entry point, run `pnpm build`, then use this local launch adapter. The same Fakecord environment allowlist applies. Keep the ordinary debug binary for fault injection so a forced process kill targets Rust directly.
+
+```sh
+entry=$(mktemp -d)
+mkdir "$entry/debug"
+printf '%s\n' '#!/bin/sh' 'exec node dist/index.js' > "$entry/debug/samebot"
+chmod 700 "$entry/debug/samebot"
+CARGO_TARGET_DIR="$entry" pnpm history:trial --models --case statistics
+```

@@ -402,8 +402,11 @@ function prompt(repeat: boolean) {
     "Research this channel's entire available text archive. Who contributed the most posts, excluding bots, and exactly how many? Split the whole archive chronologically into three equal-sized groups by message count. What topics did that person keep coming back to or change their mind about? Have independent readers check the evidence and possible counterexamples across periods. Cite at least one original post by that person in each third, and explain gaps.";
   const syntheticQuestion =
     "Over all our years of messages, where did people stand on the overnight travel debate? Who actually reversed a position, and how can we tell? Have independent readers assess the evidence for sincerity and sarcasm before drawing conclusions. Include a link to the messages for each stage and attach a CSV containing those sources.";
+  const monthly =
+    " Attach a CSV of every UTC month with posts including bots, with exactly the columns month (YYYY-MM), messages, authors (distinct accounts), oldest first. Use the header month,messages,authors.";
   const statsQuestion =
-    "Research our full available channel archive. How many messages and how many direct replies to a different person were there? Count replies only if both ends are in the data. Cite the fastest such reply, give its exact elapsed milliseconds, and find and link the first person to say 'mauve comet'. State any gaps.";
+    "Research our full available channel archive. How many messages and how many direct replies to a different person were there? Count replies only if both ends are in the data. Cite the fastest such reply, give its exact elapsed milliseconds, and find and link the first person to say 'mauve comet'. State any gaps." +
+    monthly;
   const studyQuestion =
     "What’s the origin of our running joke about the kiln, and who picked up the nickname? Over the years who was right about the size of our studio membership? Separate genuine forecasts from jokes or unresolved bets. Did anyone ever mention a bronze submarine? Research the full archive, check the original context, cite each forecast and outcome and include a year-by-year chart of message volume.";
   const repeatQuestion =
@@ -414,7 +417,8 @@ function prompt(repeat: boolean) {
   if (scenario === "combined")
     return (
       liveQuestion +
-      " Also give the total number of messages including bots, the count of direct replies where both messages are present and by different authors, and the fastest such reply in milliseconds with its link."
+      " Also give the total number of messages including bots, the count of direct replies where both messages are present and by different authors, and the fastest such reply in milliseconds with its link." +
+      monthly
     );
   if (scenario === "statistics")
     return live
@@ -440,6 +444,11 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
   if (ledger.cached || ledger.original !== crashed.length || (values.interrupt === "response" && !ledger.uncertain))
     throw Error("Bad replay state");
   const body = replies.map((m) => m.content).join("\n");
+  const numbers: string[] =
+    body
+      .replace(/https?:\/\/\S+/g, "")
+      .replaceAll(",", "")
+      .match(/\d+/g) ?? [];
   const costs = (
     await db.query(
       "select model,count(*)::int as calls,sum((tokens->>'input_tokens')::int) as input,round(sum(usd)::numeric,4) as usd from samebot.usage group by model",
@@ -483,12 +492,38 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
         [channel, questionId],
       )
     ).rows[0];
-    const numbers: string[] = body.replaceAll(",", "").match(/\d+/g) ?? [];
     const counts = [answer.messages, answer.total, answer.ms].every((n) => numbers.includes(String(n)));
     const fastest = answer.ids?.some((id: string) => body.includes(id)) ?? false;
     status({ counts, fastest, ...(live ? {} : { expectedReplies: answer.total, expectedMs: answer.ms }) });
     if (!evidence.every((id) => body.includes(id)) || !fastest || !counts)
       throw Error("Counts or links did not match SQL");
+    if (scenario === "combined" || !live) {
+      const months = await db.query(
+        `select to_char(created at time zone 'UTC','YYYY-MM') as month,
+                count(*) messages, count(distinct author_id) authors
+           from samebot.chat where channel=$1 and author_id is not null and lpad(id,20,'0')<lpad($2,20,'0')
+           group by 1 order by 1`,
+        [channel, questionId],
+      );
+      const expected = [
+        "month,messages,authors",
+        ...months.rows.map((r) => [r.month, r.messages, r.authors].join(",")),
+      ];
+      const csvs = [...server.discord.files].filter(([name]) => name.toLowerCase().endsWith(".csv"));
+      const lines = csvs[0]?.[1].data.toString("utf8").trim().split(/\r?\n/);
+      const equal =
+        csvs.length === 1 &&
+        lines?.length === expected.length &&
+        lines.every(
+          (line, i) =>
+            line
+              .split(",")
+              .map((s) => s.trim().replace(/^"([^"]*)"$/, "$1"))
+              .join(",") === expected[i],
+        );
+      status({ months: months.rowCount, verifiedCsv: equal });
+      if (!equal) throw Error("Monthly counts did not match SQL");
+    }
   }
   if (live) {
     const links = [...body.matchAll(/https:\/\/discord\.com\/channels\/(\d+)\/(\d+)\/(\d+)/g)];
@@ -520,7 +555,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       thirds.set(hit.author_id, set);
     }
     const cited = top.some((author) => thirds.get(author.author_id)?.size === 3);
-    const exactCount = body.replaceAll(",", "").match(/\d+/g)?.includes(top[0]?.n) ?? false;
+    const exactCount = numbers.includes(top[0]?.n);
     status({
       costs,
       links: links.length,
@@ -532,6 +567,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       live.counts().failed ||
       server.trace.events.length ||
       !links.length ||
+      (scenario === "combined" && (ledger.children < 2 || ledger.uncertain)) ||
       (scenario !== "statistics" && (!cited || !exactCount))
     )
       throw Error("Live evidence incomplete");
@@ -599,6 +635,7 @@ async function trial() {
       let crashed: string[] = [];
       let abandoned: string | undefined;
       let prior: string | undefined;
+      let concurrent = 0;
       await until(async () => {
         if (pause && (await pause(child))) {
           pause = undefined;
@@ -627,7 +664,17 @@ async function trial() {
           }
           child = launch();
         }
-        const row = (await db.query("select status,environment from samebot.jobs where id=$1", [question.id])).rows[0];
+        // With tracing disabled we can still observe overlapping reservations
+        // for tool-free calls. Sampling gives a lower bound on concurrency.
+        const row = (
+          await db.query(
+            `select status,environment,(select count(*)::int from samebot.usage
+            where research_job=$1 and model='gpt-6.1-terra' and tokens='{}') pending
+           from samebot.jobs where id=$1`,
+            [question.id],
+          )
+        ).rows[0];
+        concurrent = Math.max(concurrent, row?.pending ?? 0);
         if (row?.status !== prior) {
           status(row);
           prior = row?.status;
@@ -641,6 +688,7 @@ async function trial() {
         if (row?.status === "done" && scenario === "revoke") throw Error("Unauthorized result");
         return row?.status === "done";
       }, 600000);
+      if (live) status({ peakPendingCalls: concurrent, elapsedSeconds: (Date.now() - askTime) / 1000 });
       await verifyRemoval(db, question.id);
       if (abandoned) {
         await checkRemoved(abandoned);
