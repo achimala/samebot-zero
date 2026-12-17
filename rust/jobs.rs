@@ -56,7 +56,7 @@ enum Work<'a> {
 }
 impl JobRow {
     fn caller(&self) -> Option<Caller<'_>> {
-        if self.environment != Some(Environment::Private)
+        if self.environment == Some(Environment::Network)
             || self.scheduled
             || self.branch.is_some()
             || self.run_id.is_some()
@@ -73,6 +73,12 @@ impl JobRow {
     }
 
     fn work(&self) -> Result<Work<'_>> {
+        // A pre-upgrade hosted session may have both a network and a
+        // delegated requester. It cannot be converted into a private session.
+        ensure!(
+            self.environment.is_some() || self.caller().is_none(),
+            "unisolated legacy job"
+        );
         let run = self.run_id.as_deref();
         let sha = self.sha.as_deref();
         match (self.status, self.session.as_deref()) {
@@ -111,6 +117,14 @@ struct Session {
     required_actions: Vec<PendingCall>,
     usage: Value,
     spend_control: Option<Spend>,
+}
+impl Session {
+    fn active(&self) -> bool {
+        matches!(
+            self.status,
+            AgentState::InProgress | AgentState::RequiresAction
+        )
+    }
 }
 #[derive(Deserialize, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
@@ -476,7 +490,7 @@ impl Bot {
         // worker can then close an interrupted upload instead of losing its ID.
         if let Err(e) = self.running(id, session_id, parent).await {
             if private {
-                self.discard_private(session_id).await;
+                self.abort_private(row, session_id).await;
             }
             return Err(e);
         }
@@ -485,7 +499,7 @@ impl Bot {
                 .attach_history(row, session_id, session.environment)
                 .await;
             if let Err(err) = result {
-                self.discard_private(session_id).await;
+                self.abort_private(row, session_id).await;
                 return Err(err);
             }
         }
@@ -797,7 +811,6 @@ impl Bot {
                     match turns.data.first().map(|t| &t.status) {
                         None
                         | Some(TurnState::Queued | TurnState::Waiting | TurnState::InProgress) => {
-                            log(Log::PollFailed, json!({"error":"waiting for hosted turn"}));
                             return Ok(());
                         }
                         Some(TurnState::Completed) => (),
@@ -839,7 +852,7 @@ impl Bot {
             let id = &row.id;
             if row.caller().is_some() {
                 if let Some(session) = &row.session {
-                    self.discard_private(session).await;
+                    self.abort_private(&row, session).await;
                 }
                 optional(Log::PrivateCleanupFailed, self.clear_answers(id).await);
             }
@@ -851,6 +864,8 @@ impl Bot {
             );
             let text = if changed.is_some_and(|r| r.rows_affected() == 0) {
                 "PR is open, but posting review controls failed. Check GitHub."
+            } else if row.branch.is_none() {
+                "research job stopped. i couldn't verify a complete result."
             } else {
                 "job stopped. check the run and any open PR before retrying."
             };

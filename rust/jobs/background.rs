@@ -24,7 +24,7 @@ impl Bot {
         ensure!(!calls.is_empty(), "missing pending actions");
         let transfer = tokio::sync::Mutex::new(());
         let events = futures_util::stream::iter(calls)
-            .map(|call| self.tool_result(row, call, &transfer, consumed.unwrap_or_default()))
+            .map(|call| self.tool_result(row, call, &transfer, consumed))
             .buffered(8)
             .collect::<Vec<_>>()
             .await;
@@ -46,7 +46,7 @@ impl Bot {
         row: &JobRow,
         call: PendingCall,
         transfer: &tokio::sync::Mutex<()>,
-        consumed: f64,
+        consumed: Option<f64>,
     ) -> Value {
         let PendingCall::FunctionCall {
             turn_id,

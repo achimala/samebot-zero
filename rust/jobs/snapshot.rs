@@ -103,6 +103,44 @@ impl Bot {
         Ok(())
     }
 
+    pub(super) async fn abort_private(&self, row: &JobRow, session: &str) {
+        // Cancellation can be asynchronous. Only release the remaining hold
+        // after the provider reports a terminal reading. Deletion makes the
+        // session's spend inaccessible, so do this first, even on access loss.
+        let reconcile = async {
+            let path = format!("/{session}");
+            let mut info = self.agent_get::<Session>(&path).await?;
+            if info.active() {
+                self.cancel_private(&path).await?;
+                for seconds in [1, 2, 4, 8, 16] {
+                    tokio::time::sleep(Duration::from_secs(seconds)).await;
+                    info = self.agent_get(&path).await?;
+                    if !info.active() {
+                        break;
+                    }
+                }
+            }
+            ensure!(!info.active(), "private cancellation unconfirmed");
+            let cents = info
+                .spend_control
+                .and_then(|s| s.consumed)
+                .context("missing private spend")?;
+            self.settle_session(row, session, &info.usage, cents / 100.)
+                .await
+        };
+        optional(Log::PrivateCleanupFailed, reconcile.await);
+        self.discard_private(session).await;
+    }
+
+    async fn cancel_private(&self, path: &str) -> Result<()> {
+        self.agents(Method::POST, &format!("{path}/events"))?
+            .json(&json!({"events":[{"type":"agent.session.input.cancel"}]}))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
     pub(super) async fn discard_private(&self, session: &str) {
         let result = async {
             let path = format!("/{session}");
@@ -114,11 +152,7 @@ impl Bot {
             };
             let mut r = delete().await?;
             if r.status() == reqwest::StatusCode::CONFLICT {
-                self.agents(Method::POST, &format!("{path}/events"))?
-                    .json(&json!({"events":[{"type":"agent.session.input.cancel"}]}))
-                    .send()
-                    .await?
-                    .error_for_status()?;
+                self.cancel_private(&path).await?;
                 // Cancellation is asynchronous. DELETE is safe to repeat
                 // until the provider observes the turn stopping.
                 for seconds in [1, 2, 4, 8, 16] {

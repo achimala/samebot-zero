@@ -98,7 +98,7 @@ impl Bot {
         call: &str,
         args: Value,
         transfer: &Mutex<()>,
-        consumed: f64,
+        consumed: Option<f64>,
     ) -> Result<Value> {
         let caller = row.caller().context("private calls require a requester")?;
         self.discord.authorize_history(caller).await?;
@@ -116,6 +116,7 @@ impl Bot {
             log(Log::InferenceReplayed, json!({}));
             return Ok(json!(answer));
         }
+        let consumed = consumed.context("missing hosted spend")?;
         let args = Inference::deserialize(args)?;
         let mut body = json!({"model":MODEL,"instructions":args.instructions,"input":args.input,
             "reasoning":{"effort":"low"}});

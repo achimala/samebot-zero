@@ -17,6 +17,10 @@ it("delegates eight years of history, rechecks the requester after restart and r
     agent(path, body) {
       if (path.endsWith("/sessions")) sessions.push(body);
       if (path.endsWith("/events")) {
+        if ((body as {events: {type:string}[]}).events[0]?.type === "agent.session.input.cancel") {
+          done = true;
+          return {};
+        }
         results.push(...(body as {events: typeof results}).events);
         pending = [];
         return {};
@@ -99,14 +103,13 @@ it("delegates eight years of history, rechecks the requester after restart and r
     };
     channel.permission_overwrites = [{ id: author.id, type: 1, allow: "0", deny: "65536" }];
     pending = [call("denied", "history_context", { message_id: anchor.id })];
-    await wait(() => replies().some(r=>r.includes("job stopped")));
+    await wait(() => done && replies().length === 2);
     expect(results).toHaveLength(6);
     expect(downloads).toEqual([]);
     expect(replies().join(" ")).not.toContain("internal worksheet");
 
     channel.permission_overwrites = [];
     pending = [];
-    done = true;
     server.say("archive", "alice", "Samebot " + task);
     await wait(() => replies().length > 3);
     expect(replies().slice(-2)).toEqual(["Checking.", "About 1% of a 100k context for this channel."]);
