@@ -242,19 +242,24 @@ impl Bot {
             let mut history_reads = output.iter().rev().skip_while(|item|
                 !matches!(item, Item::FunctionCallOutput)).filter(|item|
                 matches!(item, Item::FunctionCall {name, ..} if contract::history_tool(name))).count();
-            let latest = match model::next_turn(&output)? {
+            let turn = model::next_turn(&output)?;
+            // A recovered turn replays the full journal, including earlier
+            // tool outputs. Check before executing or resending any of it.
+            if history_reads > 0
+                && (prev.is_none() || matches!(turn, model::Turn::Answer(_)))
+                && self.discord.authorize_history(caller).await.is_err()
+            {
+                return Ok(Some((
+                    Reply {
+                        content: "i couldn't verify access to this conversation's history.".into(),
+                        attachments: vec![],
+                    },
+                    None,
+                )));
+            }
+            let latest = match turn {
                 model::Turn::Calls(items) => items,
                 model::Turn::Answer(text) => {
-                    if history_reads > 0 && self.discord.authorize_history(caller).await.is_err() {
-                        return Ok(Some((
-                            Reply {
-                                content: "i couldn't verify access to this conversation's history."
-                                    .into(),
-                                attachments: vec![],
-                            },
-                            None,
-                        )));
-                    }
                     let reply: Reply =
                         serde_json::from_str(&text).context("invalid Discord message")?;
                     ensure!(

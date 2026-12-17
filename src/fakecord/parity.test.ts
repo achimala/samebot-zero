@@ -337,7 +337,8 @@ it("reads older Discord messages without indexing them and rechecks access on ea
   const channel = server.discord.addChannel("archive");
   const old = server.discord.createMessage(channel.id, server.discord.user("bob"), { content: "Orchard plan" });
   for (let i = 0; i < 120; i++) server.discord.createMessage(channel.id, old.author, { content: "later " + i });
-  const child = startBot(server, { brain: "scripted" });
+  const launch = () => startBot(server, { brain: "scripted", env: { RENDER_INSTANCE_ID: channel.id } });
+  let child = launch();
   try {
     await server.gateway.ready;
     const says = (name: string, text: string) => server.read(name).some(m => m.author.bot && m.content === text);
@@ -395,34 +396,55 @@ it("reads older Discord messages without indexing them and rechecks access on ea
       expect(result).not.toContain("Orchard");
     }
 
-    // A real answer can span several Discord posts. Revoke the requester
-    // immediately after the first write, before the following post starts.
+    // Interrupt the second read with the first result already journaled.
+    // Losing access while down must prevent resending the journal to the model.
     const denied = channel.permission_overwrites;
     channel.permission_overwrites = [];
     const handlePost = server.rest.handle.bind(server.rest);
-    server.rest.handle = async (req, match) => {
-      const result = await handlePost(req, match);
-      if (req.method === "POST" && req.path === `/channels/${channel.id}/messages`) {
-        channel.permission_overwrites = denied;
-      }
-      return result;
-    };
-    const first = "a".repeat(2000);
-    server.brain.setScript({ replies: [{ steps: [context, { say: first + "\nprivate continuation" }] }] });
-    const request = server.say("archive", "alice", "samebot find the earlier plan");
     const db = new Client({ connectionString: server.db!.url });
     await db.connect();
     try {
+      let reads = 0;
+      server.rest.handle = async (req, match) => {
+        if (req.query.has("around") && ++reads === 2) child.kill("SIGKILL");
+        return handlePost(req, match);
+      };
+      server.brain.setScript({ replies: [{ steps: [context, context, { say: "old result" }] }] });
+      const interrupted = server.say("archive", "alice", "samebot double check");
+      await until(() => child.signalCode === "SIGKILL");
+      const saved = await db.query("select items from samebot.turns where id=$1", [interrupted.id]);
+      expect(JSON.stringify(saved.rows)).toContain(old.content);
+      const requests = () => server.trace.events.filter(e => e.kind === "brain.request").length;
+      const prior = requests();
+      channel.permission_overwrites = denied;
+      child = launch();
+      await until(async () =>
+        !!(await db.query("select 1 from samebot.events where id=$1 and state='done'", [interrupted.id])).rowCount);
+      expect(requests()).toBe(prior);
+      expect(says("archive", "old result")).toBe(false);
+
+      // Revoke again just after the first part of a long Discord reply.
+      channel.permission_overwrites = [];
+      server.rest.handle = async (req, match) => {
+        const result = await handlePost(req, match);
+        if (req.method === "POST" && req.path === `/channels/${channel.id}/messages`) {
+          channel.permission_overwrites = denied;
+        }
+        return result;
+      };
+      const first = "a".repeat(2000);
+      server.brain.setScript({ replies: [{ steps: [context, { say: first + "\nprivate continuation" }] }] });
+      const request = server.say("archive", "alice", "samebot find the earlier plan");
       await until(async () => {
         const state = await db.query("select state from samebot.events where id=$1", [request.id]);
         return ["done", "failed"].includes(state.rows[0]?.state);
       });
       expect((await db.query("select id from samebot.chat where id=$1", [old.id])).rows).toEqual([]);
+      expect(says("archive", first)).toBe(true);
+      expect(says("archive", "private continuation")).toBe(false);
     } finally {
       await db.end();
     }
-    expect(says("archive", first)).toBe(true);
-    expect(says("archive", "private continuation")).toBe(false);
   } finally {
     await stopBot(child);
     await server.stop();
