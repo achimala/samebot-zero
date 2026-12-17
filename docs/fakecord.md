@@ -109,6 +109,7 @@ pnpm history:trial --models --case semantic --repeat
 pnpm history:trial --models --case study --repeat --interrupt running
 pnpm history:trial --models --case race --rows 4500
 pnpm history:trial --models --case revoke --rows 4500
+pnpm history:trial --models --case revoke --rows 4500 --interrupt dispatch
 ```
 
 `--models` enables live Responses, note embeddings and private hosted jobs and incurs real charges. Provide `OPENAI_API_KEY` in the environment or the ignored local dotenv file. Use a restricted project with a billing limit. The runner sets a $3 monthly threshold in the empty database. Each private session shares up to $2 with its tool-free model calls. Provider reporting and in-flight requests make these estimates. Embeddings are billed separately. Use only synthetic text in `--question` and local recordings.
@@ -117,7 +118,7 @@ pnpm history:trial --models --case revoke --rows 4500
 - The combined case makes the requester change display names and share a name with another user. It checks the retrospective, reply times, original links and every value of the attached monthly CSV against independent SQL. The default population has a one-message winning margin. Use the default to catch a name collision or an accidentally counted question.
 - The synthetic recall case uses 650 posts by default. Restart at the nightly maintenance deadline, check the live cursor and an embedded note, then move the fact out of recent context and ask for it. It also verifies 36 distinct replies across four concurrent conversations on the same worker. This crosses the provider's limit on distinct WebSocket stream IDs.
 - Use `--case semantic --interrupt response` to kill the process before the answer transaction commits, `saved` after commit or `submitted` during result acknowledgement. `upload` stops the worker after the first file part and `running` stops it after the initial message is sent. Only synthetic runs can use these faults. The worker has no test crash endpoint. Review dispatches, overlap, recoveries, unsettled calls, citations and final deliveries. An ambiguous billable call must never be blindly retried.
-- `--case race` holds the real reservation lock while two jobs queue. `--case revoke` removes the original requester's access across a restart after inference. Both inspect the ledger and check that the hosted sessions return 404 after cleanup.
+- `--case race` holds the real reservation lock while two jobs queue. `--case revoke` removes the original requester's access across a restart after inference. Add `--interrupt dispatch` to remove that access while the worker waits on the first paid reader reservation. The worker stays running and must send zero reader requests. Both revocation cases inspect the ledger and check that the hosted sessions return 404 after cleanup.
 
 ### Optional live Discord reads
 

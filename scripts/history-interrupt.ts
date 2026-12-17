@@ -1,4 +1,4 @@
-/** Kill the actual worker at one narrowly defined point in a live-model synthetic trial.
+/** Interrupt the actual worker at one narrowly defined point in a live-model synthetic trial.
  * Only called on the runner's throwaway Docker PostgreSQL connection. The held
  * advisory lock makes a crash reproducible without production failpoints.
  */
@@ -7,8 +7,20 @@ import type { ChildProcess } from "node:child_process";
 import { Client } from "pg";
 import type { Fakecord } from "../src/fakecord/server";
 
+export function revokeAccess(server: Fakecord) {
+  const guild = server.discord.guildPayload.bind(server.discord);
+  server.discord.guildPayload = () => {
+    const info = guild();
+    info.roles[0]!.permissions = "66560";
+    return info;
+  };
+  server.discord.findChannel("general")!.permission_overwrites = [
+    { id: server.discord.user("anshu").id, type: 1, allow: "0", deny: "65536" },
+  ];
+}
+
 export async function interrupt(db: Client, server: Fakecord, point: string) {
-  if (server.privateTrial || !["response", "saved", "submitted", "running", "upload"].includes(point)) {
+  if (server.privateTrial || !["response", "saved", "submitted", "running", "upload", "dispatch"].includes(point)) {
     throw Error("Use a supported interruption point on a synthetic run");
   }
   let paused = false;
@@ -43,10 +55,13 @@ export async function interrupt(db: Client, server: Fakecord, point: string) {
     };
   } else if (point !== "running") {
     await db.query("select pg_advisory_lock(41288)");
+    const intercept =
+      point === "dispatch"
+        ? "insert on samebot.usage for each row when (new.model='gpt-6.1-terra')"
+        : `update on samebot.usage for each row when (${point === "response" ? "new.replay is not null" : "old.replay is not null and new.replay is null"})`;
     await db.query(`create function stop_inference() returns trigger language plpgsql as $$
       begin perform pg_advisory_xact_lock(41288); return new; end $$;
-      create trigger pause_inference before update on samebot.usage for each row
-      when (${point === "response" ? "new.replay is not null" : "old.replay is not null and new.replay is null"})
+      create trigger pause_inference before ${intercept}
       execute function stop_inference()`);
   }
   return async (child: ChildProcess) => {
@@ -56,6 +71,12 @@ export async function interrupt(db: Client, server: Fakecord, point: string) {
       !(await db.query("select 1 from pg_locks where locktype='advisory' and objid=41288 and not granted")).rowCount
     )
       return false;
+    if (point === "dispatch") {
+      // Access changes while the actual worker is reserving the first call.
+      revokeAccess(server);
+      await db.query("select pg_advisory_unlock(41288)");
+      return true;
+    }
     const terminated = once(child, "exit");
     child.kill("SIGKILL");
     await terminated;

@@ -189,6 +189,15 @@ impl Bot {
             .await?;
             tx.commit().await?;
         }
+        // Token counting, the provider limit update and the reservation may
+        // all wait. Check again at dispatch. If denied, the hosted cap is
+        // already lower and no paid request was sent, so drop only this hold.
+        if let Err(error) = self.discord.authorize_history(caller).await {
+            sqlx::query!("delete from samebot.usage where id=$1", key)
+                .execute(&self.db)
+                .await?;
+            return Err(error);
+        }
         body["max_output_tokens"] = json!(args.max_output_tokens);
         body["store"] = json!(false);
         // Single HTTP attempt. On an ambiguous result the existing charge prevents replay.

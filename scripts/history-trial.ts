@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Client } from "pg";
 import { checkIsolation, discordTrial, verifyLiveWalk } from "./history-discord";
-import { interrupt } from "./history-interrupt";
+import { interrupt, revokeAccess } from "./history-interrupt";
 import { startBot, stopBot, realKeys } from "../src/fakecord/bot";
 import { Fakecord, DEFAULT_IDS } from "../src/fakecord/server";
 import { snowflake } from "../src/fakecord/snowflake";
@@ -68,18 +68,15 @@ if (scenario === "study" && count < 1000) throw Error("The study needs at least 
 if (scenario === "recall" && count < 100) throw Error("Use at least 100 posts to separate old and recent history");
 if (["statistics", "combined"].includes(scenario) && count < 35) throw Error("Reply checks need at least 35 messages");
 if (scenario === "race" && values.isolated) throw Error("Use --case race with tracing enabled");
-const point = scenario === "revoke" ? "saved" : values.interrupt;
-if (values.interrupt && !["semantic", "study", "statistics"].includes(scenario)) throw Error("Choose one interruption");
-if (
-  point &&
-  (values.discord ||
-    values.isolated ||
-    !["running", "saved", "submitted", "response", "upload"].includes(point) ||
-    (!["running", "upload"].includes(point) && (scenario === "study" || scenario === "statistics")))
-)
-  throw Error(
-    "Interrupt a synthetic run with tracing enabled. Use running or upload for arithmetic or chart questions.",
-  );
+const point = values.interrupt ?? (scenario === "revoke" ? "saved" : undefined);
+const points: Record<string, string[]> = {
+  revoke: ["saved", "dispatch"],
+  semantic: ["running", "saved", "submitted", "response", "upload"],
+  study: ["running", "upload"],
+  statistics: ["running", "upload"],
+};
+if (point && (values.discord || values.isolated || !points[scenario]?.includes(point)))
+  throw Error("Choose a supported interruption on a synthetic run with tracing enabled");
 // A terminal interrupt must unwind the trial's finally blocks. Docker --rm
 // alone leaves a running detached database if the parent exits abruptly.
 const stop = new AbortController();
@@ -598,6 +595,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
     const files = server.discord.files.size;
     const evidenceReturned = evidence.some((id) => body.includes(id));
     status({ costs, files, evidenceReturned });
+    if (point === "dispatch" && dispatched) throw Error("Sent a paid reader request after revocation");
     if (evidenceReturned || files || recovered || costs.some((x) => x.model === "hosted reservation"))
       throw Error("Stopped session left an outstanding reservation, replay or output");
     return;
@@ -832,6 +830,7 @@ async function trial() {
       await until(async () => {
         if (pause && (await pause(child))) {
           pause = undefined;
+          if (point === "dispatch") return false;
           if (point === "upload") {
             abandoned = (
               await db.query("select session from samebot.jobs where id=$1 and status='starting'", [question.id])
@@ -842,18 +841,10 @@ async function trial() {
             await db.query("select id,replay is not null as replay from samebot.usage where model='gpt-6.1-terra'")
           ).rows;
           crashed = held.map((x) => x.id);
-          status({ restarting: point, charged: crashed.length, durable: held.filter((x) => x.replay).length });
+          status({ interrupted: point, charged: crashed.length, durable: held.filter((x) => x.replay).length });
           if (scenario === "revoke") {
             if (!held.some((x) => x.replay)) throw Error("No saved private inference before revocation");
-            const guild = server.discord.guildPayload.bind(server.discord);
-            server.discord.guildPayload = () => {
-              const info = guild();
-              info.roles[0]!.permissions = "66560";
-              return info;
-            };
-            server.discord.findChannel(channel)!.permission_overwrites = [
-              { id: server.discord.user("anshu").id, type: 1, allow: "0", deny: "65536" },
-            ];
+            revokeAccess(server);
           }
           child = launch();
         }
