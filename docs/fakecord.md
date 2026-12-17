@@ -124,6 +124,14 @@ pnpm history:trial --models --case combined --repeat --run-usd 0.48 \
   --chat-model astra --background-model sol --reader-model terra
 ```
 
+For a synthetic `--question` that requests a different background model, set `--expect-background-model` to the requested choice. This only checks the queued job and receipt. The model sees just the question and the normal tools. Check the answer yourself for custom questions.
+
+```sh
+pnpm history:trial --models --rows 3000 --run-usd 0.18 --background-model sol \
+  --question "Use Terra for this background job. Count all the posts in the channel archive and link the first one." \
+  --expect-background-model terra
+```
+
 [The trial budget](../scripts/history-budget.ts) defaults to **$3 cumulative**. Each invocation reserves the smaller of the unspent balance and `--run-usd` (maximum $3), rounded down to cents, as the disposable worker's monthly threshold. Live paired questions share that threshold. Each private session shares up to $2 with its readers. `--budget-usd` sets the total allowed including prior receipts in this checkout. Raising it deliberately permits additional spend. It does not add that amount on each invocation.
 
 Check the ignored `fakecord-out/history-spend.json` for chat, host, reader and unresolved charges. A concurrent or abruptly killed run leaves a `.pending` file and blocks another paid trial. Confirm no runner is active and reconcile the pending allowance against provider usage and the last complete receipt before clearing the block. Do not discard unconfirmed charges. The local estimate cannot limit a provider invoice. In-flight work, missing receipts, embeddings, separate graders, other checkouts and other tools can add cost.

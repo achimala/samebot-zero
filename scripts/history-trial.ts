@@ -17,6 +17,7 @@ const { values } = parseArgs({
     models: { type: "boolean" },
     "chat-model": { type: "string" },
     "background-model": { type: "string" },
+    "expect-background-model": { type: "string" },
     "reader-model": { type: "string" },
     "budget-usd": { type: "string", default: "3" },
     "run-usd": { type: "string", default: "3" },
@@ -60,6 +61,9 @@ if (
 if (values.models && !realKeys(".").openai) throw Error("Live models require OPENAI_API_KEY");
 const chat = trialModel(values["chat-model"]);
 const background = trialModel(values["background-model"]);
+if (values["expect-background-model"] !== undefined && !values.question)
+  throw Error("Use --expect-background-model with a synthetic --question");
+const expectedBackground = trialModel(values["expect-background-model"] ?? background);
 const reader = trialModel(values["reader-model"]);
 let allowance: ReturnType<typeof reserveTrial> | undefined;
 if (values.repeat && (!["semantic", "study", "combined"].includes(scenario) || values.question))
@@ -964,6 +968,7 @@ async function trial() {
         if (row?.state === "failed" && !row.status) throw Error("Main model did not start the job");
         if (row?.status && row.status !== prior) {
           status(row);
+          if (row.background_model !== expectedBackground) throw Error("Unexpected delegated model");
           prior = row?.status;
         }
         if (row?.status === "failed") {
@@ -1006,7 +1011,7 @@ async function trial() {
     if (interrupted && values.models)
       await closeInterrupted(db).catch(() => console.error("Hosted cleanup unconfirmed. Inspect the trial project."));
     try {
-      await allowance?.finish(db);
+      await allowance?.finish(db, expectedBackground);
     } finally {
       await db.end();
     }
@@ -1021,7 +1026,7 @@ async function trial() {
 }
 try {
   if (values.models) allowance = reserveTrial({
-    chat, background, reader, scenario, discord: !!live,
+    chat, background, reader, scenario: values.question ? "custom" : scenario, discord: !!live,
     budget: Number(values["budget-usd"]), run: Number(values["run-usd"]),
   });
   await trial();

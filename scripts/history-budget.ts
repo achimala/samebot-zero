@@ -48,7 +48,7 @@ export function reserveTrial(options: {
     console.warn("Paid trial estimates in USD", { chat, background, reader, spent, limit, budget });
     return {
       limit,
-      async finish(db: Client) {
+      async finish(db: Client, expectedBackground = background) {
         const costs = await usage(db);
         const usd = costs.reduce((sum, c) => sum + Number(c.usd), 0);
         if (!Number.isFinite(usd) || usd < 0) throw Error("Invalid trial spend");
@@ -58,7 +58,7 @@ export function reserveTrial(options: {
         console.log("Trial USD", { costs, usd, cumulative: spent + usd, budget });
         if (usd > limit) throw Error("Worker exceeded the trial allowance");
         if (costs.some((c) => c.role === "chat" && c.model !== ids[chat] ||
-          c.role === "reader" && c.model !== ids[reader] || c.role === "host" && c.model !== background))
+          c.role === "reader" && c.model !== ids[reader] || c.role === "host" && c.model !== expectedBackground))
           throw Error("Unexpected model in trial ledger");
       },
     };
