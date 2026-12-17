@@ -77,3 +77,16 @@ pnpm memory:eval fakecord-out/questions.json --channel lunch --notes fakecord-ou
 ```
 
 Each question runs twice in isolated channels. The second receives the supplied notes and any per-question `recall` through the worker's usual speaker lookup. Offline mode verifies that supplied recall reaches the request and reports the input block counts. Remove `--offline` for per-case verdicts and totals. Use `--judge MODEL` to choose the OpenAI grader.
+
+## Guild search demo
+
+After building the worker, run these commands to replay a scripted search.
+
+```sh
+pnpm exec tsx scripts/history-demo.ts fakecord-out/history
+pnpm fakecord replay fakecord-out/history
+```
+
+The script seeds Bob’s orchard picnic message and 120 newer updates before recording. It asks for yesterday and today in UTC and quotes the worker’s actual result using `$result`. Look for one linked hit and the `messages.search` route. Normal startup backfill can also read recent messages.
+
+Fakecord models the bot’s single-channel, single-author search subset with exclusive snowflake bounds, nested newest-first hits and a simplified ordered token match allowing two intervening words. Discord controls tokenization and ranking in production. The parity tests inspect the outgoing query, paginate a thread, fetch context, revoke access and inject foreign hits, 202 indexing responses and 429 rate limits.

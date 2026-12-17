@@ -147,7 +147,7 @@ pub enum Request {
     Search {
         start: u64,
         before: u64,
-        terms: Vec<String>,
+        content: String,
         author: Option<u64>,
     },
     Context(u64),
@@ -170,19 +170,17 @@ impl Request {
         let before = args.before.as_deref().map(id).transpose()?.unwrap_or(end);
         ensure!(start < before && before <= end, "invalid range");
         let author = args.author_id.as_deref().map(id).transpose()?;
-        let terms: Vec<_> = args
-            .keywords
-            .iter()
-            .map(|s| s.trim().to_lowercase())
-            .collect();
+        let terms: Vec<_> = args.keywords.iter().map(|s| s.trim()).collect();
         ensure!(
             terms.len() <= 8 && terms.iter().all(|s| !s.is_empty() && s.len() <= 128),
             "invalid keywords"
         );
+        let content = terms.join(" ");
+        ensure!(content.chars().count() <= 1024, "search too long");
         Ok(Self::Search {
             start,
             before,
-            terms,
+            content,
             author,
         })
     }
@@ -192,21 +190,79 @@ impl Request {
     }
 
     async fn read(self, discord: &Discord, caller: Caller<'_>) -> Result<String> {
+        if matches!(self, Self::Search { .. }) && caller.guild.is_empty() {
+            return Ok(
+                "Discord search requires a server channel or thread. DM search unavailable.".into(),
+            );
+        }
         discord.authorize_history(caller).await?;
-        let query = match self {
+        match &self {
+            Self::Context(anchor) => {
+                let rows = discord
+                    .get(&format!(
+                        "/channels/{}/messages?limit=11&around={anchor}",
+                        caller.channel.0
+                    ))
+                    .await?;
+                self.render(caller, rows, None)
+            }
             Self::Search {
-                before: u64::MAX, ..
-            } => "limit=100".into(),
-            Self::Search { before, .. } => format!("limit=100&before={before}"),
-            Self::Context(anchor) => format!("limit=11&around={anchor}"),
-        };
-        let rows = discord
-            .get(&format!("/channels/{}/messages?{query}", caller.channel.0))
-            .await?;
-        self.render(caller, rows)
+                start,
+                before,
+                content,
+                author,
+            } => {
+                let query = SearchQuery {
+                    channel_id: caller.channel.0,
+                    author_id: *author,
+                    content: (!content.is_empty()).then_some(content),
+                    // Discord's min_id and max_id are both exclusive.
+                    min_id: start.checked_sub(1),
+                    max_id: (*before != u64::MAX).then_some(*before),
+                    limit: PAGE,
+                    sort_by: "timestamp",
+                    sort_order: "desc",
+                };
+                let response = discord.search_messages(caller.guild, &query).await?;
+                match response.status().as_u16() {
+                    202 => {
+                        return Ok(
+                            "Discord is still indexing. Coverage incomplete. Try again later."
+                                .into(),
+                        );
+                    }
+                    429 => {
+                        return Ok(
+                            "Discord search rate limited. Coverage incomplete. Try again later."
+                                .into(),
+                        );
+                    }
+                    200 => (),
+                    _ => anyhow::bail!("Discord search failed"),
+                }
+                let page: SearchPage =
+                    response.json().await.map_err(reqwest::Error::without_url)?;
+                ensure!(page.messages.len() <= PAGE, "oversized search page");
+                let mut rows = Vec::new();
+                for mut group in page.messages {
+                    ensure!(group.len() == 1, "ambiguous search hit");
+                    rows.push(group.remove(0));
+                }
+                self.render(
+                    caller,
+                    rows,
+                    Some((page.total_results, page.doing_deep_historical_index)),
+                )
+            }
+        }
     }
 
-    fn render(self, caller: Caller<'_>, rows: Vec<Row>) -> Result<String> {
+    fn render(
+        self,
+        caller: Caller<'_>,
+        rows: Vec<Row>,
+        metadata: Option<(usize, bool)>,
+    ) -> Result<String> {
         let ch = caller.channel.0;
         let guild = if caller.guild.is_empty() {
             "@me"
@@ -215,15 +271,14 @@ impl Request {
         };
         let mut lines = vec![];
         let mut last = u64::MAX;
-        let mut scanned = 0;
         let mut anchor_seen = false;
-        let rows_len = rows.len();
-        let mut more = rows_len == 100;
-        ensure!(rows_len <= 100, "oversized page");
+        ensure!(rows.len() <= 11, "oversized page");
         for row in rows {
             let key = id(&row.id)?;
             ensure!(
-                row.channel_id == ch && key < last,
+                row.channel_id == ch
+                    && row.guild_id.as_deref().is_none_or(|g| g == caller.guild)
+                    && key < last,
                 "unexpected history page"
             );
             last = key;
@@ -232,21 +287,13 @@ impl Request {
                 Self::Search {
                     start,
                     before,
-                    terms,
                     author,
+                    ..
                 } => {
-                    ensure!(key < *before, "cursor did not advance");
-                    if key < *start {
-                        more = false;
-                        break;
-                    }
-                    scanned += 1;
-                    let text = row.content.to_lowercase();
-                    if author.is_some_and(|a| a != author_id)
-                        || !terms.iter().all(|t| text.contains(t))
-                    {
-                        continue;
-                    }
+                    ensure!(
+                        (*start..*before).contains(&key) && author.is_none_or(|a| a == author_id),
+                        "unexpected search hit"
+                    );
                 }
                 Self::Context(anchor) => anchor_seen |= key == *anchor,
             }
@@ -257,10 +304,6 @@ impl Request {
                 body
             };
             lines.push(format!("{} · {} ({author_id}) · {snippet}\nhttps://discord.com/channels/{guild}/{ch}/{key}", row.timestamp, row.author.username));
-            if matches!(self, Self::Search { .. }) && lines.len() == 8 {
-                more |= scanned < rows_len;
-                break;
-            }
         }
         let heading = match self {
             Self::Context(_) => {
@@ -269,12 +312,22 @@ impl Request {
                 "Nearby messages (oldest first)".into()
             }
             Self::Search { start, .. } => {
-                let status = if more && last > start {
-                    format!("Partial coverage · continue with before={last}")
-                } else {
-                    "Complete for the requested page range".into()
-                };
-                format!("{status} · {} found in {scanned} messages", lines.len())
+                let (total, indexing) = metadata.context("missing search metadata")?;
+                let count = lines.len();
+                let mut status =
+                    format!("Discord search · {count} returned · totals are approximate");
+                if indexing {
+                    status.push_str(" · Partial coverage while indexing");
+                }
+                if count != total || count == PAGE {
+                    status.push_str(" · Partial coverage");
+                    if count > 0 && last > start {
+                        status.push_str(&format!(" · continue with before={last}"));
+                    } else {
+                        status.push_str(" · no safe cursor");
+                    }
+                }
+                status
             }
         };
         lines.insert(0, heading);
@@ -282,8 +335,30 @@ impl Request {
     }
 }
 
+const PAGE: usize = 8;
+
+#[derive(serde::Serialize)]
+struct SearchQuery<'a> {
+    channel_id: &'a str,
+    author_id: Option<u64>,
+    content: Option<&'a str>,
+    min_id: Option<u64>,
+    max_id: Option<u64>,
+    limit: usize,
+    sort_by: &'static str,
+    sort_order: &'static str,
+}
+
+#[derive(Deserialize)]
+struct SearchPage {
+    messages: Vec<Vec<Row>>,
+    total_results: usize,
+    doing_deep_historical_index: bool,
+}
+
 #[derive(Deserialize)]
 struct Row {
+    guild_id: Option<String>,
     id: String,
     channel_id: String,
     author: wire::User,
@@ -346,23 +421,15 @@ mod tests {
             unreachable!()
         };
         assert_eq!(before, midnight + (86_400_000u64 << 22));
-        let result = Request::search(&args)
-            .unwrap()
-            .render(
-                CALLER,
-                vec![
-                    row(before - 1, 3, "pine only"),
-                    row(midnight + 1, 4, "blue pine other"),
-                    row(midnight, 3, "BLUE PINE"),
-                    row(midnight - 1, 3, "blue pine early"),
-                ],
-            )
-            .unwrap();
-        assert!(
-            result.contains("BLUE PINE")
-                && !result.contains("blue pine")
-                && !result.contains("only")
-        );
+        let render = |hit| {
+            Request::search(&args)
+                .unwrap()
+                .render(CALLER, vec![hit], Some((1, false)))
+        };
+        assert!(render(row(midnight, 3, "Discord token match")).is_ok());
+        assert!(render(row(midnight - 1, 3, "early")).is_err());
+        assert!(render(row(before, 3, "late")).is_err());
+        assert!(render(row(midnight, 4, "wrong author")).is_err());
         args.before = Some("../other".into());
         assert!(Request::search(&args).is_err());
         args.before = None;
@@ -371,39 +438,30 @@ mod tests {
     }
 
     #[test]
-    fn continuation_follows_last_examined_row_even_without_hits() {
-        let page = (2..=101).rev().map(|n| row(n, 3, "no")).collect();
-        let result = Request::search(&search())
-            .unwrap()
-            .render(CALLER, page)
-            .unwrap();
-        assert!(
-            result.contains("Partial")
-                && result.contains("before=2 ")
-                && result.contains("0 found")
-        );
-        let page = (1..=9).rev().map(|n| row(n, 3, "blue pine")).collect();
-        let result = Request::search(&search())
-            .unwrap()
-            .render(CALLER, page)
-            .unwrap();
-        assert!(result.contains("before=2 ") && !result.contains("/2/1"));
-        let mut next = search();
-        next.before = Some("2".into());
-        let result = Request::search(&next)
-            .unwrap()
-            .render(CALLER, vec![row(1, 3, "no")])
-            .unwrap();
-        assert!(result.contains("Complete") && result.contains("0 found"));
+    fn search_does_not_infer_completion_from_short_pages() {
+        let render = |rows, total, indexing| {
+            Request::search(&search())
+                .unwrap()
+                .render(CALLER, rows, Some((total, indexing)))
+                .unwrap()
+        };
+        assert!(render(vec![row(5, 3, "hit")], 12, false).contains("before=5"));
+        let empty = render(vec![], 2, false);
+        assert!(empty.contains("Partial") && !empty.contains("before="));
+        assert!(render(vec![], 0, true).contains("indexing"));
     }
 
     #[test]
     fn context_requires_visible_anchor_in_current_channel() {
         let context = || Request::context("5").unwrap();
-        assert!(context().render(CALLER, vec![row(6, 3, "other")]).is_err());
+        assert!(
+            context()
+                .render(CALLER, vec![row(6, 3, "other")], None)
+                .is_err()
+        );
         let mut wrong = row(5, 3, "other");
         wrong.channel_id = "4".into();
-        assert!(context().render(CALLER, vec![wrong]).is_err());
+        assert!(context().render(CALLER, vec![wrong], None).is_err());
         let result = context()
             .render(
                 CALLER,
@@ -412,6 +470,7 @@ mod tests {
                     row(5, 3, "anchor"),
                     row(4, 3, "earlier"),
                 ],
+                None,
             )
             .unwrap();
         assert!(result.contains("https://discord.com/channels/1/2/5"));

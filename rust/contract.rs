@@ -23,7 +23,7 @@ pub enum Tool {
     },
     /// Save or replace a durable channel note under a stable name.
     Remember { name: String, text: String },
-    /// Search visible Discord text in this channel on demand, newest first. Both dates are UTC YYYY-MM-DD (start inclusive, end exclusive). All keywords must occur (case insensitive, [] for any). Use null for open bounds, any author or first page. Repeat filters with the returned before ID to continue. Report partial coverage.
+    /// Search Discord in this server channel or thread only, newest first. Both dates are UTC YYYY-MM-DD (start inclusive, end exclusive). Keywords form one space-separated Discord token proximity query (default slop 2, [] for any). Use null for open bounds, any author or first page. Repeat filters with the returned before ID to continue. Report gaps. Results are best effort.
     #[cfg_attr(test, ts(skip))]
     SearchHistory(HistorySearch),
     /// Read the visible messages around a hit in this channel by message ID. Cite message links.
