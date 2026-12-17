@@ -11,5 +11,8 @@ if [ "${RENDER:-}" = true ]; then
 fi
 cargo build --release --locked
 mkdir -p dist
-cp "${CARGO_TARGET_DIR:-target}/release/samebot" dist/samebot
+# Don't overwrite the executable mapped by a running worker. On macOS a
+# subsequent launch can be killed even when the file's signature is valid.
+cp "${CARGO_TARGET_DIR:-target}/release/samebot" "dist/samebot.$$"
+mv "dist/samebot.$$" dist/samebot
 cp scripts/start.js dist/index.js
