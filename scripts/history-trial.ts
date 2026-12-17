@@ -625,6 +625,10 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       archive: server.trace.events.find((e) => e.msg === "history snapshot attached")?.data,
     });
   if (!token && ledger.children !== dispatched) throw Error("More dispatches than recorded calls");
+  if (!costs.some((x) => x.model === "agents") || !costs.some((x) => x.model === "gpt-6.3-astra"))
+    throw Error("Expected live model and agent usage");
+  if (costs.some((x) => x.model === "hosted reservation") || costs.reduce((sum, x) => sum + Number(x.usd), 0) > 3)
+    throw Error("Unsettled or over budget");
   if (linksOnly) {
     // The initial reply may already contain part of the requested answer.
     const posts = server.read(channel, 30).filter((m) => m.author.bot);
@@ -636,7 +640,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       ),
     );
     status({ costs, verifiedPairs: hits.length, posts: posts.map((m) => m.content) });
-    if (hits.length !== 6 || costs.some((x) => x.model === "hosted reservation")) throw Error("Incomplete context lookup");
+    if (hits.length !== 6) throw Error("Incomplete context lookup");
     return;
   }
   if (scenario === "revoke") {
@@ -644,8 +648,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
     const evidenceReturned = evidence.some((id) => body.includes(id));
     status({ costs, files, evidenceReturned });
     if (point === "dispatch" && dispatched) throw Error("Sent a paid reader request after revocation");
-    if (evidenceReturned || files || recovered || costs.some((x) => x.model === "hosted reservation"))
-      throw Error("Stopped session left an outstanding reservation, replay or output");
+    if (evidenceReturned || files || recovered) throw Error("Replayed or published after access loss");
     return;
   }
   let verified = true;
@@ -769,10 +772,6 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       body,
     });
   if (!verified) throw Error("Counts, links or monthly attachment did not match SQL");
-  if (!costs.some((x) => x.model === "agents") || !costs.some((x) => x.model === "gpt-6.3-astra"))
-    throw Error("Expected live model and agent usage");
-  if (costs.some((x) => x.model === "hosted reservation") || costs.reduce((sum, x) => sum + Number(x.usd), 0) > 3)
-    throw Error("Unsettled or over budget");
   if (scenario === "study") {
     const chart = [...server.discord.files.values()].find((f) => f.data.subarray(1, 4).toString() === "PNG");
     if (!chart || !evidence.every((id) => body.includes(id))) throw Error("Chart or primary evidence missing");
