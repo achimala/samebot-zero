@@ -316,7 +316,9 @@ impl Bot {
     pub(crate) async fn refresh_message(&self, ch: &str, id: &str) -> Result<()> {
         ensure!(tools::snowflake(id), "invalid edited message id");
         // An edit can arrive while a stale page of unseen messages is in flight.
-        // Outside a synchronized channel, ignore updates to unrecorded previews.
+        // Even outside synchronized channels a live message may quote a
+        // parent older than the recent window. Clear the quote without
+        // importing that parent into chat.
         let known = sqlx::query_scalar!(
             "select origin from samebot.chat where channel=$1 and id=$2",
             ch,
@@ -324,8 +326,12 @@ impl Bot {
         )
         .fetch_optional(&self.db)
         .await?;
-        if known.as_deref() == Some("deleted") || (known.is_none() && !self.archived(ch)) {
+        if known.as_deref() == Some("deleted") {
             return Ok(());
+        }
+        if known.is_none() && !self.archived(ch) {
+            return Self::forget_previews(&mut *self.db.acquire().await?, ch, &[id.to_owned()])
+                .await;
         }
         let Some(v) = self.discord.message(ch, id).await? else {
             return self.erase_messages(ch, &[id.to_owned()]).await;

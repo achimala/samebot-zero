@@ -9,6 +9,9 @@ it("replaces edited text, forgets deleted quotes and cannot restore them from st
   await server.startDb();
   const db = new Client({ connectionString: server.db!.url });
   await db.connect();
+  const outside = server.say("general", "alice", "a much older quote");
+  for (let i = 0; i < 50; i++) server.say("general", "alice", "intervening post " + i);
+  const recent = server.say("general", "bob", "a reply to the old post", [], outside.id);
   const first = server.say("general", "alice", "orchard before");
   const reply = server.say("general", "bob", "good idea", [], first.id);
   const gone = server.say("general", "alice", "old address");
@@ -18,11 +21,19 @@ it("replaces edited text, forgets deleted quotes and cannot restore them from st
   try {
     await server.gateway.ready;
     await expect.poll(() => read(reply.id)).toMatchObject({ reply: expect.stringContaining("orchard before") });
+    expect(await read(outside.id)).toBeUndefined();
+    expect((await read(recent.id)).reply).toContain(outside.content);
+    // The referenced post itself is outside the normal 50-message backfill.
+    outside.content = "changed outside the window";
+    outside.edited_timestamp = new Date().toISOString();
+    server.discord.updateMessage(outside);
     first.content = "orchard after";
     first.edited_timestamp = new Date().toISOString();
     // Partial update from the gateway. The authoritative message lives on REST.
     server.discord.emit("dispatch", "MESSAGE_UPDATE", { id: first.id, channel_id: first.channel_id });
     await expect.poll(() => read(first.id), { timeout: 5000 }).toMatchObject({ body: "orchard after" });
+    expect((await read(recent.id)).reply).not.toContain("a much older quote");
+    expect(await read(outside.id)).toBeUndefined();
     expect((await read(reply.id)).reply).not.toContain("orchard before");
     // Leave the stale reply and address in REST to exercise resurrection on startup.
     server.discord.emit("dispatch", "MESSAGE_DELETE_BULK", { ids: [gone.id, reply.id], channel_id: first.channel_id });
