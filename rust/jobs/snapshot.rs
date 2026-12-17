@@ -5,6 +5,28 @@ use flate2::{Compression, write::GzEncoder};
 use std::io::Write;
 
 impl Bot {
+    pub(super) async fn restart_upload(&self, row: &JobRow, session: &str) -> Result<()> {
+        // A starting job with a session has not attempted its first turn.
+        // Discard any partial files before rebuilding at a new read snapshot.
+        self.discard_private(session).await?;
+        let mut tx = self.db.begin().await?;
+        sqlx::query!(
+            "update samebot.jobs set status='queued',session=null,updated=now()
+             where id=$1 and status='starting' and session=$2 and environment='private' returning id",
+            row.id, session
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "delete from samebot.usage where research_job=$1 and model='hosted reservation'",
+            row.id
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub(super) async fn attach_history(
         &self,
         row: &JobRow,
@@ -94,6 +116,9 @@ impl Bot {
         let event = json!({"type":"agent.session.input.message","input":[{
             "role":"user","content":[{"type":"input_text","text":text}]
         }]});
+        // Commit the transition *before* the first potentially billable send.
+        // A lost acknowledgement after this point must never trigger reupload.
+        self.set_job(&row.id, JobState::Running).await?;
         self.agents(Method::POST, &format!("/{session}/events"))?
             .json(&json!({"events":[event]}))
             .send()
@@ -112,7 +137,7 @@ impl Bot {
             let mut info = self.agent_get::<Session>(&path).await?;
             if info.active() {
                 self.cancel_private(&path).await?;
-                for seconds in [1, 2, 4, 8, 16] {
+                for seconds in RECHECK_SECONDS {
                     tokio::time::sleep(Duration::from_secs(seconds)).await;
                     info = self.agent_get(&path).await?;
                     if !info.active() {
@@ -121,6 +146,12 @@ impl Bot {
                 }
             }
             ensure!(!info.active(), "private cancellation unconfirmed");
+            if info.status == AgentState::Idle && sqlx::query_scalar!(
+                r#"select exists (select from samebot.jobs where id=$1 and status='starting' and session=$2 and environment='private') as "unsent!""#,
+                row.id,session
+            ).fetch_one(&self.db).await? {
+                return self.release_session(&row.id).await;
+            }
             let cents = info
                 .spend_control
                 .and_then(|s| s.consumed)
@@ -129,7 +160,10 @@ impl Bot {
                 .await
         };
         optional(Log::PrivateCleanupFailed, reconcile.await);
-        self.discard_private(session).await;
+        optional(
+            Log::PrivateCleanupFailed,
+            self.discard_private(session).await,
+        );
     }
 
     async fn cancel_private(&self, path: &str) -> Result<()> {
@@ -141,34 +175,30 @@ impl Bot {
         Ok(())
     }
 
-    pub(super) async fn discard_private(&self, session: &str) {
-        let result = async {
-            let path = format!("/{session}");
-            let delete = || async {
-                self.agents(Method::DELETE, &path)?
-                    .send()
-                    .await
-                    .map_err(anyhow::Error::from)
-            };
-            let mut r = delete().await?;
-            if r.status() == reqwest::StatusCode::CONFLICT {
-                self.cancel_private(&path).await?;
-                // Cancellation is asynchronous. DELETE is safe to repeat
-                // until the provider observes the turn stopping.
-                for seconds in [1, 2, 4, 8, 16] {
-                    tokio::time::sleep(Duration::from_secs(seconds)).await;
-                    r = delete().await?;
-                    if r.status() != reqwest::StatusCode::CONFLICT {
-                        break;
-                    }
+    pub(super) async fn discard_private(&self, session: &str) -> Result<()> {
+        let path = format!("/{session}");
+        let delete = || async {
+            self.agents(Method::DELETE, &path)?
+                .send()
+                .await
+                .map_err(anyhow::Error::from)
+        };
+        let mut r = delete().await?;
+        if r.status() == reqwest::StatusCode::CONFLICT {
+            self.cancel_private(&path).await?;
+            // Cancellation is asynchronous. DELETE is safe to repeat
+            // until the provider observes the turn stopping.
+            for seconds in RECHECK_SECONDS {
+                tokio::time::sleep(Duration::from_secs(seconds)).await;
+                r = delete().await?;
+                if r.status() != reqwest::StatusCode::CONFLICT {
+                    break;
                 }
             }
-            if r.status() != reqwest::StatusCode::NOT_FOUND {
-                r.error_for_status()?;
-            }
-            Ok::<_, anyhow::Error>(())
         }
-        .await;
-        optional(Log::PrivateCleanupFailed, result);
+        if r.status() != reqwest::StatusCode::NOT_FOUND {
+            r.error_for_status()?;
+        }
+        Ok(())
     }
 }

@@ -72,6 +72,10 @@ alter table samebot.jobs add column if not exists requester text;
 -- Empty guild denotes a DM. NULL means the job has no delegated Discord access.
 alter table samebot.jobs add column if not exists requester_guild text;
 alter table samebot.jobs add column if not exists run_id text references samebot.coding_runs(id);
+alter table samebot.jobs add column if not exists scheduled boolean not null default false;
+alter table samebot.jobs add column if not exists environment text
+ check (environment is null or environment in ('private','network') and branch is null and run_id is null
+ and (environment='network' or (not scheduled and requester is not null and requester_guild is not null and channel=thread)));
 
 alter table samebot.chat add column if not exists images jsonb not null default '[]';
 alter table samebot.chat add column if not exists reply text not null default '';
@@ -105,7 +109,6 @@ alter table samebot.schedules add column if not exists builtin jsonb
 create unique index if not exists builtin_timer on samebot.schedules ((builtin->>'task'));
 create index if not exists due_schedules on samebot.schedules(due) where due is not null;
 alter table samebot.usage add column if not exists scheduled boolean not null default false;
-alter table samebot.jobs add column if not exists scheduled boolean not null default false;
 
 -- Apply to new writes on existing installations without scanning historical rows.
 do $$ begin
@@ -120,16 +123,23 @@ do $$ begin
    ('MESSAGE_CREATE','MESSAGE_UPDATE','MESSAGE_DELETE','MESSAGE_DELETE_BULK','MESSAGE_REACTION_ADD','INTERACTION_CREATE','CODING_LINKED','SCHEDULE','WAKE')
   ) not valid;
  end if;
- if not exists (select from pg_constraint where conrelid='samebot.jobs'::regclass and conname='job_state') then
+ if not exists (select from pg_constraint where conrelid='samebot.jobs'::regclass and conname='job_start_private') then
+  -- The only session without a submitted model turn is a private upload.
+  alter table samebot.jobs drop constraint if exists job_state;
+  alter table samebot.jobs add constraint job_start_private check (
+    status<>'starting' or session is null or (environment is not distinct from 'private' and session<>'')
+  ) not valid;
   alter table samebot.jobs add constraint job_state check (
    status in ('queued','starting','running','publishing','blocked','done','failed','review','feedback','merged','superseded')
-   and (status not in ('queued','starting') or session is null)
+   and (status<>'queued' or session is null)
    and (status not in ('running','publishing') or (nullif(session,'') is not null and (branch is null)=(sha is null)))
    and (status not in ('review','feedback','merged') or pr is not null)
    and (pr is null or nullif(sha,'') is not null)
    and (run_id is null or (branch is not null and requester is not null))
   ) not valid;
 
+ end if;
+ if not exists (select from pg_constraint where conrelid='samebot.schedules'::regclass and conname='schedule_state') then
   alter table samebot.schedules add constraint schedule_state check (
    anchor_day between 1 and 31 and (due is null or (not cancelled and (cadence<>'once' or remaining is not distinct from 1)))
   ) not valid;
@@ -152,9 +162,6 @@ create table if not exists samebot.history_sync (
 );
 create index if not exists chat_snowflake on samebot.chat(channel,lpad(id,20,'0'));
 
-alter table samebot.jobs add column if not exists environment text
- check (environment is null or environment in ('private','network') and branch is null and run_id is null
- and (environment='network' or (not scheduled and requester is not null and requester_guild is not null and channel=thread)));
 -- Queued work can still be started without a network. Already running legacy
 -- sessions with a delegated caller must stop before any further reads.
 update samebot.jobs set environment='private' where environment is null and status='queued'

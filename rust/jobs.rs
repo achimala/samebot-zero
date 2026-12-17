@@ -45,6 +45,7 @@ struct JobRow {
 }
 enum Work<'a> {
     Background,
+    InterruptedUpload(&'a str),
     Fix {
         run: Option<&'a str>,
         revision: Option<(i32, &'a str)>,
@@ -90,6 +91,11 @@ impl JobRow {
                 Ok(Work::Fix { run, revision })
             }
             (JobState::Queued, None) if run.is_none() && self.pr.is_none() => Ok(Work::Background),
+            (JobState::Starting, Some(session))
+                if self.caller().is_some() && !session.is_empty() =>
+            {
+                Ok(Work::InterruptedUpload(session))
+            }
             (JobState::Running, Some(session)) if !session.is_empty() => {
                 ensure!(
                     self.branch.is_some() == sha.is_some() && (run.is_none() || sha.is_some()),
@@ -152,6 +158,7 @@ enum TurnState {
 struct HostedTurn {
     status: TurnState,
 }
+const RECHECK_SECONDS: [u64; 5] = [1, 2, 4, 8, 16];
 #[derive(Deserialize)]
 struct Spend {
     consumed: Option<f64>,
@@ -383,6 +390,21 @@ impl Bot {
             .json()
             .await?)
     }
+    // An idle session can briefly precede the turn it just accepted. A crash
+    // during submission can also leave no turn at all. Never resend on doubt.
+    async fn confirmed_turn(&self, session: &str) -> Result<TurnState> {
+        let path = format!("/{session}/turns?limit=1");
+        for seconds in std::iter::once(0).chain(RECHECK_SECONDS) {
+            if seconds != 0 {
+                tokio::time::sleep(Duration::from_secs(seconds)).await;
+            }
+            let turns = self.agent_get::<Page<HostedTurn>>(&path).await?;
+            if let Some(turn) = turns.data.into_iter().next() {
+                return Ok(turn.status);
+            }
+        }
+        anyhow::bail!("unconfirmed private turn")
+    }
     async fn start_fix_session(
         &self,
         row: &JobRow,
@@ -415,7 +437,9 @@ impl Bot {
         if let Some(run) = run {
             let (client, cap) = self.claude_client(run).await?;
             let session = client.start(archive.to_vec(), task, cap).await?;
-            return self.running(id, &session, Some(sha)).await;
+            return self
+                .record_session(id, &session, Some(sha), JobState::Running)
+                .await;
         }
         let logs = self.logs().await?;
         let env = json!({"type":"openai_hosted","network":{"access":"enabled"},"container_size":"large","files":[
@@ -488,7 +512,12 @@ impl Bot {
         let session_id = session.id.as_str();
         // Save the session before transferring any private data. A restarted
         // worker can then close an interrupted upload instead of losing its ID.
-        if let Err(e) = self.running(id, session_id, parent).await {
+        let state = if snapshot {
+            JobState::Starting
+        } else {
+            JobState::Running
+        };
+        if let Err(e) = self.record_session(id, session_id, parent, state).await {
             if private {
                 self.abort_private(row, session_id).await;
             }
@@ -505,12 +534,19 @@ impl Bot {
         }
         Ok(())
     }
-    async fn running(&self, id: &str, session_id: &str, parent: Option<String>) -> Result<()> {
+    async fn record_session(
+        &self,
+        id: &str,
+        session_id: &str,
+        parent: Option<String>,
+        state: JobState,
+    ) -> Result<()> {
         sqlx::query!(
-            "update samebot.jobs set status='running',session=$2,sha=$3,updated=now() where id=$1",
+            "update samebot.jobs set status=$4,session=$2,sha=$3,updated=now() where id=$1",
             id,
             session_id,
-            parent
+            parent,
+            state as JobState
         )
         .execute(&self.db)
         .await?;
@@ -703,6 +739,7 @@ impl Bot {
     async fn advance(&self, row: &JobRow) -> Result<()> {
         let id: &str = &row.id;
         match row.work()? {
+            Work::InterruptedUpload(session) => self.restart_upload(row, session).await,
             Work::Background => {
                 self.set_job(id, JobState::Starting).await?;
                 let private = row.environment == Some(Environment::Private);
@@ -802,13 +839,7 @@ impl Bot {
                 // The session can still read idle before that turn is visible.
                 let mut complete = info.status == AgentState::Idle;
                 if complete && row.caller().is_some() {
-                    let turns = self
-                        .agent_get::<Page<HostedTurn>>(&format!("/{session}/turns?limit=1"))
-                        .await;
-                    let Some(turns) = poll_result(turns)? else {
-                        return Ok(());
-                    };
-                    match turns.data.first().map(|t| &t.status) {
+                    match poll_result(self.confirmed_turn(session).await)? {
                         None
                         | Some(TurnState::Queued | TurnState::Waiting | TurnState::InProgress) => {
                             return Ok(());
@@ -838,7 +869,10 @@ impl Bot {
                 self.set_job(id, JobState::Publishing).await?;
                 self.finish_job(row, session, None).await?;
                 if row.caller().is_some() {
-                    self.discard_private(session).await;
+                    optional(
+                        Log::PrivateCleanupFailed,
+                        self.discard_private(session).await,
+                    );
                 }
                 if row.branch.is_none() {
                     self.set_job(id, JobState::Done).await?;

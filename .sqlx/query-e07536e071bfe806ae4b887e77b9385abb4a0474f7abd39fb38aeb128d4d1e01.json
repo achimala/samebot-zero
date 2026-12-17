@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from samebot.usage where research_job=$1 and model='hosted reservation'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e07536e071bfe806ae4b887e77b9385abb4a0474f7abd39fb38aeb128d4d1e01"
+}
