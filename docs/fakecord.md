@@ -101,6 +101,7 @@ Start with synthetic input. The first two commands use no live models. The secon
 pnpm history:trial --isolated --rows 600
 FAKECORD_POSTGRES=docker pnpm exec vitest run src/fakecord/{archive,parity,background}.test.ts
 pnpm history:trial --models --case statistics
+pnpm history:trial --models --case links
 pnpm history:trial --models --case combined
 pnpm history:trial --models --case combined --repeat
 pnpm history:trial --models --case recall --isolated
@@ -115,6 +116,7 @@ pnpm history:trial --models --case revoke --rows 4500 --interrupt dispatch
 `--models` enables live Responses, note embeddings and private hosted jobs and incurs real charges. Provide `OPENAI_API_KEY` in the environment or the ignored local dotenv file. Use a restricted project with a billing limit. The runner sets a $3 monthly threshold in the empty database. Each private session shares up to $2 with its tool-free model calls. Provider reporting and in-flight requests make these estimates. Embeddings are billed separately. Use only synthetic text in `--question` and local recordings.
 
 - Synthetic runs default to 100,000 messages. The script checks the sealed answer key against the actual Discord reply and files. Check the conclusions yourself in addition to the machine checks. The study writes its chart under `fakecord-out/`. A repeat substitutes a paraphrase.
+- The links case reproduces a report that history stopped responding. It uses 2,500 synthetic posts with synchronization off and six widely separated one-word replies. Check that private delegation works even without a snapshot and that each previous post is quoted and linked, including any answer split between the initial reply and the follow-up.
 - The combined case makes the requester change display names and share a name with another user. It checks the retrospective, reply times, original links and every value of the attached monthly CSV against independent SQL. The default population has a one-message winning margin. Use the default to catch a name collision or an accidentally counted question.
 - The synthetic recall case uses 650 posts by default. Restart at the nightly maintenance deadline, check the live cursor and an embedded note, then move the fact out of recent context and ask for it. It also verifies 36 distinct replies across four concurrent conversations on the same worker. This crosses the provider's limit on distinct WebSocket stream IDs.
 - Use `--case semantic --interrupt response` to kill the process before the answer transaction commits, `saved` after commit or `submitted` during result acknowledgement. `upload` stops the worker after the first file part and `running` stops it after the initial message is sent. Only synthetic runs can use these faults. The worker has no test crash endpoint. Review dispatches, overlap, recoveries, unsettled calls, citations and final deliveries. An ambiguous billable call must never be blindly retried.

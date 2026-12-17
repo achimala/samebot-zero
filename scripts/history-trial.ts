@@ -26,11 +26,13 @@ const { values } = parseArgs({
 });
 const entireChannel = values.discord && values.rows === "all";
 const scenario = values.case;
+const linksOnly = scenario === "links";
 const count = entireChannel
   ? Infinity
-  : Number(values.rows ?? (values.discord ? 200 : scenario === "recall" ? 650 : 100000));
-if (!["semantic", "study", "statistics", "race", "quick", "native", "revoke", "combined", "recall"].includes(scenario))
+  : Number(values.rows ?? (values.discord ? 200 : linksOnly ? 2500 : scenario === "recall" ? 650 : 100000));
+if (!["semantic", "study", "statistics", "race", "quick", "native", "revoke", "combined", "recall", "links"].includes(scenario))
   throw Error("Unknown trial case");
+if (linksOnly && count !== 2500) throw Error("Use the fixed 2,500-message input for the six links");
 if (!entireChannel && (!Number.isSafeInteger(count) || count < 10)) throw Error("Specify at least ten messages");
 if (
   values.discord &&
@@ -42,7 +44,7 @@ if (
   throw Error("Use whole Discord pages of 100 or all, and a built-in live case");
 if (
   !values.models &&
-  (["race", "quick", "native", "revoke", "recall"].includes(scenario) ||
+  (["race", "quick", "native", "revoke", "recall", "links"].includes(scenario) ||
     values.question ||
     values.repeat ||
     values.interrupt)
@@ -118,13 +120,35 @@ function seed() {
     }
     return [];
   }
-  const people = [scenario === "combined" ? "anshu" : "Iris", "Ren", "Bo"].map((x) => {
+  const names = linksOnly ? ["sasha", "kai"] : [scenario === "combined" ? "anshu" : "Iris", "Ren", "Bo"];
+  const people = names.map((x) => {
     const user = server.discord.user(x);
     server.discord.users.delete(user.id);
     user.id = snowflake(Date.UTC(2018, 0, 1));
     server.discord.users.set(user.id, user);
     return user;
   });
+  if (linksOnly) {
+    // Six disjoint context windows, all older than the recent chat. The turn's
+    // quick-read allowance alone cannot verify adjacency around every anchor.
+    const places = ["Reed Point", "Valley West", "Arcade", "Three Elms", "Old Ferry", "Glacier Creek"];
+    const answers: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const pos = i % 400;
+      const content =
+        pos === 158
+          ? "Could we do the next meetup at " + places[Math.floor(i / 400)] + "?"
+          : pos === 159
+            ? "yep."
+            : "Kiln count was " + i;
+      const m = server.discord.createMessage(channel, people[pos === 159 ? 1 : 0]!, { content });
+      const at = Date.UTC(2019, 3, 19) + i * 85000000;
+      m.id = snowflake(at);
+      m.timestamp = new Date(at).toISOString();
+      if (pos === 158) answers.push(m.id);
+    }
+    return answers;
+  }
   const special = new Map([
     [0, "For me the overnight train is a hard no. The sleeper is a waste of money."],
     [1, "I love sleeper trains. Nothing beats arriving in the city center."],
@@ -468,6 +492,16 @@ async function checkRemoved(session: string) {
 }
 
 function prompt(repeat: boolean) {
+  if (linksOnly) {
+    const urls = server.discord
+      .channelMessages(channel)
+      .filter((m) => m.content === "yep.")
+      .map((m) => `https://discord.com/channels/${server.discord.guildId}/${channel}/${m.id}`);
+    return (
+      "what was Kai saying yep to here? I lost the context. Just quote the post right before each of these and link that earlier message for me, please.\n" +
+      urls.join("\n")
+    );
+  }
   const liveQuestion =
     "Research this channel's entire available text archive. Who contributed the most posts, excluding bots, and exactly how many? Split the whole archive chronologically into three equal-sized groups by message count. What topics did that person keep coming back to or change their mind about? Have independent readers check the evidence and possible counterexamples across periods. Cite at least one original post by that person in each third, and explain gaps.";
   const syntheticQuestion =
@@ -591,6 +625,20 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       archive: server.trace.events.find((e) => e.msg === "history snapshot attached")?.data,
     });
   if (!token && ledger.children !== dispatched) throw Error("More dispatches than recorded calls");
+  if (linksOnly) {
+    // The initial reply may already contain part of the requested answer.
+    const posts = server.read(channel, 30).filter((m) => m.author.bot);
+    const hits = evidence.filter((id) =>
+      posts.some(
+        (m) =>
+          m.content.includes(`https://discord.com/channels/${server.discord.guildId}/${channel}/${id}`) &&
+          m.content.includes(server.discord.findMessage(channel, id)!.content),
+      ),
+    );
+    status({ costs, verifiedPairs: hits.length, posts: posts.map((m) => m.content) });
+    if (hits.length !== 6 || costs.some((x) => x.model === "hosted reservation")) throw Error("Incomplete context lookup");
+    return;
+  }
   if (scenario === "revoke") {
     const files = server.discord.files.size;
     const evidenceReturned = evidence.some((id) => body.includes(id));
@@ -757,7 +805,7 @@ async function trial() {
         ...(token ? { DISCORD_TOKEN: token, MAIN_CHANNEL_ID: channel, FAKECORD_PRIVATE: "1" } : {}),
         ...(clock ? { FAKECORD_NOW: clock } : {}),
         RENDER_INSTANCE_ID: instance,
-        HISTORY_CHANNELS: channel,
+        HISTORY_CHANNELS: linksOnly ? "" : channel,
         MONTHLY_USD: "3",
         FAKECORD_HOSTED: values.models ? "1" : "0",
       },
@@ -768,7 +816,7 @@ async function trial() {
       server.gateway.ready,
       new Promise((_, reject) => child.once("exit", () => reject(Error("worker exited")))),
     ]);
-    await loadHistory(db, child);
+    if (!linksOnly) await loadHistory(db, child);
     if (!values.models) return;
     if (scenario === "recall") {
       await until(
