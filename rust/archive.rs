@@ -2,15 +2,46 @@
 //! count of matches or of rows that happened to survive our message filters.
 use super::*;
 use contract::{Caller, ChannelId, UserId};
+
+// A restart first bridges the gap above an unfinished walk. The durable upper
+// bound cannot move until this walk actually overlaps the committed interval.
+// A second interruption may reread newer pages but cannot skip any.
+pub enum Walk {
+    Start,
+    CatchUp {
+        before: String,
+        newest: String,
+        scanned: i64,
+        excluded: i64,
+    },
+    Older,
+}
 impl Bot {
-    pub(crate) async fn archive_page(&self, ch: &str) -> Result<bool> {
-        let cursor = sqlx::query_scalar!(
-            "select before_id from samebot.history_sync where channel=$1",
+    pub(crate) async fn archive_page(&self, ch: &str, walk: &Walk) -> Result<Option<Walk>> {
+        let saved = sqlx::query!(
+            "select before_id,newest_id from samebot.history_sync where channel=$1",
             ch
         )
         .fetch_optional(&self.db)
-        .await?
-        .flatten();
+        .await?;
+        let checkpoint = saved.as_ref().and_then(|r| r.before_id.as_deref());
+        let upper = saved.as_ref().and_then(|r| r.newest_id.as_deref());
+        // The last commit may have succeeded even if its receipt was lost.
+        if let Walk::CatchUp { newest, .. } = walk
+            && upper == Some(newest.as_str())
+        {
+            return Ok(Some(Walk::Older));
+        }
+        let stop = if checkpoint.is_some() && !matches!(walk, Walk::Older) {
+            Some(history::id(upper.context("missing walk boundary")?)?)
+        } else {
+            None
+        };
+        let cursor = match walk {
+            Walk::CatchUp { before, .. } => Some(before.as_str()),
+            Walk::Start => None,
+            Walk::Older => checkpoint,
+        };
         let caller = Caller {
             channel: ChannelId(ch),
             user: UserId(&self.discord.id),
@@ -22,24 +53,20 @@ impl Bot {
             self.discord.authorize_history(caller).await?;
         }
         let mut path = format!("/channels/{ch}/messages?limit=100");
-        if let Some(before) = &cursor {
+        if let Some(before) = cursor {
             history::id(before)?;
             path.push_str(&format!("&before={before}"));
         }
         let raw: Vec<Value> = self.discord.get(&path).await?;
         ensure!(raw.len() <= 100, "oversized Discord page");
-        let done = raw.is_empty();
+        let mut done = raw.is_empty();
         if done {
             self.discord.authorize_history(caller).await?;
         }
         let mut ids = Vec::with_capacity(raw.len());
         let mut messages = Vec::new();
         let mut removed = Vec::new();
-        let mut last = cursor
-            .as_deref()
-            .map(history::id)
-            .transpose()?
-            .unwrap_or(u64::MAX);
+        let mut last = cursor.map(history::id).transpose()?.unwrap_or(u64::MAX);
         for value in raw {
             let redacted = value.to_string().contains("sk-ant-");
             let m = wire::Message::deserialize(value)?;
@@ -50,6 +77,10 @@ impl Bot {
                     && (m.guild_id.is_empty() || m.guild_id == self.guild),
                 "unexpected archive page"
             );
+            if stop.is_some_and(|bound| key <= bound) {
+                done = true;
+                break;
+            }
             last = key;
             ids.push(m.id.clone());
             if redacted {
@@ -68,20 +99,25 @@ impl Bot {
         let before = ids.last();
         // Reconcile missed deletes only after Discord confirms each missing ID.
         // A truncated or filtered page cannot itself authorize deletion.
+        let lower = if done {
+            stop.map(|key| key.saturating_add(1).to_string())
+        } else {
+            before.cloned()
+        };
         let missing = sqlx::query_scalar!(
-            "select id from samebot.chat where channel=$1 and author_id is not null
+            "select id from samebot.chat where channel=$1 and origin<>'deleted'
             and lpad(id,20,'0')>=coalesce(lpad($2,20,'0'),'')
             and lpad(id,20,'0')<coalesce(lpad($3,20,'0'),'99999999999999999999')
             and not (id=any($4))",
             ch,
-            before,
+            lower,
             cursor,
             &ids
         )
         .fetch_all(&self.db)
         .await?;
         for id in missing {
-            if self.discord.message(ch, &id).await?.is_none() {
+            if tools::snowflake(&id) && self.discord.message(ch, &id).await?.is_none() {
                 removed.push(id);
             }
         }
@@ -105,6 +141,40 @@ impl Bot {
         }
         let scanned = ids.len() as i64;
         let excluded = scanned - rows.len() as i64;
+        if stop.is_some() {
+            let (newest, scanned, excluded) = match walk {
+                Walk::CatchUp {
+                    newest,
+                    scanned: n,
+                    excluded: x,
+                    ..
+                } => (newest.clone(), scanned + n, excluded + x),
+                _ => (
+                    ids.first()
+                        .map(String::as_str)
+                        .or(upper)
+                        .context("missing newest")?
+                        .to_owned(),
+                    scanned,
+                    excluded,
+                ),
+            };
+            let next = if done {
+                sqlx::query!("update samebot.history_sync set newest_id=$2,scanned=scanned+$3,
+                  excluded=excluded+$4,last_page=now() where channel=$1 and newest_id=$5 and before_id=$6 returning channel",
+                    ch,newest,scanned,excluded,upper,checkpoint).fetch_one(&mut *tx).await?;
+                Walk::Older
+            } else {
+                Walk::CatchUp {
+                    before: before.context("missing page boundary")?.clone(),
+                    newest,
+                    scanned,
+                    excluded,
+                }
+            };
+            tx.commit().await?;
+            return Ok(Some(next));
+        }
         let saved=sqlx::query!("insert into samebot.history_sync as h(channel,newest_id,before_id,last_page,completed,scanned,excluded)
           values($1,$2,$3,now(),case when $4 then now() end,$5,$6)
           on conflict(channel) do update set
@@ -122,7 +192,7 @@ impl Bot {
                 json!({"scanned":saved.scanned,"excluded":saved.excluded}),
             );
         }
-        Ok(!done)
+        Ok((!done).then_some(Walk::Older))
     }
 }
 
@@ -207,11 +277,12 @@ impl Bot {
             .await?;
         let scan=sqlx::query!("select newest_id,before_id,started::text,completed::text,last_page::text,scanned,excluded
             from samebot.history_sync where channel=$1",ch).fetch_optional(&mut *tx).await?;
-        let coverage = match scan {
+        let mut coverage = match scan {
             Some(s) => json!({"newest_scanned":s.newest_id,"oldest_page_cursor":s.before_id,
                 "started":s.started,"last_page":s.last_page,"completed":s.completed,"raw_messages":s.scanned,"excluded":s.excluded}),
             None => json!({"completed":null,"raw_messages":0}),
         };
+        coverage["bot_author_id"] = json!(self.discord.id);
         Ok(Transcript { tx, coverage })
     }
 
@@ -238,6 +309,12 @@ impl Bot {
         let more = rows.len() > take;
         rows.truncate(take);
         let next = rows.last().filter(|_| more).map(|r| r.id.as_str());
-        Ok(json!({"messages":rows,"next_before":next,"coverage":transcript.coverage}))
+        let prefix = format!(
+            "https://discord.com/channels/{}/{}/",
+            caller.guild, caller.channel.0
+        );
+        Ok(
+            json!({"messages":rows,"next_before":next,"coverage":transcript.coverage,"link_prefix":prefix}),
+        )
     }
 }

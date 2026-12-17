@@ -1,11 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select before_id from samebot.history_sync where channel=$1",
+  "query": "select before_id,newest_id from samebot.history_sync where channel=$1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
         "name": "before_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "newest_id",
         "type_info": "Text"
       }
     ],
@@ -15,8 +20,9 @@
       ]
     },
     "nullable": [
+      true,
       true
     ]
   },
-  "hash": "640d78267343c38e99eab40899ba78327a19e8272e3988fda5db7ce15dbe485b"
+  "hash": "212d86ee1d82bfc7a1413e50d3c9be84e8162cdd1d6c74f797cf0f43d40e2ce8"
 }

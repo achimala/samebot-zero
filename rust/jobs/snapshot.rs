@@ -91,7 +91,14 @@ impl Bot {
             "{}\n\nPrivate channel snapshot in /workspace/history.gz.part* ({} parts). Concatenate in filename order, then gzip-decompress as JSONL, newest first. {} messages. Use Python for exact computations. Cite https://discord.com/channels/{}/{}/MESSAGE_ID. Coverage metadata {}. A null completed timestamp means a partial scan. Exclusions include nonconversation events, other bots, temporary previews and protected credentials. Describe the scope accurately.",
             row.task, parts, count, caller.guild, caller.channel.0, coverage
         );
-        self.agents(Method::POST,&format!("/{session}/events"))?.json(&json!({"events":[{"type":"agent.session.input.message","input":[{"role":"user","content":[{"type":"input_text","text":text}]}]}]})).send().await?.error_for_status()?;
+        let event = json!({"type":"agent.session.input.message","input":[{
+            "role":"user","content":[{"type":"input_text","text":text}]
+        }]});
+        self.agents(Method::POST, &format!("/{session}/events"))?
+            .json(&json!({"events":[event]}))
+            .send()
+            .await?
+            .error_for_status()?;
         log(Log::ArchiveAttached, json!({"rows":count,"parts":parts}));
         Ok(())
     }

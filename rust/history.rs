@@ -299,6 +299,10 @@ impl Request {
                 }
                 Self::Context(anchor) => anchor_seen |= key == *anchor,
             }
+            if row.content.contains("sk-ant-") || row.author.username.contains("sk-ant-") {
+                lines.push("Protected message omitted. Coverage incomplete.".to_owned());
+                continue;
+            }
             let body = row.content.split_whitespace().collect::<Vec<_>>().join(" ");
             let snippet = if body.chars().count() > 240 {
                 format!("{}…", clip(&body, 240))

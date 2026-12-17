@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.history_sync set newest_id=$2,scanned=scanned+$3,\n                  excluded=excluded+$4,last_page=now() where channel=$1 and newest_id=$5 and before_id=$6 returning channel",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "channel",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c42cfc30663b5b7d38b0aac4ebfd0263838dc8db1ec56428bc1484f4d96351cd"
+}

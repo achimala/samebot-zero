@@ -70,6 +70,11 @@ it("resumes a channel scan across a filtered page and reconciles missed edits an
     await stopBot(child);
     const checkpoint = await cursor();
     expect(checkpoint.done).toBe(false);
+    // This is a non-home channel. Startup's recent-message read cannot fill
+    // either this gap at the head or the unfinished tail of the archive.
+    for (let n=0;n<145;n++) {
+      pages.push(server.discord.createMessage(channel.id, alice, {content:"while down "+n}));
+    }
     const list = server.rest.handle.bind(server.rest);
     let denied = true;
     server.rest.handle = async (request, match) => {
@@ -80,14 +85,15 @@ it("resumes a channel scan across a filtered page and reconciles missed edits an
     await expect.poll(() => server.trace.events.some(e => e.msg === "history scan failed"),{timeout:5000}).toBe(true);
     expect(await cursor()).toEqual(checkpoint);
     denied = false;
-    await expect.poll(cursor, {timeout: 8000}).toMatchObject({scanned: 245, excluded: 100, done: true});
+    await expect.poll(cursor, {timeout: 8000}).toMatchObject({done: true});
+    expect(await cursor()).toMatchObject({scanned: pages.length, excluded: 100});
     expect(await read()).toEqual(pages.filter(m => m.type === 0).map(({id,content}) => ({id, body:content})));
     await stopBot(child);
     pages[0]!.content = "revised while down";
     pages[0]!.edited_timestamp = new Date().toISOString();
     server.discord.deleteMessage(channel.id, pages[2]!.id);
     child = launch();
-    await expect.poll(cursor, {timeout: 8000}).toMatchObject({scanned:244,done:true});
+    await expect.poll(cursor, {timeout: 8000}).toMatchObject({scanned:pages.length-1,done:true});
     const rows = await read();
     expect(rows[0]?.body).toBe("revised while down");
     expect(rows.some(m => m.id === pages[2]!.id)).toBe(false);

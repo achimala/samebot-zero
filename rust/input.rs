@@ -323,23 +323,22 @@ impl Bot {
 
     pub(crate) async fn refresh_message(&self, ch: &str, id: &str) -> Result<()> {
         ensure!(tools::snowflake(id), "invalid edited message id");
-        // A Discord update can also be a bot editing an unrecorded transient preview.
-        // Only refresh messages already present. The archive walk discovers missed creates.
-        if sqlx::query_scalar!(
-            "select 1 as found from samebot.chat where channel=$1 and id=$2 and origin<>'deleted'",
+        // An edit can arrive while a stale page of unseen messages is in flight.
+        // Outside a synchronized channel, ignore updates to unrecorded previews.
+        let known = sqlx::query_scalar!(
+            "select origin from samebot.chat where channel=$1 and id=$2",
             ch,
             id
         )
         .fetch_optional(&self.db)
-        .await?
-        .is_none()
-        {
+        .await?;
+        if known.as_deref() == Some("deleted") || (known.is_none() && !self.archived(ch)) {
             return Ok(());
         }
         let Some(v) = self.discord.message(ch, id).await? else {
             return self.erase_messages(ch, &[id.to_owned()]).await;
         };
-        if !regular(&v) || (v.author.bot && v.author.id != self.discord.id) {
+        if !retain(&v, &self.discord.id) {
             return Ok(());
         }
         let row = self.message_row(&v).await;

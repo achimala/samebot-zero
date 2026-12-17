@@ -76,7 +76,7 @@ impl Bot {
                     let today=self.clock().with_timezone(&Los_Angeles).date_naive();
                     if day!=Some(today) && pending.is_empty() && walk.is_empty() {
                         day=Some(today);
-                        pending.extend(self.archive.iter().cloned());
+                        pending.extend(self.archive.iter().cloned().map(|ch|(ch,archive::Walk::Start)));
                         retry.clear();
                     }
                     pending.extend(retry.drain(..));
@@ -93,25 +93,25 @@ impl Bot {
                     }
                 }
                 Some(result)=walk.join_next() => match result {
-                    Ok((ch, Ok(true))) => pending.push_back(ch),
-                    Ok((_, Ok(false))) => (),
-                    Ok((ch, Err(e))) => {
+                    Ok((ch, _, Ok(Some(next)))) => pending.push_back((ch,next)),
+                    Ok((_, _, Ok(None))) => (),
+                    Ok((ch, stage, Err(e))) => {
                         log(Log::ArchiveFailed,json!({"error":reason(&e)}));
-                        retry.push(ch);
+                        retry.push((ch,stage));
                     }
                     Err(_) => log(Log::ArchiveFailed,json!({"error":"worker stopped"})),
                 },
             }
             if walk.is_empty()
-                && let Some(channel) = pending.pop_front()
+                && let Some((channel, stage)) = pending.pop_front()
             {
                 let bot = self.clone();
                 walk.spawn(async move {
                     if !bot.test {
                         tokio::time::sleep(Duration::from_secs(1)).await;
                     }
-                    let result = bot.archive_page(&channel).await;
-                    (channel, result)
+                    let result = bot.archive_page(&channel, &stage).await;
+                    (channel, stage, result)
                 });
             }
         }

@@ -110,6 +110,10 @@ alter table samebot.jobs add column if not exists scheduled boolean not null def
 -- Apply to new writes on existing installations without scanning historical rows.
 do $$ begin
  if not exists (select from pg_constraint where conrelid='samebot.events'::regclass and conname='event_state_history') then
+  -- Previous builds prefixed every cached preview with the referenced ID.
+  -- Restore the link before a delete can race the first archive walk.
+  update samebot.chat set reply_id=substring(reply from '^\[msg ([0-9]{1,20})\]')
+    where reply_id is null and reply<>'';
   alter table samebot.events drop constraint if exists event_state;
   alter table samebot.events add constraint event_state_history check (
    state in ('queued','running','done','failed') and kind in
@@ -146,8 +150,7 @@ create table if not exists samebot.history_sync (
  check (completed is null or before_id is null),
  check (before_id is null or newest_id is not null)
 );
-create index if not exists chat_snowflake on samebot.chat(channel,lpad(id,20,'0'))
- where author_id is not null;
+create index if not exists chat_snowflake on samebot.chat(channel,lpad(id,20,'0'));
 
 alter table samebot.jobs add column if not exists environment text
  check (environment is null or environment in ('private','network') and branch is null and run_id is null

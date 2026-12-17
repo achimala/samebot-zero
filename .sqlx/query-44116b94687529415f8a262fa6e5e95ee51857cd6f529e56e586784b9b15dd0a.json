@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id from samebot.chat where channel=$1 and origin<>'deleted'\n            and lpad(id,20,'0')>=coalesce(lpad($2,20,'0'),'')\n            and lpad(id,20,'0')<coalesce(lpad($3,20,'0'),'99999999999999999999')\n            and not (id=any($4))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "44116b94687529415f8a262fa6e5e95ee51857cd6f529e56e586784b9b15dd0a"
+}
