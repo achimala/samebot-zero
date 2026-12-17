@@ -25,10 +25,7 @@ const { values } = parseArgs({
 const entireChannel = values.discord && values.rows === "all";
 const count = entireChannel ? Infinity : Number(values.rows ?? (values.discord ? "200" : "100000"));
 const scenario = values.case;
-if (
-  !["semantic", "study", "statistics", "race", "quick", "native", "revoke"].includes(scenario) &&
-  !(values.discord && scenario === "combined")
-)
+if (!["semantic", "study", "statistics", "race", "quick", "native", "revoke", "combined"].includes(scenario))
   throw Error("Unknown trial case");
 if (!entireChannel && (!Number.isSafeInteger(count) || count < 10)) throw Error("Specify at least ten messages");
 if (
@@ -45,11 +42,11 @@ if (
 )
   throw Error("This trial needs --models");
 if (values.models && !realKeys(".").openai) throw Error("Live models require OPENAI_API_KEY");
-if (values.repeat && (!["semantic", "study"].includes(scenario) || values.question))
-  throw Error("Repeat a semantic or study question");
+if (values.repeat && (!["semantic", "study", "combined"].includes(scenario) || values.question))
+  throw Error("Repeat a semantic, study or combined question");
 if (values.question && scenario !== "semantic") throw Error("Use --question by itself");
 if (scenario === "study" && count < 1000) throw Error("The study needs at least 1000 synthetic messages");
-if (scenario === "statistics" && count < 35) throw Error("The statistics trial needs at least 35 messages");
+if (["statistics", "combined"].includes(scenario) && count < 35) throw Error("Reply checks need at least 35 messages");
 if (scenario === "race" && values.isolated) throw Error("Use --case race with tracing enabled");
 const point = scenario === "revoke" ? "saved" : values.interrupt;
 if (values.interrupt && !["semantic", "study", "statistics"].includes(scenario)) throw Error("Choose one interruption");
@@ -85,7 +82,7 @@ async function until(check: () => Promise<boolean>, ms: number) {
 }
 
 function seed() {
-  const people = ["Iris", "Ren", "Bo"].map((x) => {
+  const people = [scenario === "combined" ? "anshu" : "Iris", "Ren", "Bo"].map((x) => {
     const user = server.discord.user(x);
     server.discord.users.delete(user.id);
     user.id = snowflake(Date.UTC(2018, 0, 1));
@@ -122,7 +119,7 @@ function seed() {
   const phrase = [0, Math.floor(count / 2), count - 1];
   let prev = "";
   for (let i = 0; i < count; i++) {
-    const reply = scenario === "statistics" && i > 0 && i % 17 === 0;
+    const reply = (scenario === "statistics" || scenario === "combined") && i > 0 && i % 17 === 0;
     const at =
       Date.UTC(2019, 0, 1) +
       Math.floor(((reply ? i - 1 : i) * 2e11) / count) +
@@ -152,6 +149,11 @@ function seed() {
     const m = server.discord.createMessage(channel, people[i % 3]!, {
       content: update,
     });
+    if (scenario === "combined" && i % 3 === 0) {
+      // The original requester changes names, sharing one with another
+      // speaker. Counting the request itself or grouping by name must fail.
+      m.author = { ...m.author, global_name: i < count / 2 ? "Ren" : "Iris" };
+    }
     m.timestamp = new Date(at).toISOString();
     m.id = snowflake(at);
     if (reply) {
@@ -414,12 +416,17 @@ function prompt(repeat: boolean) {
       ? "Dig through every year of studio chat. Can you trace our kiln’s odd name back to its first use and subsequent adopters? Fact-check the membership bets against what actually happened, calling out sarcasm and anything still open. Any sign of a bronze submarine? Link the original messages behind each claim and attach a PNG chart of yearly message counts."
       : "In the full history of our group, did anyone change their mind about taking trains overnight? Have a different reader assess each participant independently, seeing just that person's relevant messages, so no one's comments bias someone else's reading. Compare the assessments against the surrounding conversation, distinguish sarcasm, cite each step and attach the source notes in a CSV.";
   if (values.question) return values.question;
-  if (scenario === "combined")
-    return (
-      liveQuestion +
-      " Also give the total number of messages including bots, the count of direct replies where both messages are present and by different authors, and the fastest such reply in milliseconds with its link." +
-      monthly
-    );
+  if (scenario === "combined") {
+    const focus = live ? "" : " Focus on their stance on overnight travel. Cite each stage of the debate.";
+    return repeat
+      ? "Give me a retrospective of this channel from the first available message to the last. Start with the numbers. How many posts including bots? How many were direct replies to another account with both ends in the archive? Link the quickest one and tell me how many milliseconds it took. Who was the most prolific human and what was their exact count? Divide the timeline into thirds with equal message counts. Use independent readers to compare that person's recurring interests or changes of opinion, looking for contrary evidence. Give a link to something they wrote in each period and say what the data might miss." +
+          focus +
+          " Include a CSV with header month,messages,authors. One row per active month in UTC (YYYY-MM), earliest first, counting all messages and unique accounts including bots."
+      : liveQuestion +
+          focus +
+          " Also give the total number of messages including bots, the count of direct replies where both messages are present and by different authors, and the fastest such reply in milliseconds with its link." +
+          monthly;
+  }
   if (scenario === "statistics")
     return live
       ? "Look across the entire available channel archive. How many messages and how many replies to someone else are there? Only count direct replies where both messages are present. Report the fastest such reply in milliseconds and give its link. State any coverage gaps."
@@ -433,7 +440,17 @@ function prompt(repeat: boolean) {
 }
 
 async function verifyAnswers(db: Client, questionId: string, evidence: string[], crashed: string[]) {
-  const replies = server.read("general", 100).filter((m) => m.author.bot);
+  // Check actual deliveries, excluding any acknowledgement that could repeat
+  // a number or source from the prompt. On revocation check every post.
+  const sent = await db.query("select result->>'id' id from samebot.actions where id like 'reply-j'||$1||'-%'", [
+    questionId,
+  ]);
+  const delivered = new Set(sent.rows.map((r) => r.id));
+  const replies = server
+    .read("general", 100)
+    .filter((m) => m.author.bot && (scenario === "revoke" || delivered.has(m.id)));
+  if (scenario !== "revoke" && (!replies.length || replies.length !== sent.rowCount))
+    throw Error("Missing or duplicate delivery");
   const ledger = (
     await db.query(
       "select count(*)::int as children, count(*) filter(where tokens='{}')::int as uncertain,count(replay)::int as cached, count(*) filter(where id=any($1))::int as original from samebot.usage where model='gpt-6.1-terra' and research_job=$2",
@@ -447,7 +464,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
   const numbers: string[] =
     body
       .replace(/https?:\/\/\S+/g, "")
-      .replaceAll(",", "")
+      .replace(/(?<=\d)[,\u2009\u202f\u00a0](?=\d{3}\b)/g, "")
       .match(/\d+/g) ?? [];
   const costs = (
     await db.query(
@@ -479,6 +496,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       throw Error("Stopped session left an outstanding reservation, replay or output");
     return;
   }
+  let verified = true;
   if (scenario === "statistics" || scenario === "combined") {
     const answer = (
       await db.query(
@@ -492,11 +510,11 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
         [channel, questionId],
       )
     ).rows[0];
-    const counts = [answer.messages, answer.total, answer.ms].every((n) => numbers.includes(String(n)));
-    const fastest = answer.ids?.some((id: string) => body.includes(id)) ?? false;
+    const counts = [answer.messages, answer.total, answer.ms].map((n) => numbers.includes(String(n)));
+    const prefix = "https://discord.com/channels/" + server.discord.guildId + "/" + channel + "/";
+    const fastest = answer.ids?.some((id: string) => body.includes(prefix + id)) ?? false;
     status({ counts, fastest, ...(live ? {} : { expectedReplies: answer.total, expectedMs: answer.ms }) });
-    if (!evidence.every((id) => body.includes(id)) || !fastest || !counts)
-      throw Error("Counts or links did not match SQL");
+    verified = evidence.every((id) => body.includes(id)) && fastest && counts.every(Boolean);
     if (scenario === "combined" || !live) {
       const months = await db.query(
         `select to_char(created at time zone 'UTC','YYYY-MM') as month,
@@ -522,11 +540,14 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
               .join(",") === expected[i],
         );
       status({ months: months.rowCount, verifiedCsv: equal });
-      if (!equal) throw Error("Monthly counts did not match SQL");
+      if (!equal) verified = false;
     }
   }
-  if (live) {
-    const links = [...body.matchAll(/https:\/\/discord\.com\/channels\/(\d+)\/(\d+)\/(\d+)/g)];
+  if (live || scenario === "combined") {
+    const pattern = /https:\/\/discord\.com\/channels\/(\d+)\/(\d+)\/(\d+)/g;
+    const links = [...body.matchAll(pattern)];
+    const joined = replies.map((m) => m.content).join("");
+    const split = [...joined.matchAll(pattern)].filter(([url]) => !body.includes(url)).length;
     const top = (
       await db.query(
         `select author_id,count(*) n from samebot.chat where channel=$1 and author_id<>$2
@@ -535,21 +556,36 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       )
     ).rows;
     const thirds = new Map<string, Set<number>>();
+    const issues = { split, scope: 0, missing: 0, unavailable: 0, stale: 0 };
+    const matches = await db.query(
+      `select * from (
+        select id,author_id,coalesce(original,body) content,ntile(3) over(order by lpad(id,20,'0')) bucket
+        from samebot.chat where channel=$1 and author_id is not null and lpad(id,20,'0')<lpad($3,20,'0')
+      ) a where id=any($2)`,
+      [channel, links.map((m) => m[3]), questionId],
+    );
     for (const [, guild, ch, id] of links) {
-      if (guild !== server.discord.guildId || ch !== channel || !id) throw Error("Out-of-scope citation");
-      const original = await live.read("/channels/" + channel + "/messages/" + id);
-      if (original.status !== 200) throw Error("Unavailable source");
-      const hit = (
-        await db.query(
-          `select * from (
-            select id,author_id,coalesce(original,body) content,ntile(3) over(order by lpad(id,20,'0')) bucket
-            from samebot.chat where channel=$1 and author_id is not null and lpad(id,20,'0')<lpad($3,20,'0')
-          ) a where id=$2`,
-          [channel, id, questionId],
-        )
-      ).rows[0];
+      if (guild !== server.discord.guildId || ch !== channel || !id) {
+        issues.scope++;
+        continue;
+      }
+      const hit = matches.rows.find((m) => m.id === id);
+      if (!hit) {
+        issues.missing++;
+        continue;
+      }
+      const original = live
+        ? await live.read("/channels/" + channel + "/messages/" + id)
+        : { status: 200, body: server.discord.findMessage(channel, id) };
+      if (original.status !== 200) {
+        issues.unavailable++;
+        continue;
+      }
       const source = original.body as { content: string; author: { id: string } };
-      if (!hit || hit.content !== source.content || hit.author_id !== source.author.id) throw Error("Stale source");
+      if (!source || hit.content !== source.content || hit.author_id !== source.author.id) {
+        issues.stale++;
+        continue;
+      }
       const set = thirds.get(hit.author_id) ?? new Set<number>();
       set.add(hit.bucket);
       thirds.set(hit.author_id, set);
@@ -558,19 +594,20 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
     const exactCount = numbers.includes(top[0]?.n);
     status({
       costs,
+      posts: replies.length,
+      issues,
       links: links.length,
       ...(scenario !== "statistics" ? { cited, exactCount } : {}),
-      transport: live.counts(),
-      recorded: server.trace.events.length,
+      ...(live ? { transport: live.counts(), recorded: server.trace.events.length } : { body }),
     });
     if (
-      live.counts().failed ||
-      server.trace.events.length ||
+      (live && (live.counts().failed || server.trace.events.length)) ||
+      Object.values(issues).some(Boolean) ||
       !links.length ||
       (scenario === "combined" && (ledger.children < 2 || ledger.uncertain)) ||
       (scenario !== "statistics" && (!cited || !exactCount))
     )
-      throw Error("Live evidence incomplete");
+      throw Error("Evidence incomplete");
   } else
     status({
       costs,
@@ -578,6 +615,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
       evidence: evidence.map((id) => body.includes(id)),
       body,
     });
+  if (!verified) throw Error("Counts, links or monthly attachment did not match SQL");
   if (!costs.some((x) => x.model === "agents") || !costs.some((x) => x.model === "gpt-6.3-astra"))
     throw Error("Expected live model and agent usage");
   if (costs.some((x) => x.model === "hosted reservation") || costs.reduce((sum, x) => sum + Number(x.usd), 0) > 3)
@@ -588,7 +626,7 @@ async function verifyAnswers(db: Client, questionId: string, evidence: string[],
     mkdirSync("fakecord-out", { recursive: true });
     writeFileSync(values.repeat ? "fakecord-out/study-repeat.png" : "fakecord-out/study.png", chart.data);
   }
-  if (!live && !values.question && scenario !== "statistics" && scenario !== "study") {
+  if (!live && !values.question && scenario === "semantic") {
     const csv = [...server.discord.files.values()].map((f) => f.data.toString("utf8"));
     status({
       csv: csv.map((c) => ({ bytes: Buffer.byteLength(c), sources: evidence.filter((id) => c.includes(id)).length })),
@@ -707,6 +745,7 @@ async function trial() {
           [channel, ids, question.id],
         );
         local.length = 0;
+        server.discord.files.clear();
         status({ paraphrase: true });
       }
     }
