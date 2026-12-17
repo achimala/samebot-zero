@@ -447,10 +447,9 @@ const SPECIALS: [(&str, &str, &str); 2] = [
 ];
 
 pub fn nonce(key: &str) -> String {
-    use sha2::{Digest, Sha256};
     if key.len() <= 25 {
         key.to_owned()
     } else {
-        format!("{:x}", Sha256::digest(key))[..25].to_string()
+        sha256_hex(key)[..25].to_string()
     }
 }

@@ -146,7 +146,7 @@ fn poll_result<T>(result: Result<T>) -> Result<Option<T>> {
 
 impl Bot {
     pub fn is_owner(&self, user: &str) -> bool {
-        !user.is_empty() && owner_digest(user) == self.owner_digest
+        !user.is_empty() && sha256_hex(user) == self.owner_digest
     }
     // A dedicated review thread owns one PR. Never infer a target from user text.
     pub async fn review_pr(&self, ch: &str) -> Result<Option<i32>> {

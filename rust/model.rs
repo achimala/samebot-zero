@@ -253,7 +253,10 @@ impl Model {
     ) -> Result<Value> {
         let mut body = request.clone();
         body["type"] = json!("response.create");
-        body["stream_id"] = json!(lane);
+        // Event IDs can contain colons (e.g. an RFC 3339 restart stamp).
+        // A rejected stream ID has no routable reply and resets every lane.
+        let stream_id = sha256_hex(lane);
+        body["stream_id"] = json!(stream_id);
         if let Some((prev, items)) = continuation {
             body["previous_response_id"] = json!(prev);
             body["input"] = json!(items);
@@ -261,7 +264,7 @@ impl Model {
         let typed: ResponsesClientEvent = serde_json::from_value(body)?;
         let (tx, rx) = oneshot::channel();
         self.tx
-            .send((lane.to_string(), typed, tx))
+            .send((stream_id, typed, tx))
             .await
             .map_err(|_| anyhow::anyhow!("reader stopped"))?;
         match tokio::time::timeout(Duration::from_secs(90), rx).await {

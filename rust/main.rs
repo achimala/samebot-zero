@@ -31,8 +31,7 @@ use sqlx::PgPool;
 use std::{env, time::Duration};
 use twilight_gateway::{ConfigBuilder, Intents, Message, Shard, ShardId};
 
-// Keep the group owner's numeric ID out of this public repository.
-fn owner_digest(id: &str) -> String {
+fn sha256_hex(id: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(id.as_bytes()))
 }
@@ -357,10 +356,11 @@ async fn main() -> Result<()> {
         discord: discord::Discord::new(http.clone(), test)?,
         http,
         test,
+        // Keep the group owner's numeric ID out of the public repository.
         owner_digest: if test {
-            owner_digest(&required("SAMEBOT_OWNER_ID")?)
+            sha256_hex(&required("SAMEBOT_OWNER_ID")?)
         } else {
-            "e18aa08cf51e3af6b1ecb0627b1d99e86daebf97dd66b25b10acafa4099bf76c".into()
+            include_str!("owner.sha256").trim().into()
         },
         emoji_guild: env_or("EMOJI_GUILD_ID", &required("MAIN_GUILD_ID")?),
         guild: required("MAIN_GUILD_ID")?,

@@ -16,7 +16,7 @@ pub async fn acquire(db: &PgPool) -> Result<Lease> {
     let local = if instance.is_empty() {
         None
     } else {
-        let path = env::temp_dir().join(format!("samebot-{}.lock", owner_digest(&instance)));
+        let path = env::temp_dir().join(format!("samebot-{}.lock", sha256_hex(&instance)));
         let file = std::fs::File::options()
             .create(true)
             .append(true)
