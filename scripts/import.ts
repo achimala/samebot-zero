@@ -4,10 +4,29 @@
 import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { databaseClient } from "./database";
+import { installSeed, readSeed } from "./history-seed";
 
-const [channel, file, flag] = process.argv.slice(2);
-if (!channel || !/^\d+$/.test(channel) || !file || (flag && flag !== "--apply")) {
-  throw new Error("usage: pnpm run import <channel-id> <file.json> [--apply]");
+const [channel, file, flag, ...extra] = process.argv.slice(2);
+if (!channel || !/^\d+$/.test(channel) || !file || (flag && flag !== "--apply") || extra.length) {
+  throw new Error("usage: pnpm run import <channel-id> <file.json|file.history.enc> [--apply]");
+}
+if (file.endsWith(".history.enc")) {
+  const seed = readSeed(file, channel);
+  console.log("Verified history seed", { messages: seed.rows.length, captured: seed.completed });
+  if (flag === "--apply") {
+    const client = databaseClient();
+    try {
+      await client.connect();
+      console.log("Installed history seed", await installSeed(client, seed));
+    } catch (error) {
+      // PostgreSQL error details can include the entire rejected private row.
+      const code = (error as { code?: string }).code;
+      throw Error(code ? "History seed import failed (" + code + ")" : "Check the history checkpoint before retrying.");
+    } finally {
+      await client.end();
+    }
+  }
+  process.exit(0);
 }
 const records: unknown = JSON.parse(readFileSync(file, "utf8"));
 if (!Array.isArray(records) || !records.length) throw new Error("Expected a nonempty JSON array");

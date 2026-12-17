@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select before_id,newest_id,scanned,excluded,\n               case when completed is null and before_id is null then (newest_id::numeric + 1)::text end as \"seed?\"\n               from samebot.history_sync where channel=$1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "before_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "newest_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "scanned",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "excluded",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "seed?",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "e156f56e2462b112cc52118e4b3ee047232bb5007118a6eb752d226ce77b0ad6"
+}

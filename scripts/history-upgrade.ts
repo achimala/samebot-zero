@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "pg";
 import { startBot, stopBot } from "../src/fakecord/bot";
 import { Fakecord } from "../src/fakecord/server";
+import { captureSeed, installSeed } from "./history-seed";
 
 const baseline = process.argv[2];
 const target = process.env.CARGO_TARGET_DIR ?? join(process.cwd(), "target");
@@ -23,6 +24,9 @@ const first = server.say("general", "alice", "old orchard");
 const reply = server.say("general", "bob", "taking the bus", [], first.id);
 const stale = server.say("general", "bob", "old address");
 const keep = server.say("general", "cathy", "the harbour");
+const mention = server.say("general", "alice", "thanks @bob");
+const corrected = server.say("general", "bob", "turn left");
+const preview = server.say("general", "alice", "okay", [], corrected.id);
 const channel = first.channel_id;
 
 async function until(f: () => Promise<boolean>) {
@@ -42,7 +46,7 @@ try {
     server.gateway.ready,
     new Promise((_, reject) => child.once("exit", () => reject(Error("Baseline worker exited")))),
   ]);
-  await until(async () => !!(await inspect(reply.id)));
+  await until(async () => !!(await inspect(preview.id)));
   const cli = (cmd: string) =>
     execFileSync(process.execPath, ["--import", "tsx", "scripts/prod.ts", cmd], {
       env: { PATH: process.env.PATH, SUPABASE_DB_CONNECTION_URI: server.db!.url },
@@ -56,6 +60,11 @@ try {
   assert.equal(old.reply_id, undefined);
   assert.ok(old.reply.includes("old orchard"));
   const saved = await inspect(keep.id);
+  const originalMention = await inspect(mention.id);
+  const originalText = await inspect(corrected.id);
+  const originalPreview = await inspect(preview.id);
+  assert.notEqual(originalMention.body, mention.content);
+  assert.ok(originalPreview.reply.includes(corrected.content));
   assert.equal(saved.author_id, undefined);
   await db.query("insert into samebot.notes(channel,name,body,source) values($1,'test','pottery',$2)", [
     channel,
@@ -67,6 +76,9 @@ try {
   );
   await stopBot(child);
 
+  corrected.content = "turn right";
+  corrected.edited_timestamp = new Date().toISOString();
+  server.discord.updateMessage(corrected);
   for (let i = 0; i < 166; i++) server.say("general", "bob", "new item " + i);
   server.discord.deleteMessage(channel, stale.id);
   let last = server.gateway.identifiedAt;
@@ -121,6 +133,7 @@ try {
   assert.deepEqual(actual.map((row) => row.id).sort(), expected);
   assert.equal((await db.query("select count(*) as n from samebot.usage")).rows[0].n, "0");
   console.log("Backfill preserved ordering, found a missed deletion and restored author IDs without model calls.");
+  const seed = await captureSeed(db, channel);
   const checkpoint = (await db.query("select completed::text,scanned from samebot.history_sync")).rows;
   const retained = (await db.query("select id from samebot.chat where origin='history' order by id")).rows;
   assert.ok(retained.length > 0);
@@ -141,6 +154,57 @@ try {
   const costs = cli("usage");
   assert.ok(costs.includes("chat") && costs.includes("gpt-6.1-terra"));
   console.log("Disabling sync preserved the checkpoint, imports, note and job. Ordinary chat still replied.");
+
+  // Simulate installing that older capture in a database with newer live
+  // traffic. Preserve the old worker's later changes and erased messages.
+  keep.content = "a later correction";
+  keep.edited_timestamp = new Date().toISOString();
+  server.discord.updateMessage(keep);
+  server.discord.deleteMessage(channel, reply.id);
+  await until(async () => (await inspect(keep.id)).body === keep.content && (await inspect(reply.id)).origin === "deleted");
+  await stopBot(child);
+  await db.query("delete from samebot.history_sync");
+  await db.query("delete from samebot.chat where origin='history'");
+  // Put back these rows exactly as the old worker left them before the walk.
+  for (const row of [originalMention, originalText, originalPreview]) {
+    await db.query("update samebot.chat set author_id=null,edited=null,original=null,body=$2,reply=$3 where id=$1",
+      [row.id, row.body, row.reply]);
+  }
+  const current = await inspect(keep.id);
+  await installSeed(db, seed);
+  await assert.rejects(installSeed(db, seed));
+  assert.deepEqual(await inspect(keep.id), current);
+  const attributed = await inspect(mention.id);
+  assert.equal(attributed.body, originalMention.body);
+  assert.equal(attributed.original, mention.content);
+  assert.equal(attributed.seq, originalMention.seq);
+  assert.equal((await inspect(corrected.id)).body, corrected.content);
+  assert.equal((await inspect(preview.id)).reply, "");
+  assert.equal((await inspect(reply.id)).origin, "deleted");
+  for (let i = 0; i < 145; i++) server.say("general", "alice", "after capture " + i);
+  let pages = 0;
+  const handle = server.rest.handle.bind(server.rest);
+  server.rest.handle = async (req, match) => {
+    if (req.path.endsWith("/messages") && req.query.get("limit") === "100") pages++;
+    return handle(req, match);
+  };
+  child = launchArchive();
+  await until(async () => !!(await db.query("select 1 from samebot.history_sync where completed is not null")).rowCount);
+  const restored = (await db.query("select id from samebot.chat where origin<>'deleted' order by id")).rows;
+  assert.deepEqual(restored.map((m) => m.id), server.discord.channelMessages(channel).map((m) => m.id).sort());
+  assert.equal(pages, 2, "Activation re-read the seeded prefix");
+  const newer = server.discord.channelMessages(channel).filter((m) => BigInt(m.id) > BigInt(seed.newest_id));
+  const stats = (await db.query("select scanned::int, newest_id from samebot.history_sync")).rows[0];
+  assert.equal(stats.scanned, seed.scanned + newer.length);
+  assert.equal(stats.newest_id, newer.map((m) => m.id).sort().at(-1));
+  console.log("Seed preserved newer edits and deletions and caught up 145 missed messages in two pages.");
+  await stopBot(child);
+  server.discord.deleteMessage(channel, keep.id);
+  child = launchArchive();
+  await until(async () => (await inspect(keep.id)).origin === "deleted" &&
+    !!(await db.query("select 1 from samebot.history_sync where completed is not null")).rowCount);
+  assert.equal((await inspect(keep.id)).body, "");
+  console.log("The next startup reconciled a deletion below the seed boundary.");
 } finally {
   await stopBot(child);
   await db.end();

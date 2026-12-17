@@ -8,6 +8,7 @@ import { Client } from "pg";
 import { checkIsolation, discordTrial, verifyLiveWalk } from "./history-discord";
 import { interrupt, revokeAccess } from "./history-interrupt";
 import { reserveTrial, trialModel, usage } from "./history-budget";
+import { saveSeed } from "./history-seed";
 import { startBot, stopBot, realKeys } from "../src/fakecord/bot";
 import { Fakecord, DEFAULT_IDS } from "../src/fakecord/server";
 import { snowflake } from "../src/fakecord/snowflake";
@@ -28,11 +29,13 @@ const { values } = parseArgs({
     interrupt: { type: "string" },
     isolated: { type: "boolean" },
     discord: { type: "boolean" },
+    "save-seed": { type: "boolean" },
     rows: { type: "string" },
     question: { type: "string" },
   },
 });
 const entireChannel = values.discord && values.rows === "all";
+if (values["save-seed"] && !entireChannel) throw Error("Use --save-seed only with --discord --rows all");
 const scenario = values.case;
 const linksOnly = scenario === "links";
 const count = entireChannel
@@ -399,6 +402,7 @@ async function loadHistory(db: Client, child: ReturnType<typeof startBot>) {
       )
     ).rows[0];
     status({ profile });
+    if (values["save-seed"]) status({ seed: await saveSeed(db, channel) });
   }
   if (token) {
     for (const endpoint of ["/_fakecord/read", "/api/v10/channels/" + channel + "/messages", "/v1/agents/sessions"]) {

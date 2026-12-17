@@ -156,7 +156,8 @@ do $$ begin
 end $$;
 
 -- Each walk visits a contiguous interval [before_id, newest_id] newest first.
--- A null cursor with a completion time means the final empty page was verified.
+-- A null cursor denotes a verified tail. With no completion time, a restored
+-- seed still needs to fetch messages newer than newest_id on first activation.
 create table if not exists samebot.history_sync (
  channel text primary key,
  newest_id text, before_id text, started timestamptz not null default now(),

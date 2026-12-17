@@ -25,15 +25,25 @@ pub struct Prefix {
 impl Bot {
     pub(crate) async fn archive_page(&self, ch: &str, walk: &Walk) -> Result<Option<Walk>> {
         let saved = sqlx::query!(
-            "select before_id,newest_id from samebot.history_sync where channel=$1",
+            r#"select before_id,newest_id,scanned,excluded,
+               case when completed is null and before_id is null then (newest_id::numeric + 1)::text end as "seed?"
+               from samebot.history_sync where channel=$1"#,
             ch
         )
         .fetch_optional(&self.db)
         .await?;
         let checkpoint = saved.as_ref().and_then(|r| r.before_id.as_deref());
         let upper = saved.as_ref().and_then(|r| r.newest_id.as_deref());
+        // A restored walk has a verified tail. On first activation, reuse
+        // the prefix reader but stop strictly above its last raw snowflake.
+        let seed = saved.as_ref().filter(|r| r.seed.is_some());
         let (cursor, through) = match walk {
-            Walk::Start => (None, checkpoint),
+            Walk::Start => (
+                None,
+                checkpoint.or_else(|| seed.and_then(|r| r.seed.as_deref())),
+            ),
+            // The catch-up commit succeeded but its receipt was lost.
+            Walk::Finish(_) if checkpoint.is_none() && seed.is_none() => return Ok(None),
             Walk::Recheck(p) | Walk::Finish(p) => {
                 (Some(p.before.as_str()), Some(p.through.as_str()))
             }
@@ -154,26 +164,31 @@ impl Bot {
                         .or(upper)
                         .context("missing newest")?
                         .to_owned(),
-                    scanned,
-                    excluded,
+                    scanned + seed.map_or(0, |r| r.scanned),
+                    excluded + seed.map_or(0, |r| r.excluded),
                 ),
             };
             // Record liveness on every page. Publish fresh counts (including
             // interleaved tail pages) only when both ranges meet. Safe to retry.
+            let complete = done && seed.is_some();
             sqlx::query!(
                 "update samebot.history_sync set newest_id=coalesce($2,newest_id),
-                 scanned=coalesce($3,scanned),excluded=coalesce($4,excluded),last_page=now()
-                 where channel=$1 and before_id=$5 returning channel",
+                 scanned=coalesce($3,scanned),excluded=coalesce($4,excluded),last_page=now(),
+                 completed=case when $6 then now() end
+                 where channel=$1 and before_id is not distinct from $5 returning channel",
                 ch,
                 done.then_some(&newest),
                 done.then_some(scanned),
                 done.then_some(excluded),
-                checkpoint
+                checkpoint,
+                complete
             )
             .fetch_one(&mut *tx)
             .await?;
-            let next = if done {
-                Walk::Older
+            let next = if complete {
+                None
+            } else if done {
+                Some(Walk::Older)
             } else {
                 let prefix = Prefix {
                     through: through.to_owned(),
@@ -182,17 +197,23 @@ impl Bot {
                     scanned,
                     excluded,
                 };
-                if matches!(walk, Walk::Finish(_)) {
-                    Walk::Finish(prefix)
+                if seed.is_some() || matches!(walk, Walk::Finish(_)) {
+                    Some(Walk::Finish(prefix))
                 } else {
-                    Walk::Resume {
+                    Some(Walk::Resume {
                         cursor: checkpoint.context("missing checkpoint")?.to_owned(),
                         prefix,
-                    }
+                    })
                 }
             };
             tx.commit().await?;
-            return Ok(Some(next));
+            if complete {
+                log(
+                    Log::ArchiveComplete,
+                    json!({"scanned":scanned,"excluded":excluded}),
+                );
+            }
+            return Ok(next);
         }
         let next = if let Walk::Resume { prefix, .. } = walk {
             if done {
