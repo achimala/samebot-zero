@@ -58,10 +58,13 @@ it("restores backfill, thread context, directed reactions, debug, and both speci
     server.say("general", "bob", "dank");
     const usa = server.say("general", "bob", "USA!");
     await until(() => posts().some((m) => m.message_reference?.message_id === usa.id));
-    expect(posts().some((m) => m.content === "dankstable")).toBe(true);
-    expect(posts().find((m) => m.message_reference)?.content).toContain("    /\\\n    ||");
+    const replies = posts();
+    expect(replies.some((m) => m.content === "dankstable")).toBe(true);
+    expect(replies.find((m) => m.message_reference)?.content).toContain("    /\\\n    ||");
     server.slash("general", "alice", "debug");
-    await until(() => posts().some((m) => m.content.includes("=== EMOJI ===\nhat")));
+    const debug = () => posts().find((m) => m.content.includes("=== EMOJI ===\nhat"));
+    await until(() => !!debug());
+    for (const reply of replies) expect(debug()?.content).toContain(reply.content);
     const thread = server.discord.startThread(channel, "trail", server.discord.user("bob").id, usa.id);
     server.say(thread.id, "alice", "samebot go");
     await until(() => server.read(thread.id).some((m) => m.content === "giddy up"));
