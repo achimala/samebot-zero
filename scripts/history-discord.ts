@@ -161,6 +161,7 @@ function adapter(channel: string, guild: string, bot: string, token?: string, si
     return {
       server,
       channel,
+      newest,
       trialToken,
       read,
       counts: () => ({ requests, limited, retries, fetched, failed, routes: { ...routes } }),
@@ -242,6 +243,8 @@ export async function discordTrial(maxRows: number, signal: AbortSignal) {
   return bind(server, trialToken, maxRows, actor, newest);
 }
 
+export type Restored = { newest_id: string; scanned: number; included: number };
+
 // The oracle is a second, independently bounded REST walk. Compare exact raw
 // content and links without copying texts into a report or accepting SQL counts
 // in place of message equality. Concurrent changes must be investigated.
@@ -249,6 +252,7 @@ export async function verifyLiveWalk(
   db: import("pg").Client,
   live: Awaited<ReturnType<typeof discordTrial>>,
   progress: (scanned: number) => void,
+  restored?: Restored,
 ) {
   const { channel, server, read } = live;
   const state = (
@@ -258,20 +262,24 @@ export async function verifyLiveWalk(
     )
   ).rows[0];
   if (!state?.newest_id) throw Error("Empty archive scope");
-  let before = String(BigInt(state.newest_id) + 1n);
+  // Start at the preflight boundary even if the worker missed the first post.
+  let before = String(BigInt(live.newest ?? state.newest_id) + 1n);
+  const expected = state.scanned - (restored?.scanned ?? 0);
+  if (expected < 0) throw Error("Restored walk lost its checkpoint");
   let scanned = 0,
     included = 0,
     replies = 0,
     edits = 0;
   const route = "/channels/" + channel + "/messages";
-  while (scanned < state.scanned) {
+  while (scanned < expected) {
     const result = await read(
       route,
-      new URLSearchParams({ before, limit: String(Math.min(100, state.scanned - scanned)) }),
+      new URLSearchParams({ before, limit: String(Math.min(100, expected - scanned)) }),
     );
     const page = result.body as import("../src/fakecord/discord").FakeMessage[];
     if (result.status !== 200 || !page.length) throw Error("Discord verification page missing");
     const lower = page.at(-1)!.id;
+    if (restored && BigInt(lower) <= BigInt(restored.newest_id)) throw Error("Seed counted twice");
     const rows = (
       await db.query(
         `select id,author_id,created,edited,reply_id,coalesce(original,body) as content
@@ -318,8 +326,10 @@ export async function verifyLiveWalk(
   }
   if (state.before_id && state.before_id !== before) throw Error("History shifted during comparison");
   if (state.complete) {
-    const last = await read(route, new URLSearchParams({ before, limit: "100" }));
-    if (last.status !== 200 || !Array.isArray(last.body) || last.body.length) throw Error("Unverified end of history");
+    const last = await read(route, new URLSearchParams({ before, limit: restored ? "1" : "100" }));
+    if (last.status !== 200 || !Array.isArray(last.body) ||
+        last.body.some((m) => !restored || BigInt(m.id) > BigInt(restored.newest_id)))
+      throw Error("Unverified end of history");
   }
   return { scanned, included, replies, edits, complete: state.complete };
 }

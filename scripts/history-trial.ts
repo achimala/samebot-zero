@@ -1,14 +1,14 @@
 /** Opt-in real history and model trials. See docs/fakecord.md. */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, closeSync, constants, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Client } from "pg";
-import { checkIsolation, discordTrial, verifyLiveWalk } from "./history-discord";
+import { checkIsolation, discordTrial, verifyLiveWalk, type Restored } from "./history-discord";
 import { interrupt, revokeAccess } from "./history-interrupt";
 import { reserveTrial, trialModel, usage } from "./history-budget";
-import { saveSeed } from "./history-seed";
+import { installSeed, readSeed, saveSeed } from "./history-seed";
 import { startBot, stopBot, realKeys } from "../src/fakecord/bot";
 import { Fakecord, DEFAULT_IDS } from "../src/fakecord/server";
 import { snowflake } from "../src/fakecord/snowflake";
@@ -30,12 +30,15 @@ const { values } = parseArgs({
     isolated: { type: "boolean" },
     discord: { type: "boolean" },
     "save-seed": { type: "boolean" },
+    "from-seed": { type: "string" },
     rows: { type: "string" },
     question: { type: "string" },
   },
 });
 const entireChannel = values.discord && values.rows === "all";
 if (values["save-seed"] && !entireChannel) throw Error("Use --save-seed only with --discord --rows all");
+if (values["from-seed"] !== undefined && (!entireChannel || !values["from-seed"] || values["save-seed"]))
+  throw Error("Use --from-seed FILE with --discord --rows all and without --save-seed");
 const scenario = values.case;
 const linksOnly = scenario === "links";
 const count = entireChannel
@@ -328,19 +331,19 @@ async function quickLookup(db: Client) {
     throw Error("Quick lookup not verified");
 }
 
-async function loadHistory(db: Client, child: ReturnType<typeof startBot>) {
+async function loadHistory(db: Client, child: ReturnType<typeof startBot>, restored?: Restored) {
   let last = 0,
-    previous = 0,
+    previous = "",
     lastChange = Date.now();
   await until(
     async () => {
       const row = (
-        await db.query("select scanned::int,completed is not null as done from samebot.history_sync where channel=$1", [
+        await db.query("select scanned::int,last_page::text,completed is not null as done from samebot.history_sync where channel=$1", [
           channel,
         ])
       ).rows[0];
-      if ((row?.scanned ?? 0) !== previous) {
-        previous = row.scanned;
+      if (row?.last_page && row.last_page !== previous) {
+        previous = row.last_page;
         lastChange = Date.now();
       }
       if (live && Date.now() - lastChange > 120000) throw Error("No progress on private walk");
@@ -364,12 +367,14 @@ async function loadHistory(db: Client, child: ReturnType<typeof startBot>) {
   if (!live && totals.rows !== count) throw Error("Incomplete ingest");
   if (live) {
     const source = live.counts();
-    const verification = await verifyLiveWalk(db, live, (verified) => status({ verified }));
+    const verification = await verifyLiveWalk(db, live, (verified) => status({ verified }), restored);
+    // The last 100-message page can straddle the saved boundary.
+    const overlap = source.fetched - verification.scanned;
     if (
-      source.fetched !== verification.scanned ||
+      overlap < 0 || overlap > (restored ? 100 : 0) ||
       (entireChannel && !verification.complete) ||
       !totals.rows ||
-      verification.included !== totals.rows ||
+      verification.included + (restored?.included ?? 0) !== totals.rows ||
       server.trace.events.length
     )
       throw Error("Missing live reads or unsafe recording");
@@ -869,14 +874,23 @@ async function trial() {
         FAKECORD_HOSTED: values.models ? "1" : "0",
       },
     });
-  let child = launch(scenario === "recall" ? "2026-12-17T11:55:00Z" : undefined);
+  let child: ReturnType<typeof startBot> | undefined;
   let interrupted = false;
   try {
+    let restored: Restored | undefined;
+    if (values["from-seed"]) {
+      const data = readSeed(values["from-seed"], channel);
+      await db.query(readFileSync("rust/schema.sql", "utf8"));
+      await installSeed(db, data);
+      restored = { newest_id: data.newest_id, scanned: data.scanned, included: data.rows.length };
+      status({ restored: restored.included, captured: data.completed, verifying: "new messages only" });
+    }
+    child = launch(scenario === "recall" ? "2026-12-17T11:55:00Z" : undefined);
     await Promise.race([
       server.gateway.ready,
-      new Promise((_, reject) => child.once("exit", () => reject(Error("worker exited")))),
+      new Promise((_, reject) => child?.once("exit", () => reject(Error("worker exited")))),
     ]);
-    if (!linksOnly) await loadHistory(db, child);
+    if (!linksOnly) await loadHistory(db, child, restored);
     if (!values.models) return;
     if (scenario === "recall") {
       await until(
@@ -936,7 +950,7 @@ async function trial() {
       let prior: string | undefined;
       let concurrent = 0;
       await until(async () => {
-        if (child.exitCode !== null || child.signalCode !== null) throw Error("Worker exited during trial");
+        if (child?.exitCode !== null || child.signalCode !== null) throw Error("Worker exited during trial");
         if (pause && (await pause(child))) {
           pause = undefined;
           if (point === "dispatch") return false;
@@ -1011,8 +1025,8 @@ async function trial() {
     interrupted = true;
     throw error;
   } finally {
-    await stopBot(child);
-    if (interrupted && values.models)
+    if (child) await stopBot(child);
+    if (child && interrupted && values.models)
       await closeInterrupted(db).catch(() => console.error("Hosted cleanup unconfirmed. Inspect the trial project."));
     try {
       await allowance?.finish(db, expectedBackground);
