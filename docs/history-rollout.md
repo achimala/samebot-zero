@@ -114,7 +114,7 @@ pnpm run import "$MAIN_CHANNEL_ID" "$SEED" --apply
 pnpm prod history "$MAIN_CHANNEL_ID"
 ```
 
-The [import](../scripts/history-seed.ts) writes in batches of 2,000 in one transaction with a two-second lock timeout. It initializes the checkpoint and inserts missing history in `samebot.chat`. It can attribute legacy live rows with no author ID or edit version, preserve enriched mentions and incorporate verified edits. It leaves known live observations, insertion order and tombstones intact. A duplicate checkpoint aborts the import. On an ambiguous connection failure inspect the database first. A rollback can leave sequence gaps. Never reset a sequence or remove a checkpoint to force a retry.
+The [import](../scripts/history-seed.ts) writes in batches of 2,000 in one transaction with a two-second lock timeout. It initializes the checkpoint and inserts missing history in `samebot.chat`. For legacy live rows with neither an author ID nor an edit version, it restores Discord's creation time, display name, author ID and reply target. It preserves enriched mentions and incorporates verified edits. It leaves known live observations, insertion order and tombstones intact. A duplicate checkpoint aborts the import. On an ambiguous connection failure inspect the database first. A rollback can leave sequence gaps. Never reset a sequence or remove a checkpoint to force a retry.
 
 Before activation expect the saved raw and excluded counts, a newest ID, no older cursor and no completion time. Check a sample of imported rows, conflicts, tombstones and the outstanding live backlog. Check for normal traffic but no new jobs or notes attributable to the import. Treat a discrepancy as a stop condition.
 

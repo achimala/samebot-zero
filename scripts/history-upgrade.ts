@@ -170,6 +170,8 @@ try {
     await db.query("update samebot.chat set author_id=null,edited=null,original=null,body=$2,reply=$3 where id=$1",
       [row.id, row.body, row.reply]);
   }
+  // Legacy rows may have only the local receipt time and an old display name.
+  await db.query("update samebot.chat set created=created+interval '3 seconds',author='old name' where id=$1", [mention.id]);
   const current = await inspect(keep.id);
   await installSeed(db, seed);
   await assert.rejects(installSeed(db, seed));
@@ -178,6 +180,8 @@ try {
   assert.equal(attributed.body, originalMention.body);
   assert.equal(attributed.original, mention.content);
   assert.equal(attributed.seq, originalMention.seq);
+  assert.equal(attributed.created.getTime(), Date.parse(mention.timestamp));
+  assert.equal(attributed.author, originalMention.author);
   assert.equal((await inspect(corrected.id)).body, corrected.content);
   assert.equal((await inspect(preview.id)).reply, "");
   assert.equal((await inspect(reply.id)).origin, "deleted");

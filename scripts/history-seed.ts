@@ -73,8 +73,8 @@ export function readSeed(file: string, channel: string): Seed {
   return seed;
 }
 
-// Only upgrade legacy rows with no identity or edit version. Keep their
-// display enrichment alongside the source, unless Discord confirmed an edit.
+// Older rows can have local receipt times. Match the Discord walk's identity
+// and timestamp while keeping display enrichment unless the source was edited.
 // Never move a live cursor, undo a newer observation or restore a deletion.
 export async function installSeed(db: Client, seed: Seed) {
   await db.query("begin");
@@ -93,8 +93,8 @@ export async function installSeed(db: Client, seed: Seed) {
         select $1,id,author,author_id,body,created,edited,reply_id,'history'
         from jsonb_to_recordset($2) as m(id text,author text,author_id text,body text,
                                          created timestamptz,edited timestamptz,reply_id text)
-        on conflict(id) do update set author_id=excluded.author_id,reply_id=excluded.reply_id,
-          edited=excluded.edited,
+        on conflict(id) do update set author_id=excluded.author_id,author=excluded.author,
+          created=excluded.created,reply_id=excluded.reply_id,edited=excluded.edited,
           body=case when excluded.edited is null then c.body else excluded.body end,
           original=case when excluded.edited is null and c.body<>excluded.body then excluded.body end
         where c.channel=excluded.channel and c.origin='live' and c.author_id is null and c.edited is null`,
