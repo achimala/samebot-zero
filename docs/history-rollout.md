@@ -6,7 +6,7 @@ Operator plan for a separately authorized release. No production change is part 
 
 ## Release shape
 
-Use the current Render worker, its Discord lease, its [scheduler](schedules.md) and the existing Supabase Postgres database. No second gateway, independent loader, hosted SQL access, local disk, vector rebuild or new service. Docker is for local verification only. Rebuild directly from Discord in production. Never restore the trial database into Supabase.
+Use the current Render worker, its Discord lease, its [scheduler](schedules.md) and the existing Supabase Postgres database. Docker is for local verification. Start with the [verified main-channel export](#3-backfill-the-main-channel) and let the worker catch up from its newest raw message. Other channels can start directly from Discord. The export is an input to the existing import command. The worker needs no new service, disk, token or runtime dependency. Never restore the trial database into Supabase.
 
 `HISTORY_CHANNELS` is an explicit list of numeric guild channel or thread IDs separated by commas. Empty disables the long walks, `history` and bulk attachments. It does **not** disable the new edit/delete handlers, the native Discord tools, existing recent history, the transport fix or the separation between private and networked jobs. A listed conversation starts both reading and serving the partial archive. There is no hidden indexing-only mode. Get approval for private model processing and data retention before enabling even one channel.
 
@@ -18,9 +18,9 @@ At 20:13 UTC on 17 December 2026 a read-only preflight found `4e804c4` deployed,
 
 At 20:25 UTC the main channel had 8,773 rows, 37 notes and 187 messages past its existing summary cursor. There were 233 IDs outside the Discord numeric format. Preserve those legacy rows. A synchronized snapshot requires a verified author ID. Do not guess identities or equate raw table size with Discord coverage.
 
-The full main-channel walk took **54m40s for 220,850 raw messages**, with the local worker retaining 206,219 rows. The fresh `samebot.chat` and indexes occupied 87 MiB. At that size budget roughly one hour for each uninterrupted sweep. Allow at least one second per 100 raw messages plus request time, retries, prior-row reconciliation and any missing-ID checks. Measure the next daily pass too. The [verification record](history-verification.md) distinguishes a single import from the independent comparison. The worker does only the import in production. Leave database headroom for older live rows and indexes, WAL, backups, rebuilds and growth. The local table size cannot establish free space in Supabase.
+The saved walk covered **220,860 raw messages**, with 206,229 retained. The encrypted file is 8.1 MiB. Its [local import](history-verification.md#restoring-the-main-channel) took 2.2 seconds with a fresh 76 MiB chat table and indexes. Include network latency, lock contention, existing indexes and WAL in the real import estimate. Allow around one hour for each full sweep, including one second per 100 raw messages plus requests, retries and any missing-ID checks. The worker does one pass. The second independent walk is for testing. Leave database headroom for live rows and indexes, WAL, backups, rebuilds and growth. The local table size cannot establish free space in Supabase.
 
-Linux worker peaks across the [handoff rehearsals](history-verification.md#worker-replacement) reached 55.4 MiB. The run with configurable models peaked at 31.75 MiB. A separate run at the same allocation peaked at 55.2 MiB in a 225,001-post synthetic run with live models, a three-part upload, overlapping reader calls and concurrent chat. Database and Discord simulator memory are separate. Verify real deployment peaks, especially during concurrent work and media processing.
+Linux worker peaks across the [handoff rehearsals](history-verification.md#worker-replacement) reached 56.7 MiB. A separate run at the same allocation peaked at 55.2 MiB in a 225,001-post synthetic run with live models, a three-part upload, overlapping reader calls and concurrent chat. Database and Discord simulator memory are separate. Verify real deployment peaks, especially during concurrent work and media processing.
 
 Check Supabase write-ahead log (WAL) volume, replica lag and backup quotas as well as table size. In a [synthetic overnight rehearsal](history-verification.md#daily-synchronization-on-a-continuous-worker), local PostgreSQL produced about 217 MiB of WAL through the initial load and another 14 MiB during the second sweep. The table and indexes stayed at 94 MiB between those samples. Allow space for transient writes and confirm actual usage before adding another conversation.
 
@@ -36,13 +36,16 @@ A job requesting `archive` receives the entire eligible transcript for its conve
 
 **Stop here** if access, storage headroom, restore readiness, live citations or privacy review are unresolved. A technical result on a local sample does not authorize a production import.
 
-For the final local check, use an unrecorded terminal with the [scoped trial configuration](fakecord.md#optional-live-discord-reads) and a funded test project. Expect around two hours for the two Discord walks at the observed main-channel size, plus model and review time. The first question requests independent judgments. Its paraphrase leaves the approach to the agent. Inspect each major claim against the cited messages, neighboring posts and the independent sample. If either run fails, preserve redacted counts and the failed stage. Avoid repeated paid reruns without diagnosing the failure and checking the overall budget.
+For the final local check, use an unrecorded terminal with the [scoped trial configuration](fakecord.md#optional-live-discord-reads) and a funded test project. First verify the copy and catch-up with no model calls. Set `SEED` to the verified local file. The paid check uses two fresh Discord walks, about two hours total, plus model and review time. To repeat the questions quickly with a previously verified copy, add `--from-seed "$SEED"` to the paid command. This only compares new pages, samples and cited sources with Discord. For a new complete export instead, add `--save-seed` to a fresh walk.
 
 ```sh
 pnpm build
+pnpm history:trial --packaged --discord --rows all --from-seed "$SEED"
 pnpm history:trial --packaged --discord --models --case combined --rows all --repeat --review \
   --chat-model astra --background-model sol --reader-model terra --budget-usd 3 --run-usd 1.90
 ```
+
+The first question requests independent judgments. Its paraphrase leaves the approach to the agent. Inspect each major claim against the cited messages, neighboring posts and the independent sample. If either run fails, preserve redacted counts and the failed stage. Diagnose the failure and check the shared budget before another paid run.
 
 To replay the upgrade locally, build the baseline from this repository and preserve its executable separately. The [upgrade rehearsal](../scripts/history-upgrade.ts) creates its own loopback PostgreSQL database and supplies synthetic events to both real binaries. It also exercises the read-only operator commands against that database. Use a fresh local scratch directory.
 
@@ -96,11 +99,34 @@ The new partial indexes replace the old full-table `samebot.history` and `samebo
 
 ## 3. Backfill the main channel
 
-After approval, set `HISTORY_CHANNELS` on the worker to the single numeric value currently in `MAIN_CHANNEL_ID`. Never set it to a guild ID, wildcard or literal environment variable name. No credential changes or administrator privileges are needed. No manual cursor initialization. The worker walks raw [Discord message pages](https://docs.discord.com/developers/resources/message#get-channel-messages) newest first, 100 at a time, with a one-second pause per page in production. It rotates between configured conversations, honors [retry delays](https://docs.discord.com/developers/topics/rate-limits) and retries a failed page on a scheduler tick. A failure does not advance the boundary. A completely filtered page does.
+### Install the verified copy with sync off
+
+Keep the approved file under `fakecord-out/rollout/` and its matching key under `.fakecord/<file-name>.key` in the operator checkout. Both are ignored. The file contains one channel's message IDs, authors, text, timestamps, reply IDs and scan metadata. It excludes test events, replies to trial questions, jobs, notes, credentials, attachment URLs and images. The key stays on the operator machine. Use the numeric main channel ID. The first command authenticates and validates the file offline.
+
+```sh
+pnpm run import "$MAIN_CHANNEL_ID" "$SEED"
+```
+
+Check the date and retained count against the verified walk. Confirm the compatible release is active, the channel has **no** `history_sync` row and the approved backup is restorable. Only at the separately authorized release, set the operator's normal `SUPABASE_DB_CONNECTION_URI` for the intended database and run the following once.
+
+```sh
+pnpm run import "$MAIN_CHANNEL_ID" "$SEED" --apply
+pnpm prod history "$MAIN_CHANNEL_ID"
+```
+
+The [import](../scripts/history-seed.ts) writes in batches of 2,000 in one transaction with a two-second lock timeout. It initializes the checkpoint and inserts missing history in `samebot.chat`. It can attribute legacy live rows with no author ID or edit version, preserve enriched mentions and incorporate verified edits. It leaves known live observations, insertion order and tombstones intact. A duplicate checkpoint aborts the import. On an ambiguous connection failure inspect the database first. A rollback can leave sequence gaps. Never reset a sequence or remove a checkpoint to force a retry.
+
+Before activation expect the saved raw and excluded counts, a newest ID, no older cursor and no completion time. Check a sample of imported rows, conflicts, tombstones and the outstanding live backlog. Check for normal traffic but no new jobs or notes attributable to the import. Treat a discrepancy as a stop condition.
+
+### Enable one channel
+
+Set `HISTORY_CHANNELS` on the worker to the single numeric value currently in `MAIN_CHANNEL_ID`. Never use a guild ID, wildcard or literal environment variable name. With a seed the first walk stops at the saved upper bound. Only the last page can overlap older history. An interruption during this catch-up restarts from the top with the same saved boundary. Existing edits and deletions that happened after capture and escaped live processing can remain stale until the first full reconciliation. Check these before broader enablement.
+
+For a channel with no verified copy or checkpoint, skip the import and use this same setting. The worker walks raw [Discord message pages](https://docs.discord.com/developers/resources/message#get-channel-messages) newest first, 100 at a time, with a one-second pause per page in production. It rotates between configured conversations, honors [retry delays](https://docs.discord.com/developers/topics/rate-limits) and retries a failed page on a scheduler tick. A failure does not advance the boundary. A completely filtered page does.
 
 - `scanned` counts raw messages in this walk. `excluded` counts skipped records, including nonconversation events, other bots, temporary previews and messages matching the existing credential filter. That filter only detects a specific key prefix. Treat all remaining content as sensitive. Retained rows may include empty text or Samebot. Counts can differ from the number of stored rows because of newer live traffic, tombstones and prior observations.
 - `newest_id` is the committed upper bound. `before_id` is the next exclusive cursor. Messages and progress commit together. After an interruption the worker alternates older pages with a fresh pass from the top through the saved boundary to catch missed edits and deletions. The upper bound and revised counts publish when the ranges meet. During that pass, `last_page` can advance while counts stay flat. Further interruptions may reread newer pages.
-- A null `completed` means incomplete coverage. Completion requires an empty page with permissions rechecked. A successful walk establishes visible coverage at that time, subject to Discord visibility, filtering and concurrent changes. An archive is a text source. It cannot recover deleted history or the contents of every attachment.
+- A null `completed` means incomplete coverage. A fresh walk needs an empty page with permissions rechecked. A restored walk already has a verified end and completes when its new pages meet the saved range. The date range includes the original start. A successful walk establishes visible coverage subject to Discord visibility, filtering and concurrent changes. An archive is a text source. It cannot recover deleted history or the contents of every attachment.
 
 **Proceed when** progress advances without sustained rate limits, memory or connection pressure, missed reminders, unexpected consolidation, failed renewals or chat latency regression. At completion compare counts, dates and a set of source links with independent authorized Discord reads. Verify a quick lookup and a complex question with the operator in the same conversation. Review the citations, surrounding context, gaps and the final files. No automatic production test posts.
 
