@@ -172,12 +172,23 @@ impl Bot {
                     self.discord.api(Method::POST, &path, payload).await
                 }
             };
-            let post = self.once(&format!("reply-{nonce}"), send).await?;
-            self.record_message(ch, &serde_json::from_value(post)?)
-                .await?;
+            self.post_reply(ch, &format!("reply-{nonce}"), send).await?;
             rest = rest[chunk.len()..].trim_start();
             index += 1;
         }
+        Ok(())
+    }
+    // The gateway ignores bot messages. Record the confirmed Discord response,
+    // including when a retry recovers it from the action journal.
+    async fn post_reply(
+        &self,
+        ch: &str,
+        key: &str,
+        send: impl Future<Output = Result<Value>>,
+    ) -> Result<()> {
+        let post = self.once(key, send).await?;
+        self.record_message(ch, &serde_json::from_value(post)?)
+            .await?;
         Ok(())
     }
     async fn begin(
@@ -478,20 +489,24 @@ impl Bot {
             if !lower.contains(trigger) {
                 continue;
             }
-            self.once(&format!("{trigger}-{id}"),async{
-                let (_,context)=self.recent_context(ch,false).await?;
-                let request=json!({"instructions":system,"input":[
+            let send = async {
+                let (_, context) = self.recent_context(ch, false).await?;
+                let request = json!({"instructions":system,"input":[
                     {"role":"user","content":format!("Recent conversation context:\n{context}")},
                     {"role":"user","content":user}
                 ],"max_output_tokens":1200});
-                let result=model::text(&self.response(ch,id,request,None).await?.output)?;
-                let mut post=json!({"allowed_mentions":{"parse":[],"replied_user":false},"content":result.trim()});
-                if trigger=="usa" {
-                    post["content"]=json!(format!("```\n{}\n```",normalize_ascii(&result)));
-                    post["message_reference"]=json!({"message_id":id,"fail_if_not_exists":false});
+                let result = model::text(&self.response(ch, id, request, None).await?.output)?;
+                let mut post = json!({"allowed_mentions":{"parse":[],"replied_user":false},"content":result.trim()});
+                if trigger == "usa" {
+                    post["content"] = json!(format!("```\n{}\n```", normalize_ascii(&result)));
+                    post["message_reference"] = json!({"message_id":id,"fail_if_not_exists":false});
                 }
-                self.discord.api(Method::POST,&format!("/channels/{ch}/messages"),post).await
-            }).await?;
+                self.discord
+                    .api(Method::POST, &format!("/channels/{ch}/messages"), post)
+                    .await
+            };
+            self.post_reply(ch, &format!("{trigger}-{id}"), send)
+                .await?;
         }
         Ok(())
     }
