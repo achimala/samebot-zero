@@ -2,7 +2,7 @@
 
 Operator plan for a separately authorized release. No production change is part of the local verification. See the [design](history-research.md), [evidence and open gates](history-verification.md) and [runtime](rust-runtime.md).
 
-**Release hold.** Verify the full paired trial and review the private evidence before enabling history. Model calls resumed after the [funding incident](history-verification.md#model-funding-boundary). Trial runs now [share a local allowance](fakecord.md#history-trials). Check its remaining balance and project headroom before any rerun. Stop if the project rejects a call.
+**Local validation passed** for the [paired real questions](history-verification.md#paired-questions-on-the-full-main-channel) and [seeded activation](history-verification.md#restoring-the-main-channel). Review the qualitative claims and production readiness before enabling history. Trial runs [share a local allowance](fakecord.md#history-trials). Check its remaining balance and project headroom before any rerun. Stop if the project rejects a call.
 
 ## Release shape
 
