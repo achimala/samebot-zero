@@ -36,7 +36,11 @@ pub struct Channel {
 }
 
 #[derive(serde::Serialize)]
-struct MessageRow<'a> {
+pub(crate) struct MessageRow<'a> {
+    author_id: &'a str,
+    original: Option<&'a str>,
+    reply_id: Option<&'a str>,
+    edited: Option<&'a str>,
     id: &'a str,
     author: &'a str,
     body: String,
@@ -47,6 +51,13 @@ struct MessageRow<'a> {
 
 pub fn regular(v: &Message) -> bool {
     matches!(v.kind, 0 | 19 | 20 | 23)
+}
+pub(crate) fn retain(m: &Message, bot: &str) -> bool {
+    regular(m)
+        && (!m.author.bot
+            || m.author.id == bot
+                && !m.content.starts_with("**:")
+                && (!m.content.is_empty() || discord::image_attachment(m).is_some()))
 }
 fn age(seconds: f64) -> String {
     let n = seconds.round() as i64;
@@ -161,28 +172,14 @@ impl Bot {
                 .message_id
                 .as_deref()
                 .filter(|id| crate::tools::snowflake(id))
-            && let Some(m) = optional(
-                Log::ReplyLookupFailed,
-                self.discord
-                    .api(
-                        Method::GET,
-                        &format!("/channels/{ch}/messages/{id}"),
-                        Value::Null,
-                    )
-                    .await,
-            )
-            && !m.to_string().contains("sk-ant-")
         {
-            v.referenced_message = optional(Log::ReplyLookupFailed, serde_json::from_value(m));
+            v.referenced_message =
+                optional(Log::ReplyLookupFailed, self.discord.message(ch, id).await)
+                    .flatten()
+                    .map(Box::new);
         }
     }
     async fn message_row<'a>(&self, v: &'a Message) -> MessageRow<'a> {
-        let id = &v.id;
-        let who = if v.author.id == self.discord.id {
-            "samebot"
-        } else {
-            v.author.display()
-        };
         let mut text = enriched(v);
         let guild = v.guild_id.as_str();
         if guild == self.guild
@@ -212,28 +209,146 @@ impl Bot {
                 );
             }
         }
-        let reply = reply_to(v, &self.discord.id);
-        let images = v
-            .attachments
-            .iter()
-            .filter(|a| a.image())
-            .map(|a| a.url.clone())
-            .collect();
+        self.row(v, text)
+    }
+
+    pub(crate) fn row<'a>(&self, v: &'a Message, text: String) -> MessageRow<'a> {
+        let reply_id = v
+            .message_reference
+            .as_ref()
+            .filter(|r| r.channel_id.as_ref().is_none_or(|ch| ch == &v.channel_id))
+            .and_then(|r| r.message_id.as_deref());
         MessageRow {
-            id,
-            author: who,
+            id: &v.id,
+            author: if v.author.id == self.discord.id {
+                "samebot"
+            } else {
+                v.author.display()
+            },
+            author_id: &v.author.id,
+            original: (v.content != text).then_some(&v.content),
+            reply_id,
+            edited: v.edited_timestamp.as_deref(),
             body: text,
             created: v.timestamp.as_deref(),
-            images,
-            reply,
+            images: v
+                .attachments
+                .iter()
+                .filter(|a| a.image())
+                .map(|a| a.url.clone())
+                .collect(),
+            reply: reply_to(v, &self.discord.id),
         }
     }
     async fn write_messages(&self, ch: &str, rows: &[MessageRow<'_>]) -> sqlx::Result<()> {
-        sqlx::query!("insert into samebot.chat(id,channel,author,body,created,images,reply)
-            select m->>'id',$1,m->>'author',m->>'body',coalesce((m->>'created')::timestamptz,now()),m->'images',m->>'reply'
+        Self::save_messages(&mut *self.db.acquire().await?, ch, rows, true).await
+    }
+
+    pub(crate) async fn save_messages(
+        db: &mut sqlx::PgConnection,
+        ch: &str,
+        rows: &[MessageRow<'_>],
+        live: bool,
+    ) -> sqlx::Result<()> {
+        // REST can see a whole backlog before gateway events drain. On the
+        // first live observation, take the live insertion sequence for memory
+        // even if REST already has a newer edit. Never move an existing live
+        // row across the summary cursor or revive a tombstone.
+        sqlx::query!("insert into samebot.chat as c
+            (id,channel,author,author_id,body,original,created,edited,images,reply_id,reply,origin)
+            select m->>'id',$1,m->>'author',m->>'author_id',m->>'body',m->>'original',
+              coalesce((m->>'created')::timestamptz,now()),(m->>'edited')::timestamptz,m->'images',m->>'reply_id',
+              case when $3 and not exists(select from samebot.chat where id=m->>'reply_id' and (origin='deleted' or edited is not null))
+                then m->>'reply' else '' end,
+              case when $3 then 'live' else 'history' end
             from jsonb_array_elements($2) with ordinality as page(m,position) order by position
-            on conflict (id) do update set images=excluded.images,reply=excluded.reply
-            where samebot.chat.channel=excluded.channel and (samebot.chat.images,samebot.chat.reply) is distinct from (excluded.images,excluded.reply)",ch,serde_json::to_value(rows).map_err(|e|sqlx::Error::Encode(e.into()))?).execute(&self.db).await?;
+            on conflict(id) do update set
+              seq=case when $3 and c.origin='history' then excluded.seq else c.seq end,
+              (author,author_id,body,original,created,edited,images,reply_id,reply)=(
+                select m.author,m.author_id,m.body,m.original,m.created,m.edited,m.images,m.reply_id,
+                       case when $3 then m.reply else c.reply end
+                from (select (case when c.edited>coalesce(excluded.edited,'-infinity') then c else excluded end).*) m),
+              origin=case when $3 then 'live' else c.origin end
+            where c.channel=excluded.channel and c.origin<>'deleted'
+              and (($3 and c.origin='history') or (
+                (c.edited is null or excluded.edited>=c.edited)
+                and ($3 or c.author_id is null or excluded.edited>coalesce(c.edited,'-infinity'))
+                and (c.author,c.author_id,c.body,c.original,c.edited,c.images,c.reply_id,c.reply)
+                 is distinct from (excluded.author,excluded.author_id,excluded.body,excluded.original,excluded.edited,excluded.images,excluded.reply_id,excluded.reply)))",
+            ch,serde_json::to_value(rows).map_err(|e|sqlx::Error::Encode(e.into()))?,live)
+            .execute(db).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn erase_messages(&self, ch: &str, ids: &[String]) -> Result<()> {
+        ensure!(
+            ids.iter().all(|id| tools::snowflake(id)),
+            "invalid deleted message id"
+        );
+        let mut tx = self.db.begin().await?;
+        Self::erase(&mut tx, ch, ids).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn erase(db: &mut sqlx::PgConnection, ch: &str, ids: &[String]) -> Result<()> {
+        sqlx::query!("insert into samebot.chat as c (channel,id,author,body,origin)
+            select distinct $1::text,id,'','','deleted' from unnest($2::text[]) as t(id)
+            on conflict(id) do update set origin='deleted',author='',body='',original=null,author_id=null,
+              edited=null,images='[]',reply_id=null,reply=''
+            where c.channel=excluded.channel and c.origin<>'deleted'",ch,ids)
+            .execute(&mut *db).await?;
+        Self::forget_previews(db, ch, ids).await?;
+
+        Ok(())
+    }
+
+    pub(crate) async fn forget_previews(
+        db: &mut sqlx::PgConnection,
+        ch: &str,
+        ids: &[String],
+    ) -> Result<()> {
+        sqlx::query!(
+            "update samebot.chat set reply='' where channel=$1 and reply_id=any($2) and reply<>''",
+            ch,
+            ids
+        )
+        .execute(db)
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn refresh_message(&self, ch: &str, id: &str) -> Result<()> {
+        ensure!(tools::snowflake(id), "invalid edited message id");
+        // An edit can arrive while a stale page of unseen messages is in flight.
+        // Even outside synchronized channels a live message may quote a
+        // parent older than the recent window. Clear the quote without
+        // importing that parent into chat.
+        let known = sqlx::query_scalar!(
+            "select origin from samebot.chat where channel=$1 and id=$2",
+            ch,
+            id
+        )
+        .fetch_optional(&self.db)
+        .await?;
+        if known.as_deref() == Some("deleted") {
+            return Ok(());
+        }
+        if known.is_none() && !self.archived(ch) {
+            return Self::forget_previews(&mut *self.db.acquire().await?, ch, &[id.to_owned()])
+                .await;
+        }
+        let Some(v) = self.discord.message(ch, id).await? else {
+            return self.erase_messages(ch, &[id.to_owned()]).await;
+        };
+        if !retain(&v, &self.discord.id) {
+            return Ok(());
+        }
+        let row = self.message_row(&v).await;
+        let mut tx = self.db.begin().await?;
+        Self::save_messages(&mut tx, ch, &[row], false).await?;
+        Self::forget_previews(&mut tx, ch, &[id.to_owned()]).await?;
+        tx.commit().await?;
         Ok(())
     }
     pub async fn record_message(&self, ch: &str, v: &Message) -> Result<String> {
@@ -379,12 +494,7 @@ impl Bot {
         let mut recent = history_messages(recent)?;
         let mut rows = Vec::new();
         for m in recent.iter_mut().rev() {
-            if !regular(m)
-                || m.author.bot
-                    && (m.author.id != self.discord.id
-                        || m.content.starts_with("**:")
-                        || (m.content.is_empty() && discord::image_attachment(m).is_none()))
-            {
+            if !retain(m, &self.discord.id) {
                 continue;
             }
             self.fill_reply(ch, m).await;

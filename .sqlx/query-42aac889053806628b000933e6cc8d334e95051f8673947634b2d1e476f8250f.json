@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.history_sync set newest_id=coalesce($2,newest_id),\n                 scanned=coalesce($3,scanned),excluded=coalesce($4,excluded),last_page=now(),\n                 completed=case when $6 then now() end\n                 where channel=$1 and before_id is not distinct from $5 returning channel",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "channel",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Int8",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "42aac889053806628b000933e6cc8d334e95051f8673947634b2d1e476f8250f"
+}

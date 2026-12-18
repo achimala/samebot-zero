@@ -10,8 +10,6 @@ create table if not exists samebot.chat (
  seq bigserial primary key, id text unique not null, channel text not null,
  author text not null, body text not null, created timestamptz not null default now()
 );
-create index if not exists history on samebot.chat(channel,seq desc);
-create index if not exists chat_time on samebot.chat(channel,created desc,seq desc);
 create index if not exists words on samebot.chat using gin(to_tsvector('simple',body));
 create table if not exists samebot.notes (
  channel text not null, name text not null, body text not null, source text not null,
@@ -72,9 +70,30 @@ alter table samebot.jobs add column if not exists requester text;
 -- Empty guild denotes a DM. NULL means the job has no delegated Discord access.
 alter table samebot.jobs add column if not exists requester_guild text;
 alter table samebot.jobs add column if not exists run_id text references samebot.coding_runs(id);
+alter table samebot.jobs add column if not exists scheduled boolean not null default false;
+alter table samebot.jobs add column if not exists environment text
+ check (environment is null or environment in ('private','archive','network') and branch is null and run_id is null
+ and (environment='network' or (not scheduled and requester is not null and requester_guild is not null and channel=thread)));
+-- Pin the resolved choice across worker replacement and interrupted uploads.
+alter table samebot.jobs add column if not exists background_model text
+ check (background_model is null or (environment is not null and background_model in ('astra','sol','terra')));
 
 alter table samebot.chat add column if not exists images jsonb not null default '[]';
 alter table samebot.chat add column if not exists reply text not null default '';
+-- One message owner. Old rows have unknown identity until seen again on Discord.
+-- An erased snowflake must survive stale pages and queued gateway events.
+alter table samebot.chat add column if not exists author_id text;
+alter table samebot.chat add column if not exists original text;
+alter table samebot.chat add column if not exists reply_id text;
+alter table samebot.chat add column if not exists edited timestamptz;
+alter table samebot.chat add column if not exists origin text not null default 'live'
+ check (origin in ('live','history','deleted'));
+-- An archive walk can insert years of history above the live summary cursor.
+-- Keep recent context and consolidation independent of the size of that walk.
+create index if not exists live_seq on samebot.chat(channel,seq desc) where origin='live';
+create index if not exists live_time on samebot.chat(channel,created desc,seq desc) where origin='live';
+create index if not exists chat_reply on samebot.chat(channel,reply_id) where reply_id is not null;
+
 create table if not exists samebot.computers (
  channel text primary key, container text not null unique, used timestamptz not null default now()
 );
@@ -95,23 +114,37 @@ alter table samebot.schedules add column if not exists builtin jsonb
 create unique index if not exists builtin_timer on samebot.schedules ((builtin->>'task'));
 create index if not exists due_schedules on samebot.schedules(due) where due is not null;
 alter table samebot.usage add column if not exists scheduled boolean not null default false;
-alter table samebot.jobs add column if not exists scheduled boolean not null default false;
 
 -- Apply to new writes on existing installations without scanning historical rows.
 do $$ begin
- if not exists (select from pg_constraint where conrelid='samebot.jobs'::regclass and conname='job_state') then
+ if not exists (select from pg_constraint where conrelid='samebot.events'::regclass and conname='event_state_history') then
+  -- Previous builds prefixed every cached preview with the referenced ID.
+  -- Restore the link before a delete can race the first archive walk.
+  update samebot.chat set reply_id=substring(reply from '^\[msg ([0-9]{1,20})\]')
+    where reply_id is null and reply<>'';
+  alter table samebot.events drop constraint if exists event_state;
+  alter table samebot.events add constraint event_state_history check (
+   state in ('queued','running','done','failed') and kind in
+   ('MESSAGE_CREATE','MESSAGE_UPDATE','MESSAGE_DELETE','MESSAGE_DELETE_BULK','MESSAGE_REACTION_ADD','INTERACTION_CREATE','CODING_LINKED','SCHEDULE','WAKE')
+  ) not valid;
+ end if;
+ if not exists (select from pg_constraint where conrelid='samebot.jobs'::regclass and conname='job_start_private') then
+  -- The only session without a submitted model turn is a private upload.
+  alter table samebot.jobs drop constraint if exists job_state;
+  alter table samebot.jobs add constraint job_start_private check (
+    status<>'starting' or session is null or (environment is not null and environment in ('private','archive') and session<>'')
+  ) not valid;
   alter table samebot.jobs add constraint job_state check (
    status in ('queued','starting','running','publishing','blocked','done','failed','review','feedback','merged','superseded')
-   and (status not in ('queued','starting') or session is null)
+   and (status<>'queued' or session is null)
    and (status not in ('running','publishing') or (nullif(session,'') is not null and (branch is null)=(sha is null)))
    and (status not in ('review','feedback','merged') or pr is not null)
    and (pr is null or nullif(sha,'') is not null)
    and (run_id is null or (branch is not null and requester is not null))
   ) not valid;
-  alter table samebot.events add constraint event_state check (
-   state in ('queued','running','done','failed') and kind in
-   ('MESSAGE_CREATE','MESSAGE_REACTION_ADD','INTERACTION_CREATE','CODING_LINKED','SCHEDULE','WAKE')
-  ) not valid;
+
+ end if;
+ if not exists (select from pg_constraint where conrelid='samebot.schedules'::regclass and conname='schedule_state') then
   alter table samebot.schedules add constraint schedule_state check (
    anchor_day between 1 and 31 and (due is null or (not cancelled and (cadence<>'once' or remaining is not distinct from 1)))
   ) not valid;
@@ -121,3 +154,27 @@ do $$ begin
   ) not valid;
  end if;
 end $$;
+
+-- Each walk visits a contiguous interval [before_id, newest_id] newest first.
+-- A null cursor denotes a verified tail. With no completion time, a restored
+-- seed still needs to fetch messages newer than newest_id on first activation.
+create table if not exists samebot.history_sync (
+ channel text primary key,
+ newest_id text, before_id text, started timestamptz not null default now(),
+ completed timestamptz, last_page timestamptz,
+ scanned bigint not null default 0, excluded bigint not null default 0,
+ check (completed is null or before_id is null),
+ check (before_id is null or newest_id is not null)
+);
+create index if not exists chat_snowflake on samebot.chat(channel,lpad(id,20,'0'));
+
+-- Queued work can still be started without a network. Already running legacy
+-- sessions with a delegated caller must stop before any further reads.
+update samebot.jobs set environment='private' where environment is null and status='queued'
+ and branch is null and run_id is null and not scheduled and requester is not null and requester_guild is not null and channel=thread;
+
+-- A held job and each of its in-flight calls count against the same ledger.
+-- Keep the answer only until the session consumes it, for transport replay.
+alter table samebot.usage add column if not exists research_job text;
+alter table samebot.usage add column if not exists replay text;
+create index if not exists pending_answers on samebot.usage(research_job) where replay is not null;

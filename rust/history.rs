@@ -76,7 +76,7 @@ impl Guild {
     }
 }
 
-fn id(s: &str) -> Result<u64> {
+pub(crate) fn id(s: &str) -> Result<u64> {
     ensure!(
         tools::snowflake(s) && !s.starts_with('0'),
         "invalid snowflake"
@@ -122,7 +122,9 @@ impl Discord {
             .context("missing permissions")?;
         let info: Guild = self.get(&format!("/guilds/{guild}")).await?;
         ensure!(info.id == guild, "wrong guild");
-        for actor in [caller.user.0, &self.id] {
+        for actor in std::iter::once(self.id.as_str())
+            .chain((caller.user.0 != self.id).then_some(caller.user.0))
+        {
             let member = self
                 .get(&format!("/guilds/{guild}/members/{actor}"))
                 .await?;
@@ -133,7 +135,7 @@ impl Discord {
 }
 
 const EPOCH: i64 = 1_420_070_400_000;
-fn boundary(date: &str) -> Result<u64> {
+pub(crate) fn boundary(date: &str) -> Result<u64> {
     let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")?;
     let millis = day
         .and_time(chrono::NaiveTime::MIN)
@@ -226,19 +228,32 @@ impl Request {
                 let response = discord.search_messages(caller.guild, &query).await?;
                 match response.status().as_u16() {
                     202 => {
+                        log(
+                            Log::HistoryLimited,
+                            json!({"status":202,"error":"Discord indexing"}),
+                        );
                         return Ok(
-                            "Discord is still indexing. Coverage incomplete. Try again later."
+                            "Discord is still indexing after retries. Coverage is incomplete. Use other evidence and leave further native Discord searches for later."
                                 .into(),
                         );
                     }
                     429 => {
+                        log(
+                            Log::HistoryLimited,
+                            json!({"status":429,"error":"Discord rate limited"}),
+                        );
                         return Ok(
-                            "Discord search rate limited. Coverage incomplete. Try again later."
+                            "Discord search is rate limited after retries. Coverage is incomplete. Use other evidence and leave further native Discord searches for later."
                                 .into(),
                         );
                     }
                     200 => (),
-                    _ => anyhow::bail!("Discord search failed"),
+                    _ => {
+                        response
+                            .error_for_status()
+                            .map_err(reqwest::Error::without_url)?;
+                        anyhow::bail!("unexpected Discord search status")
+                    }
                 }
                 let page: SearchPage =
                     response.json().await.map_err(reqwest::Error::without_url)?;
@@ -297,6 +312,10 @@ impl Request {
                 }
                 Self::Context(anchor) => anchor_seen |= key == *anchor,
             }
+            if row.content.contains("sk-ant-") || row.author.username.contains("sk-ant-") {
+                lines.push("Protected message omitted. Coverage incomplete.".to_owned());
+                continue;
+            }
             let body = row.content.split_whitespace().collect::<Vec<_>>().join(" ");
             let snippet = if body.chars().count() > 240 {
                 format!("{}…", clip(&body, 240))
@@ -308,12 +327,20 @@ impl Request {
         let heading = match self {
             Self::Context(_) => {
                 ensure!(anchor_seen, "missing anchor");
+                log(
+                    Log::HistoryPage,
+                    json!({"tool":"history_context","rows":lines.len()}),
+                );
                 lines.reverse();
                 "Nearby messages (oldest first)".into()
             }
             Self::Search { start, .. } => {
                 let (total, indexing) = metadata.context("missing search metadata")?;
                 let count = lines.len();
+                log(
+                    Log::HistoryPage,
+                    json!({"tool":"search_history","rows":count,"indexing":indexing,"matches":total}),
+                );
                 let mut status =
                     format!("Discord search · {count} returned · approximately {total} matches");
                 if indexing {
@@ -369,19 +396,32 @@ struct Row {
 impl Bot {
     pub async fn discord_history(&self, caller: Caller<'_>, request: Result<Request>) -> Value {
         let Ok(request) = request else {
+            log(
+                Log::HistoryFailed,
+                json!({"error":"invalid history filters"}),
+            );
             return json!(
                 "Invalid history filters. Check UTC date range, keywords and numeric IDs."
             );
         };
-        // Never propagate response bodies, request URLs or caller-supplied data to logs.
-        match tokio::time::timeout(Duration::from_secs(12), request.read(&self.discord, caller))
-            .await
-        {
-            Ok(Ok(page)) => json!(page),
-            Ok(Err(_)) => json!(
+        guarded(request.read(&self.discord, caller)).await
+    }
+}
+
+// All interactive history reads use the same deadline and redacted failures.
+// Never propagate response bodies, request URLs or caller-supplied data to logs.
+pub async fn guarded<T: serde::Serialize>(read: impl Future<Output = Result<T>>) -> Value {
+    match tokio::time::timeout(Duration::from_secs(12), read).await {
+        Ok(Ok(page)) => json!(page),
+        Ok(Err(e)) => {
+            log(Log::HistoryFailed, json!({"error":reason(&e)}));
+            json!(
                 "History unavailable. Access, message or Discord response could not be verified. Coverage is incomplete."
-            ),
-            Err(_) => json!("History timed out. Coverage is incomplete."),
+            )
+        }
+        Err(_) => {
+            log(Log::HistoryFailed, json!({"error":"timeout"}));
+            json!("History timed out. Coverage is incomplete.")
         }
     }
 }

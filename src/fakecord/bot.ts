@@ -8,9 +8,13 @@ import { DEFAULT_IDS } from "./server";
 
 export type BrainMode = "scripted" | "real";
 
+export const DEFAULT_TEST_MODEL = "terra";
+
 export interface BotOptions {
   /** The samebot checkout to run (default: this one). Needs node_modules. */
   botDir?: string;
+  /** Use the built package, or run its Rust worker directly for crash tests. */
+  entry?: "package" | "worker";
   brain: BrainMode;
   logPath?: string;
   logLevel?: string;
@@ -35,6 +39,7 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
   return {
     PATH: dirname(ffmpeg.path) + delimiter + process.env.PATH,
     SAMEBOT_TEST: "1",
+    FAKECORD_POSTGRES: process.env.FAKECORD_POSTGRES,
     FAKECORD_URL: fakecord.url,
     DISCORD_TOKEN: "fakecord-token",
     DISCORD_APP_ID: fakecord.discord.bot.id,
@@ -47,17 +52,24 @@ export function botEnv(fakecord: Fakecord, options: BotOptions): NodeJS.ProcessE
     GITHUB_TOKEN: "fakecord",
     RENDER_API_KEY: "fakecord",
     OPENAI_API_KEY: options.brain === "real" ? keys.openai : "fakecord",
+    // Paid local chat opts into the smaller model. Scripted scenarios still
+    // exercise worker defaults. Explicit trial settings below take priority.
+    ...(options.brain === "real" && { CHAT_MODEL: process.env.CHAT_MODEL ?? DEFAULT_TEST_MODEL }),
     OPENROUTER_API_KEY: "fakecord",
     ...options.env,
   };
 }
 
 export function startBot(fakecord: Fakecord, options: BotOptions): ChildProcess {
+  if (fakecord.privateTrial && options.logPath) throw new Error("Private trials cannot record logs");
   const botDir = resolve(options.botDir ?? ".");
-  const binary = join(process.env.CARGO_TARGET_DIR ?? join(botDir, "target"), "debug", "samebot");
-  if (!existsSync(binary)) throw new Error("Run cargo build first");
+  const binary = options.entry
+    ? join(botDir, "dist", "samebot")
+    : join(process.env.CARGO_TARGET_DIR ?? join(botDir, "target"), "debug", "samebot");
+  if (!existsSync(binary)) throw new Error(options.entry ? "Run pnpm build first" : "Run cargo build first");
   mkdirSync(join(botDir, ".fakecord"), { recursive: true });
-  const child = spawn(binary, [], {
+  const launcher = options.entry === "package";
+  const child = spawn(launcher ? process.execPath : binary, launcher ? ["dist/index.js"] : [], {
     cwd: botDir,
     env: botEnv(fakecord, options),
     stdio: ["ignore", "pipe", "pipe"],
@@ -88,7 +100,7 @@ export function startBot(fakecord: Fakecord, options: BotOptions): ChildProcess 
 }
 
 export async function stopBot(child: ChildProcess) {
-  if (child.exitCode !== null) {
+  if (child.exitCode !== null || child.signalCode !== null) {
     return;
   }
   const exited = new Promise((resolve) => child.once("exit", resolve));

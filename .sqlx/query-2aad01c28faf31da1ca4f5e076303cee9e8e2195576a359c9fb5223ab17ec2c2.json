@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.usage set usd=$2,tokens=$3,replay=$4 where id=$1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2aad01c28faf31da1ca4f5e076303cee9e8e2195576a359c9fb5223ab17ec2c2"
+}

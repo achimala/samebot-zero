@@ -55,27 +55,6 @@ impl Bot {
             .await?;
         Ok(json!("reacted"))
     }
-    pub async fn source_message(&self, ch: &str, id: &str) -> Result<Option<wire::Message>> {
-        ensure!(snowflake(id), "invalid message id");
-        match self
-            .discord
-            .api(
-                Method::GET,
-                &format!("/channels/{ch}/messages/{id}"),
-                Value::Null,
-            )
-            .await
-        {
-            Ok(message) => Ok(Some(serde_json::from_value(message)?)),
-            Err(e)
-                if e.downcast_ref::<reqwest::Error>().and_then(|e| e.status())
-                    == Some(reqwest::StatusCode::NOT_FOUND) =>
-            {
-                Ok(None)
-            }
-            Err(e) => Err(e),
-        }
-    }
     async fn chat_media(&self, caller: Caller<'_>, id: &str, args: &Media) -> Result<Value> {
         let ch = caller.channel.0;
         let kind = args.kind;
@@ -88,7 +67,7 @@ impl Bot {
         let source = if target.is_empty() {
             None
         } else {
-            let Some(source) = self.source_message(ch, target).await? else {
+            let Some(source) = self.discord.message(ch, target).await? else {
                 return Ok(json!(format!(
                     "couldn't find an image on message {target} (Discord 404)"
                 )));
@@ -109,7 +88,7 @@ impl Bot {
             data.edit = true;
         } else {
             let images = sqlx::query_scalar!(r#"select images as "images!: sqlx::types::Json<Vec<String>>" from (
-                 select seq,created,images from samebot.chat where channel=$1 order by created desc,seq desc limit 50
+                 select seq,created,images from samebot.chat where channel=$1 and origin='live' order by created desc,seq desc limit 50
                ) recent where images<>'[]'::jsonb order by created desc,seq desc limit 4"#,ch)
             .fetch_all(&self.db)
             .await?;
@@ -159,7 +138,7 @@ impl Bot {
         let ch = caller.channel.0;
         match tool {
             Tool::ReadImages { message_id } => {
-                let Some(message) = self.source_message(ch, &message_id.0).await? else {
+                let Some(message) = self.discord.message(ch, &message_id.0).await? else {
                     return Ok(json!("Discord message not found"));
                 };
                 let images = self.vision_inputs(&message).await;
@@ -178,9 +157,18 @@ impl Bot {
             Tool::StartFix(args) => self.start_fix(id, caller.channel, caller.user, args).await,
             Tool::CodingAccount {} => self.coding_button(ch).await,
             Tool::JobStatus {} => self.status(ch).await,
-            Tool::BackgroundTask { task } => {
-                self.enqueue(id, jobs::Task::Background(caller), task)
-                    .await?;
+            Tool::BackgroundTask {
+                task,
+                environment,
+                requested_model,
+            } => {
+                let model = requested_model.unwrap_or(self.model.background);
+                self.enqueue(
+                    id,
+                    jobs::Task::Background(caller, *environment, model),
+                    task,
+                )
+                .await?;
                 Ok(json!("queued"))
             }
             Tool::FileIssue { title, description } => self.issue(title, description).await,
@@ -204,6 +192,9 @@ impl Bot {
             Tool::Remember { name, text } => {
                 self.remember(ch, name, text, id).await?;
                 Ok(json!("saved"))
+            }
+            Tool::History(filters) => {
+                Ok(history::guarded(self.read_history(caller, filters)).await)
             }
             Tool::SearchHistory(args) => Ok(self
                 .discord_history(caller, history::Request::search(args))

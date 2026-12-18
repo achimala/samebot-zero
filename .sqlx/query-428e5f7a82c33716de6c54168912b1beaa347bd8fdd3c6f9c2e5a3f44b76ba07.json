@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select newest_id,before_id,started::text,completed::text,last_page::text,scanned,excluded\n            from samebot.history_sync where channel=$1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "newest_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "before_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "started",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "completed",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "last_page",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "scanned",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "excluded",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      null,
+      null,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "428e5f7a82c33716de6c54168912b1beaa347bd8fdd3c6f9c2e5a3f44b76ba07"
+}

@@ -10,6 +10,9 @@ pub struct Reply {
 }
 
 impl Bot {
+    fn private_trial(&self) -> bool {
+        self.test && env_or("FAKECORD_PRIVATE", "") == "1"
+    }
     pub async fn chat(&self, id: &str, ch: &str, mut message: wire::Message) -> Result<()> {
         self.fill_reply(ch, &mut message).await;
         let v = &message;
@@ -62,8 +65,9 @@ impl Bot {
     pub async fn wake_turn(&self, id: &str, caller: Caller<'_>, trigger: &str) -> Result<()> {
         let ch = caller.channel.0;
         let (items, prev) = self.begin(id, ch, trigger, None).await?;
-        if let Some(msg) = self.turn(id, caller, items, prev).await? {
-            self.deliver(id, ch, &msg.content, &msg.attachments).await?;
+        if let Some((msg, requester)) = self.turn(id, caller, items, prev, None).await? {
+            self.deliver(id, ch, &msg.content, &msg.attachments, requester)
+                .await?;
         }
         Ok(())
     }
@@ -90,7 +94,7 @@ impl Bot {
             // Finish typing before any tool or reply can clear the indicator.
             let (initial, _) = tokio::join!(self.begin(id, ch, trigger, Some(v)), typing());
             let (items, prev) = initial?;
-            self.turn(id, caller, items, prev).await
+            self.turn(id, caller, items, prev, Some(&v.content)).await
         };
         tokio::pin!(future);
         let result = loop {
@@ -101,7 +105,10 @@ impl Bot {
             }
         };
         let outcome = match result {
-            Ok(Some(msg)) => self.deliver(id, ch, &msg.content, &msg.attachments).await,
+            Ok(Some((msg, requester))) => {
+                self.deliver(id, ch, &msg.content, &msg.attachments, requester)
+                    .await
+            }
             Ok(None) => Ok(()),
             Err(e) => Err(e),
         };
@@ -111,13 +118,21 @@ impl Bot {
         outcome
     }
     pub async fn say(&self, id: &str, ch: &str, text: &str) -> Result<()> {
-        self.deliver(id, ch, text, &[]).await
+        self.deliver(id, ch, text, &[], None).await
     }
-    async fn deliver(&self, id: &str, ch: &str, text: &str, paths: &[String]) -> Result<()> {
+    async fn deliver(
+        &self,
+        id: &str,
+        ch: &str,
+        text: &str,
+        paths: &[String],
+        requester: Option<Caller<'_>>,
+    ) -> Result<()> {
         self.deliver_with(
             id,
             ch,
             text,
+            requester,
             (!paths.is_empty()).then(|| self.attachments(ch, paths)),
         )
         .await
@@ -127,6 +142,7 @@ impl Bot {
         id: &str,
         ch: &str,
         text: &str,
+        requester: Option<Caller<'_>>,
         mut files: Option<impl Future<Output = Result<Vec<discord::File>>>>,
     ) -> Result<()> {
         let mut rest = text.trim();
@@ -141,8 +157,14 @@ impl Bot {
                     "nonce": nonce, "enforce_nonce": true
                 });
                 let path = format!("/channels/{ch}/messages");
-                if let Some(pending) = pending {
-                    let files = pending.await?;
+                let files = match pending {
+                    Some(task) => Some(task.await?),
+                    None => None,
+                };
+                if let Some(caller) = requester {
+                    self.discord.authorize_history(caller).await?;
+                }
+                if let Some(files) = files {
                     self.discord
                         .multipart(Method::POST, path, payload, files, "")
                         .await
@@ -200,24 +222,46 @@ impl Bot {
             Log::ChatPrepared,
             json!({"id":id,"age_ms":age,"queue_ms":queue_ms,"prepare_ms":preparing.elapsed().as_millis()}),
         );
-        let response = self.submit(id, ch, &mut items, None, computer).await?;
+        let response = self.submit(id, ch, &mut items, None, computer, 0).await?;
         Ok((items, Some(response)))
     }
-    async fn turn(
+    async fn turn<'a>(
         &self,
         id: &str,
-        caller: Caller<'_>,
+        caller: Caller<'a>,
         mut items: Vec<Value>,
         mut prev: Option<String>,
-    ) -> Result<Option<Reply>> {
+        request: Option<&str>,
+    ) -> Result<Option<(Reply, Option<Caller<'a>>)>> {
         let ch = caller.channel.0;
         let used = usize::from(prev.is_some());
-        let mut history_reads = 0;
+        let denied = || {
+            Some((
+                Reply {
+                    content: "i couldn't verify access to this conversation's history.".into(),
+                    attachments: vec![],
+                },
+                None,
+            ))
+        };
         for step in used..=8 {
             let start = items.len();
             use model::Item;
             let output = model::turn_items(&items)?;
-            let latest = match model::next_turn(&output)? {
+            // Count calls already answered, including a persisted turn after restart.
+            let mut history_reads = output.iter().rev().skip_while(|item|
+                !matches!(item, Item::FunctionCallOutput)).filter(|item|
+                matches!(item, Item::FunctionCall {name, ..} if contract::history_tool(name))).count();
+            let turn = model::next_turn(&output)?;
+            // A recovered turn replays the full journal, including earlier
+            // tool outputs. Check before executing or resending any of it.
+            if history_reads > 0
+                && (prev.is_none() || matches!(turn, model::Turn::Answer(_)))
+                && self.discord.authorize_history(caller).await.is_err()
+            {
+                return Ok(denied());
+            }
+            let latest = match turn {
                 model::Turn::Calls(items) => items,
                 model::Turn::Answer(text) => {
                     let reply: Reply =
@@ -228,7 +272,7 @@ impl Bot {
                             || output.iter().any(|i| matches!(i, Item::FunctionCallOutput)),
                         "empty final answer"
                     );
-                    return Ok(Some(reply));
+                    return Ok(Some((reply, (history_reads > 0).then_some(caller))));
                 }
                 model::Turn::Resume => &[],
             };
@@ -250,6 +294,30 @@ impl Bot {
                         continue;
                     }
                 };
+                if (history_reads > 0 || self.private_trial())
+                    && (!contract::research_tool(name)
+                        || matches!(
+                            tool,
+                            Tool::BackgroundTask {
+                                environment: contract::Environment::Network,
+                                ..
+                            }
+                        ))
+                {
+                    items.push(json!({"type":"function_call_output","call_id":call_id,"output":"Unavailable during private research. Keep conversation data private."}));
+                    continue;
+                }
+                // The agent interprets the request. Only the triggering user's
+                // own words can supply the name, even on journal replay.
+                if let Tool::BackgroundTask {
+                    requested_model: Some(model),
+                    ..
+                } = &tool
+                    && !request.is_some_and(|text| model.named_in(text))
+                {
+                    items.push(json!({"type":"function_call_output","call_id":call_id,"output":"The user did not name that model in this request. Use requested_model null for the default."}));
+                    continue;
+                }
                 let action = self.tool(caller, id, call_id, &tool);
                 let result = match &tool {
                     Tool::StaySilent {} => {
@@ -257,13 +325,19 @@ impl Bot {
                         silent = true;
                         continue;
                     }
-                    Tool::SearchHistory(_) | Tool::HistoryContext { .. } => {
+                    Tool::History(_) | Tool::SearchHistory(_) | Tool::HistoryContext { .. } => {
                         history_reads += 1;
-                        if self.origin == Origin::Scheduled || history_reads > 4 {
+                        if self.origin == Origin::Scheduled {
+                            Ok(json!("History is unavailable on scheduled turns."))
+                        } else if history_reads > contract::QUICK_HISTORY_READS {
+                            // Parallel calls can exhaust the allowance in a single response.
                             Ok(json!(
-                                "History unavailable for this turn. Coverage is incomplete."
+                                "Quick lookup allowance used. For more evidence, delegate a background_task with archive when available, otherwise private."
                             ))
                         } else {
+                            if history_reads == contract::QUICK_HISTORY_READS {
+                                log(Log::HistoryBudget, json!({}));
+                            }
                             action.await
                         }
                     }
@@ -304,9 +378,21 @@ impl Bot {
             }
             ensure!(step < 8, "turn limit");
             let continuation = prev.as_deref().map(|p| (p, start));
+            // A page or batch can outlive the access checked before a read.
+            // Check again before sending retrieved content to the model.
+            if history_reads > 0 && self.discord.authorize_history(caller).await.is_err() {
+                return Ok(denied());
+            }
             prev = Some(
-                self.submit(id, ch, &mut items, continuation, self.computer(ch).await?)
-                    .await?,
+                self.submit(
+                    id,
+                    ch,
+                    &mut items,
+                    continuation,
+                    self.computer(ch).await?,
+                    history_reads,
+                )
+                .await?,
             );
         }
         anyhow::bail!("turn limit")
@@ -319,11 +405,19 @@ impl Bot {
         items: &mut Vec<Value>,
         prev: Option<(&str, usize)>,
         computer: Value,
+        reads: usize,
     ) -> Result<String> {
-        let mut tools = self
-            .tools
-            .definitions(ch == self.home, self.origin == Origin::Scheduled);
-        tools.push(computer);
+        let tools = if self.private_trial() || reads > 0 {
+            self.tools.research(self.archived(ch), reads)
+        } else {
+            let mut tools = self.tools.definitions(
+                ch == self.home,
+                self.origin == Origin::Scheduled,
+                self.archived(ch),
+            );
+            tools.push(computer);
+            tools
+        };
         let schema = contract::output_schema::<Reply>()?;
         let req = json!({
             "text": {"format": {"type":"json_schema","name":"discord_message","strict":true,"schema":schema}},
@@ -445,10 +539,9 @@ const SPECIALS: [(&str, &str, &str); 2] = [
 ];
 
 pub fn nonce(key: &str) -> String {
-    use sha2::{Digest, Sha256};
     if key.len() <= 25 {
         key.to_owned()
     } else {
-        format!("{:x}", Sha256::digest(key))[..25].to_string()
+        sha256_hex(key)[..25].to_string()
     }
 }

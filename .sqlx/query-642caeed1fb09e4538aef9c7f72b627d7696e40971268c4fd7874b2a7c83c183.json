@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select replay from samebot.usage where id=$1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "replay",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "642caeed1fb09e4538aef9c7f72b627d7696e40971268c4fd7874b2a7c83c183"
+}

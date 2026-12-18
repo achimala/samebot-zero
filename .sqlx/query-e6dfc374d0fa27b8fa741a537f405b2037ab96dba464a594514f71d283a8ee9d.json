@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.history_sync as h(channel,newest_id,before_id,last_page,completed,scanned,excluded)\n          values($1,$2,$3,now(),case when $4 then now() end,$5,$6)\n          on conflict(channel) do update set\n            newest_id=case when h.before_id is null then excluded.newest_id else h.newest_id end,\n            started=case when h.before_id is null then now() else h.started end,\n            scanned=case when h.before_id is null then 0 else h.scanned end+excluded.scanned,\n            excluded=case when h.before_id is null then 0 else h.excluded end+excluded.excluded,\n            before_id=excluded.before_id,completed=excluded.completed,last_page=now()\n          where h.before_id is not distinct from $7 returning scanned,excluded",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scanned",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "excluded",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e6dfc374d0fa27b8fa741a537f405b2037ab96dba464a594514f71d283a8ee9d"
+}

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { databaseClient } from "./database";
+import { databaseClient, usageQuery } from "./database";
 import pino from "pino";
 import { RENDER_SERVICE_ID, type ReadLogsInput, RenderLogs } from "./render-logs";
 
@@ -25,10 +25,14 @@ const RENDER_API = "https://api.render.com/v1";
 /** Settings worth knowing about. Only whether they're set is shown, never values. */
 const SETTINGS = [
   "OPENAI_API_KEY",
+  "CHAT_MODEL",
+  "BACKGROUND_MODEL",
+  "READER_MODEL",
   "GOOGLE_API_KEY",
   "OPENROUTER_API_KEY",
   "SUPABASE_DB_CONNECTION_URI",
   "DISCORD_TOKEN",
+  "HISTORY_CHANNELS",
   "GITHUB_TOKEN",
   "RENDER_API_KEY",
   "SELF_FIX_BUDGET_CENTS",
@@ -64,6 +68,7 @@ switch (command) {
     await waitForDeploy(arg);
     break;
   case "sessions":
+  case "history":
   case "session":
   case "memory":
   case "usage":
@@ -144,24 +149,34 @@ async function inspect(kind: string, channel?: string) {
   const queries: Record<string, string> = {
     sessions: "select channel,count(*),max(created) as last from samebot.chat group by channel order by last desc",
     session: "select created,author,body from samebot.chat where channel=$1 order by seq desc",
+    history: `select channel,started,last_page,completed,scanned,excluded,newest_id,before_id
+      from samebot.history_sync where $1::text is null or channel=$1 order by last_page desc`,
     memory:
       "select channel,name,body,source from samebot.notes where $1::text is null or channel=$1 order by updated desc",
     usage:
       "select channel,model,count(*),sum(usd) as estimated_usd, sum((tokens->>'input_tokens')::bigint) as input,sum((tokens->'input_tokens_details'->>'cached_tokens')::bigint) as cached from samebot.usage where created>=date_trunc('month',now()) group by channel,model order by estimated_usd desc",
-    jobs: "select channel,thread,status,pr,updated from samebot.jobs order by updated desc",
+    jobs: "select channel,thread,status,pr,to_jsonb(j)->>'background_model' as background_model,updated from samebot.jobs j order by updated desc",
   };
-  const sql = queries[kind]!;
-  const args: (string | number | null)[] = sql.includes("$1") ? [channel ?? null] : [];
-  args.push(limit ?? 40);
   const client = databaseClient();
   await client.connect();
   try {
     await client.query("begin read only");
-    const { rows } = await client.query("select to_regclass('samebot.chat') as chat");
+    const { rows } = await client.query("select to_regclass('samebot.chat') as chat, to_regclass('samebot.history_sync') as archive");
     if (!rows[0].chat) {
       console.log("The Rust worker has not initialized its tables yet.");
       return;
     }
+    if (rows[0].archive) {
+      queries.usage = usageQuery("month");
+      queries.sessions = "select channel,count(*),max(created) as last from samebot.chat where origin='live' group by channel order by last desc";
+      queries.session = "select created,author,body from samebot.chat where channel=$1 and origin='live' order by seq desc";
+    } else if (kind === "history") {
+      console.log("The worker has not installed history synchronization yet.");
+      return;
+    }
+    const sql = queries[kind]!;
+    const args: (string | number | null)[] = sql.includes("$1") ? [channel ?? null] : [];
+    args.push(limit ?? 40);
     const result = await client.query(sql + " limit $" + args.length, args);
     console.table(result.rows);
   } finally {

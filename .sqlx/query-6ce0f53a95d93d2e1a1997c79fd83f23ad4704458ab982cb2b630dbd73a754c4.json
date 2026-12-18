@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select exists (select from samebot.jobs where id=$1 and status='starting' and session=$2 and environment in ('private','archive')) as \"unsent!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "unsent!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6ce0f53a95d93d2e1a1997c79fd83f23ad4704458ab982cb2b630dbd73a754c4"
+}

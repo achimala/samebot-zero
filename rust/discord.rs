@@ -59,6 +59,42 @@ impl Discord {
             .header("Authorization", format!("Bot {}", self.token))
     }
 
+    pub async fn message(&self, channel: &str, id: &str) -> Result<Option<wire::Message>> {
+        ensure!(tools::snowflake(id), "invalid message id");
+        let request = self.request(Method::GET, &format!("/channels/{channel}/messages/{id}"));
+        let response = Self::send(request, false).await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            #[derive(Deserialize)]
+            struct Missing {
+                code: u32,
+            }
+            ensure!(
+                response
+                    .json::<Missing>()
+                    .await
+                    .map_err(reqwest::Error::without_url)?
+                    .code
+                    == 10008,
+                "channel unavailable"
+            );
+            return Ok(None);
+        }
+        let raw = response
+            .error_for_status()
+            .map_err(reqwest::Error::without_url)?
+            .json::<Value>()
+            .await
+            .map_err(reqwest::Error::without_url)?;
+        if raw.to_string().contains("sk-ant-") {
+            return Ok(None);
+        }
+        let m = wire::Message::deserialize(raw)?;
+        ensure!(
+            m.id == id && m.channel_id == channel,
+            "wrong Discord message"
+        );
+        Ok(Some(m))
+    }
     pub async fn search_messages(
         &self,
         guild: &str,
@@ -83,6 +119,9 @@ impl Discord {
             let indexing = search && status.as_u16() == 202;
             if (status.as_u16() == 429 || indexing) && retries > 0 {
                 retries -= 1;
+                if search {
+                    log(Log::HistoryRetry, json!({"status":status.as_u16()}));
+                }
                 #[derive(Deserialize)]
                 struct Retry {
                     retry_after: f64,
@@ -338,16 +377,19 @@ pub fn truncate(text: &str, mut remaining: usize) -> &str {
     text
 }
 
-// Keep paragraphs intact when the last newline is close to Discord's limit.
+// Prefer a nearby line break, then a word boundary so a citation or
+// number does not get cut in two. Fall back to UTF-16 for long runs.
 pub fn chunk_message(text: &str) -> &str {
     let chunk = truncate(text, 2000);
-    if chunk.len() < text.len()
-        && let Some((head, _)) = chunk.rsplit_once('\n')
-        && head.encode_utf16().count() >= 1800
-    {
-        return head;
+    if chunk.len() == text.len() {
+        return text;
     }
+    let close = |(head, _): &(&str, &str)| head.encode_utf16().count() >= 1800;
     chunk
+        .rsplit_once('\n')
+        .filter(close)
+        .or_else(|| chunk.rsplit_once(char::is_whitespace).filter(close))
+        .map_or(chunk, |(head, _)| head)
 }
 
 #[cfg(test)]
@@ -359,6 +401,12 @@ mod tests {
         assert_eq!(chunk_message(&format!("{line}\n{}", "a".repeat(200))), line);
         let whole = format!("{line}\n{}", "a".repeat(199));
         assert_eq!(chunk_message(&whole), whole);
+        let source = "[Source](https://discord.com/channels/123456789012345678/987654321098765432/123456789012345678)";
+        let report = format!(
+            "Earlier events\n{}{source}",
+            "several years later, ".repeat(91)
+        );
+        assert_eq!(report[chunk_message(&report).len()..].trim_start(), source);
         assert_eq!(
             chunk_message(&format!("x\n{}", "🌲".repeat(1000)))
                 .encode_utf16()

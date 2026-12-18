@@ -302,7 +302,7 @@ impl Bot {
             .or_else(|| key.strip_prefix("img-edit-modal-"))
             .or_else(|| key.strip_prefix("scrapbook-edit-modal-"))
         {
-            let Some(original) = self.source_message(ch, id).await? else {
+            let Some(original) = self.discord.message(ch, id).await? else {
                 return Ok(Some("Couldn't find the original image to edit.".into()));
             };
             let Some(file) = discord::image_attachment(&original)

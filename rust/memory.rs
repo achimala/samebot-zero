@@ -23,7 +23,7 @@ impl Bot {
         optional(Log::EmbeddingFailed, self.embedding(text).await)
     }
     async fn embedding(&self, text: &str) -> Result<String> {
-        if self.test {
+        if self.simulate_hosted() {
             return Ok(format!("[1{}]", ",0".repeat(511)));
         }
         #[derive(Deserialize)]
@@ -77,7 +77,7 @@ impl Bot {
             return Ok(body);
         }
         let mut matches:Vec<String>=sqlx::query_scalar!(r#"select author||': '||left(body,500) as "value!" from samebot.chat
-           where channel=$1 and to_tsvector('simple',body) @@ websearch_to_tsquery('simple',$2) order by created desc,seq desc limit 6"#,ch,q).fetch_all(&self.db).await?;
+           where channel=$1 and origin='live' and to_tsvector('simple',body) @@ websearch_to_tsquery('simple',$2) order by created desc,seq desc limit 6"#,ch,q).fetch_all(&self.db).await?;
         let vector = self.vector(q).await;
         let notes:Vec<String>=sqlx::query_scalar!(r#"select name||': '||left(body,2500) as "value!" from samebot.notes
             where channel=$1 and (strpos(lower(name||' '||body),lower($2))>0 or embedding is not null and $3::text is not null)
@@ -157,7 +157,7 @@ impl Bot {
     async fn recent(&self, ch: &str) -> Result<Vec<input::HistoryRow>> {
         // Recall includes the trigger. History excludes it, so read one extra row.
         Ok(sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,reply,images as "images!: _",extract(epoch from now()-created)::float8 as "seconds!", (created at time zone 'America/Los_Angeles')::date::text as "day!"
-             from samebot.chat where channel=$1 order by created desc,seq desc limit 51"#,ch)
+             from samebot.chat where channel=$1 and origin='live' order by created desc,seq desc limit 51"#,ch)
         .fetch_all(&self.db)
         .await?)
     }
@@ -241,7 +241,7 @@ impl Bot {
     pub async fn consolidate(&self) -> Result<()> {
         let active: Vec<(String,i64, String, i64)> = sqlx::query!(r#"select c.channel,coalesce(s.through,0) as "cursor!",coalesce(s.body,'') as "body!",max(c.seq) as "last!"
             from samebot.chat c left join samebot.summaries s using(channel)
-            where c.seq>coalesce(s.through,0) and not exists (select from samebot.jobs where thread=c.channel and thread<>samebot.jobs.channel)
+            where c.origin='live' and c.seq>coalesce(s.through,0) and not exists (select from samebot.jobs where thread=c.channel and thread<>samebot.jobs.channel)
             group by 1,2,3"#).map(|r|(r.channel,r.cursor,r.body,r.last)).fetch_all(&self.db).await?;
         for (ch, mut cursor, mut summary, limit) in active {
             while cursor < limit {
@@ -273,7 +273,7 @@ impl Bot {
     ) -> Result<(i64, String)> {
         let rows=sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,images as "images!: _",reply,extract(epoch from now()-created)::float8 as "seconds!",
             (created at time zone 'America/Los_Angeles')::date::text as "day!" from samebot.chat
-            where channel=$1 and seq>$2 and seq<=$3 order by seq limit 1500"#,ch,cursor,limit).fetch_all(&self.db).await?;
+            where channel=$1 and origin='live' and seq>$2 and seq<=$3 order by seq limit 1500"#,ch,cursor,limit).fetch_all(&self.db).await?;
         let mut through = cursor;
         let mut transcript = String::new();
         let mut day = "";

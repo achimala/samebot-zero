@@ -2037,6 +2037,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "fastrand",
+ "flate2",
  "futures-util",
  "image",
  "percent-encoding",

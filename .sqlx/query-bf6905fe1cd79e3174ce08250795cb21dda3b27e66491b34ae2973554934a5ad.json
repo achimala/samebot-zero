@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.chat as c\n            (id,channel,author,author_id,body,original,created,edited,images,reply_id,reply,origin)\n            select m->>'id',$1,m->>'author',m->>'author_id',m->>'body',m->>'original',\n              coalesce((m->>'created')::timestamptz,now()),(m->>'edited')::timestamptz,m->'images',m->>'reply_id',\n              case when $3 and not exists(select from samebot.chat where id=m->>'reply_id' and (origin='deleted' or edited is not null))\n                then m->>'reply' else '' end,\n              case when $3 then 'live' else 'history' end\n            from jsonb_array_elements($2) with ordinality as page(m,position) order by position\n            on conflict(id) do update set\n              seq=case when $3 and c.origin='history' then excluded.seq else c.seq end,\n              (author,author_id,body,original,created,edited,images,reply_id,reply)=(\n                select m.author,m.author_id,m.body,m.original,m.created,m.edited,m.images,m.reply_id,\n                       case when $3 then m.reply else c.reply end\n                from (select (case when c.edited>coalesce(excluded.edited,'-infinity') then c else excluded end).*) m),\n              origin=case when $3 then 'live' else c.origin end\n            where c.channel=excluded.channel and c.origin<>'deleted'\n              and (($3 and c.origin='history') or (\n                (c.edited is null or excluded.edited>=c.edited)\n                and ($3 or c.author_id is null or excluded.edited>coalesce(c.edited,'-infinity'))\n                and (c.author,c.author_id,c.body,c.original,c.edited,c.images,c.reply_id,c.reply)\n                 is distinct from (excluded.author,excluded.author_id,excluded.body,excluded.original,excluded.edited,excluded.images,excluded.reply_id,excluded.reply)))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bf6905fe1cd79e3174ce08250795cb21dda3b27e66491b34ae2973554934a5ad"
+}

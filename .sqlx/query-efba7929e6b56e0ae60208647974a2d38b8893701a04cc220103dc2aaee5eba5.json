@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select id,author,body,stamp as \"stamp!\" from (select seq,id,author,body,(extract(epoch from created)*1000)::bigint as stamp\n            from samebot.chat where channel=$1 and seq <= (select seq from samebot.chat where id=$2)\n            order by created desc,seq desc limit 50) recent where author<>'samebot' order by stamp,seq",
+  "query": "select id,author,body,round(extract(epoch from now()-created))::bigint as \"age!\"\n             from samebot.chat where channel=$1 and origin='live' and (not $2 or created>=now()-interval '24 hours')\n             order by created desc,seq desc limit 50",
   "describe": {
     "columns": [
       {
@@ -20,14 +20,14 @@
       },
       {
         "ordinal": 3,
-        "name": "stamp!",
+        "name": "age!",
         "type_info": "Int8"
       }
     ],
     "parameters": {
       "Left": [
         "Text",
-        "Text"
+        "Bool"
       ]
     },
     "nullable": [
@@ -37,5 +37,5 @@
       null
     ]
   },
-  "hash": "e6506a54d899ebfceb9afe1b26e0e5b3a433f30b88bdc754c6de84d349c36fe5"
+  "hash": "efba7929e6b56e0ae60208647974a2d38b8893701a04cc220103dc2aaee5eba5"
 }

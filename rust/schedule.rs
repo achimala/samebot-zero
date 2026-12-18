@@ -60,18 +60,74 @@ impl Bot {
     }
 
     pub async fn schedule(self) {
+        // Pace Discord reads separately from the minute tick. A slow page
+        // or a retry-after sleep cannot block a due user reminder.
+        let period = Duration::from_millis(if self.test { 250 } else { 60000 });
+        let mut timer = tokio::time::interval(period);
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut initialized = false;
+        let mut day = None;
+        let mut pending = std::collections::VecDeque::new();
+        let mut retry = Vec::new();
+        let mut walk = tokio::task::JoinSet::new();
+        let mut restart = false;
         loop {
-            if !initialized {
-                match self.daily_schedules().await {
-                    Ok(()) => initialized = true,
-                    Err(e) => log(Log::ScheduleFailed, json!({"error":e.to_string()})),
+            tokio::select! {
+                _ = self.reconnected.notified() => restart = true,
+                _ = timer.tick() => {
+                    let today=self.clock().with_timezone(&Los_Angeles).date_naive();
+                    if day!=Some(today) && pending.is_empty() && walk.is_empty() {
+                        restart = true;
+                    }
+                    pending.extend(retry.drain(..));
+                    if !self.test || self.fake_now.is_some() {
+                        if !initialized {
+                            match self.daily_schedules().await {
+                                Ok(()) => initialized = true,
+                                Err(e) => log(Log::ScheduleFailed, json!({"error":reason(&e)})),
+                            }
+                        }
+                        if let Err(e) = self.due_schedules().await {
+                            log(Log::ScheduleFailed, json!({"error":reason(&e)}));
+                        }
+                    }
                 }
+                Some(result)=walk.join_next() => match result {
+                    Ok((ch, _, Ok(Some(next)))) => pending.push_back((ch,next)),
+                    Ok((_, _, Ok(None))) => (),
+                    Ok((ch, stage, Err(e))) => {
+                        log(Log::ArchiveFailed,json!({"error":reason(&e)}));
+                        retry.push((ch,stage));
+                    }
+                    Err(_) => log(Log::ArchiveFailed,json!({"error":"worker stopped"})),
+                },
             }
-            if let Err(e) = self.due_schedules().await {
-                log(Log::ScheduleFailed, json!({"error":e.to_string()}));
+            // Finish the current transaction before rereading its checkpoint.
+            // Coalesce repeated reconnects without starting a second scanner.
+            if restart && walk.is_empty() {
+                day = Some(self.clock().with_timezone(&Los_Angeles).date_naive());
+                pending.clear();
+                retry.clear();
+                pending.extend(
+                    self.archive
+                        .iter()
+                        .cloned()
+                        .map(|ch| (ch, archive::Walk::Start)),
+                );
+                restart = false;
             }
-            tokio::time::sleep(Duration::from_millis(if self.test { 250 } else { 60000 })).await;
+            if walk.is_empty()
+                && let Some((channel, stage)) = pending.pop_front()
+            {
+                let bot = self.clone();
+                walk.spawn(async move {
+                    if !bot.test {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    let result = bot.archive_page(&channel, &stage).await;
+                    (channel, stage, result)
+                });
+            }
         }
     }
     pub async fn scheduled(&self, id: &str, ch: &str, task: Task) -> Result<()> {

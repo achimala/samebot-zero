@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.usage(id,channel,model,tokens,usd,research_job)\n            values($1,$2,'hosted reservation','{}',$3,$4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Float8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0b09e652183e42f7f0883572335de158a5e5585849f6474c011e83dc7f13c0c1"
+}

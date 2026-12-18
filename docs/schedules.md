@@ -13,7 +13,9 @@ Each schedule saves a task, its timing, the conversation and who initiated it. T
 
 ## When Samebot wakes
 
-The minute tick queues a turn in the original conversation. Samebot gets its normal history, notes, computer and tools. It can search, generate media, deliver files, set another schedule or call `stay_silent` to finish without a reply. A reminder uses this same turn. After downtime, only the latest missed occurrence runs. Earlier slots still count toward the repeat count.
+The minute tick queues a turn in the original conversation. Samebot gets recent context, notes, its computer and public search. It can generate media, deliver files, set another schedule or call `stay_silent` to finish without a reply. A wake cannot delegate a private job or invoke Discord history tools. A reminder uses this same turn. After downtime, only the latest missed occurrence runs. Earlier slots still count toward the repeat count.
+
+The same scheduler runs [history synchronization](history-rollout.md) for explicitly configured conversations. One Discord page at a time runs alongside the timers. A slow read or rate-limit wait leaves reminders free to run. The worker starts or resumes a walk at startup, after an unresumable connection and on the next Pacific day. It does no model work for a page or an idle check.
 
 Samebot can leave itself a task during chat or nightly memory review. Its own wakes wait from 10 pm to 8 am Pacific. User requests keep their scheduled times. A turn or background job already underway can finish after quiet hours start.
 

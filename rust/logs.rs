@@ -25,6 +25,14 @@ macro_rules! messages {
 messages! {
     AccountSetupFailed = 40, "account setup failed";
     AnnounceDeployFailed = 40, "could not announce deployment";
+    ArchiveAttached = 30, "history snapshot attached";
+    PrivateCleanupFailed = 40, "private session cleanup failed";
+    ArchiveFailed = 40, "history scan failed";
+    ArchiveComplete = 30, "history scan complete";
+    InferenceStarted = 30, "research inference dispatched";
+    InferenceFinished = 30, "research inference settled";
+    InferenceReplayed = 30, "research inference recovered";
+    InferenceUnknown = 40, "unconfirmed research inference";
     BackfillFailed = 40, "backfill failed";
     BuildSuccessful = 30, "==> Build successful";
     ChannelLookupFailed = 40, "channel lookup failed";
@@ -43,6 +51,11 @@ messages! {
     FailedToSendMessage = 40, "Failed to send message";
     FollowUpDecision = 30, "follow-up decision";
     GatewayError = 40, "gateway error";
+    HistoryFailed = 40, "history read failed";
+    HistoryPage = 30, "history page read";
+    HistoryRetry = 30, "Discord search retry";
+    HistoryBudget = 30, "quick history allowance used";
+    HistoryLimited = 40, "history coverage limited";
     ImageHistoryFailed = 40, "image history failed";
     InteractionReplyFailed = 40, "interaction reply failed";
     JobFailed = 50, "job failed";
@@ -191,6 +204,8 @@ fn diagnostic(row: &Row) -> Option<Diagnostic<'_>> {
         "" => None,
         "Missing Access"
         | "Discord rate limited"
+        | "Discord indexing"
+        | "invalid history filters"
         | "monthly model limit reached"
         | "monthly automation limit reached"
         | "invalid tool arguments"

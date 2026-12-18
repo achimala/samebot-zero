@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select usd from samebot.usage where id=$1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "usd",
+        "type_info": "Float8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a6fe222b2c394da669a89990450fb2a617dbc3469bcf746fed05b599cb2798ba"
+}

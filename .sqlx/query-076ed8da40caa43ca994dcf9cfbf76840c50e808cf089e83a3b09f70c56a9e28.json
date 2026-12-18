@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select origin from samebot.chat where channel=$1 and id=$2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "origin",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "076ed8da40caa43ca994dcf9cfbf76840c50e808cf089e83a3b09f70c56a9e28"
+}

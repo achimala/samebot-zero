@@ -29,14 +29,21 @@ pub enum Tool {
     /// Read the visible messages around a hit in this channel by message ID. Cite message links.
     #[cfg_attr(test, ts(skip))]
     HistoryContext { message_id: MessageId },
+    /// Query the synchronized text archive of this channel, newest first. Returns full messages, coverage and next_before. Use UTC dates (end exclusive), an author ID, optional full-text query and exclusive message ID bounds. Use null for unused filters. For bulk analysis delegate a background task with environment archive.
+    History(History),
     /// Search locally indexed channel history and notes. A file path reads the named note.
     SearchMemory { query: String },
     /// Publish a public GitHub issue on explicit request. Omit private and identifying details.
     FileIssue { title: String, description: String },
     /// Implement an explicitly requested change. In a review thread this revises the current PR.
     StartFix(Fix),
-    /// Delegate a long-running task asynchronously. Include the goal and necessary context. The worker can use the network, run code and read this conversation with the requester's permissions. It reports back to you and cannot post or delegate.
-    BackgroundTask { task: String },
+    /// Delegate one complete job per incoming message. Include all parts of the question and the desired deliverable.
+    BackgroundTask {
+        task: String,
+        environment: Environment,
+        /// Use null unless the author explicitly asks for a named background model in this message.
+        requested_model: Option<LanguageModel>,
+    },
     /// Post a private account management button. Never request credentials in chat.
     CodingAccount {},
     /// Inspect jobs in this conversation.
@@ -53,6 +60,38 @@ pub enum Tool {
     },
     /// Finish this wake without sending a Discord reply.
     StaySilent {},
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema, sqlx::Type)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum Environment {
+    Private,
+    Archive,
+    Network,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema, sqlx::Type)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum LanguageModel {
+    Astra,
+    Sol,
+    Terra,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct History {
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub query: Option<String>,
+    pub author_id: Option<String>,
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -267,7 +306,12 @@ fn strict(schema: &mut Value) -> Result<()> {
             strict(choice)?;
         }
     }
-    if obj.get("type") == Some(&json!("object")) {
+    // Schemars also emits nullable objects as type ["object", "null"].
+    // Strict outputs require closed properties in either representation.
+    if obj.get("type").is_some_and(|kind| match kind {
+        Value::Array(kinds) => kinds.iter().any(|k| k == "object"),
+        _ => kind == "object",
+    }) {
         let props = obj
             .entry("properties")
             .or_insert_with(|| json!({}))
@@ -294,6 +338,8 @@ pub fn output_schema<T: JsonSchema>() -> Result<Value> {
     Ok(schema)
 }
 pub fn background_tool(name: &str) -> bool {
+    // The delegated archive is the frozen file. The chat reader would
+    // also see the question, its acknowledgement and later messages.
     matches!(
         name,
         "search_history"
@@ -306,8 +352,61 @@ pub fn background_tool(name: &str) -> bool {
     )
 }
 
+pub fn history_tool(name: &str) -> bool {
+    matches!(name, "history" | "search_history" | "history_context")
+}
+
+pub const QUICK_HISTORY_READS: usize = 4;
+
+// Once a lookup enters a chat turn, keep retrieved text out of public
+// delegates, persistent computer files, side effects and web requests.
+pub fn research_tool(name: &str) -> bool {
+    history_tool(name) || matches!(name, "search_memory" | "background_task" | "job_status")
+}
+
 pub struct Tools(Vec<(String, Value)>);
 impl Tools {
+    // A wake has no delegated caller. A turn that saw private history cannot
+    // use a public session. Offer only the environment the worker will accept.
+    fn chat_tool(name: &str, definition: &Value, choices: &[Environment]) -> Value {
+        let mut tool = definition.clone();
+        if name == "background_task" {
+            tool["parameters"]["properties"]["environment"]["enum"] = json!(choices);
+            let mut description = definition["description"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            for choice in choices {
+                description.push_str(match choice {
+                    Environment::Archive =>
+                        " Choose archive for research over this conversation. It attaches the full synchronized history to a private job.",
+                    Environment::Private =>
+                        " Choose private for other analysis, files and individual Discord lookups. Private jobs have code, independent model calls and no internet.",
+                    Environment::Network =>
+                        " Choose network for public web tasks without Discord data or tools.",
+                });
+            }
+            tool["description"] = json!(description);
+        }
+        tool
+    }
+    pub fn research(&self, archive: bool, reads: usize) -> Vec<Value> {
+        use Environment::*;
+        let choices: &[_] = if archive {
+            &[Archive, Private]
+        } else {
+            &[Private]
+        };
+        self.0
+            .iter()
+            .filter(|(name, _)| {
+                research_tool(name)
+                    && (archive || name != "history")
+                    && (reads < QUICK_HISTORY_READS || !history_tool(name))
+            })
+            .map(|(name, definition)| Self::chat_tool(name, definition, choices))
+            .collect()
+    }
     pub fn new() -> Result<Self> {
         // Schemars emits one branch per tagged variant. Validate its structure once
         // so a generator change can't silently advertise null names or arguments.
@@ -347,43 +446,53 @@ impl Tools {
                 .collect::<Result<_>>()?,
         ))
     }
-    pub fn background(&self, scoped: bool) -> Vec<Value> {
-        let mut tools = vec![json!({"type":"web_search"})];
-        if scoped {
-            for (name, definition) in &self.0 {
-                if !background_tool(name) {
-                    continue;
-                }
-                let mut function = definition.clone();
-                // Hosted function definitions take the schema without Responses' strict flag.
-                if let Some(fields) = function.as_object_mut() {
-                    fields.remove("strict");
-                }
-                if name == "schedule" {
-                    function["description"] =
-                        json!("List schedules or check usage for this conversation.");
-                    function["parameters"]["properties"]["request"] = json!({
-                        "type":"object","properties":{"action":{"type":"string","enum":["list","usage"]}},
-                        "required":["action"],"additionalProperties":false
-                    });
-                }
-                tools.push(function);
+    pub fn background(&self, private: bool) -> Vec<Value> {
+        if !private {
+            return vec![json!({"type":"web_search"})];
+        }
+        let mut tools = Vec::new();
+        for (name, definition) in &self.0 {
+            if !background_tool(name) {
+                continue;
             }
+            let mut function = definition.clone();
+            // Hosted function definitions take the schema without Responses' strict flag.
+            if let Some(fields) = function.as_object_mut() {
+                fields.remove("strict");
+            }
+            if name == "schedule" {
+                function["description"] =
+                    json!("List schedules or check usage for this conversation.");
+                function["parameters"]["properties"]["request"] = json!({
+                    "type":"object","properties":{"action":{"type":"string","enum":["list","usage"]}},
+                    "required":["action"],"additionalProperties":false
+                });
+            }
+            tools.push(function);
         }
         tools
     }
-    pub fn definitions(&self, home: bool, scheduled: bool) -> Vec<Value> {
+    pub fn definitions(&self, home: bool, scheduled: bool, archive: bool) -> Vec<Value> {
+        use Environment::*;
+        let choices: &[_] = if scheduled {
+            &[Network]
+        } else if archive {
+            &[Archive, Private, Network]
+        } else {
+            &[Private, Network]
+        };
         std::iter::once(json!({"type":"web_search"}))
             .chain(
                 self.0
                     .iter()
                     .filter(|(name, _)| {
                         (home || name != "scrapbook")
+                            && (name != "history" || (archive && !scheduled))
                             && (scheduled || name != "stay_silent")
                             && !(scheduled
                                 && matches!(name.as_str(), "search_history" | "history_context"))
                     })
-                    .map(|(_, tool)| tool.clone()),
+                    .map(|(name, tool)| Self::chat_tool(name, tool, choices)),
             )
             .collect()
     }
@@ -396,6 +505,9 @@ fn fakecord_contract() {
         "// Generated from rust/contract.rs. Run UPDATE_TOOLS=1 cargo test fakecord_contract.\n",
     );
     for decl in [
+        History::decl(),
+        Environment::decl(),
+        LanguageModel::decl(),
         MessageId::decl(),
         Aspect::decl(),
         MediaKind::decl(),
@@ -434,8 +546,8 @@ impl Tool {
 #[test]
 fn strict_tool_schemas() {
     let catalog = Tools::new().unwrap();
-    let tools = catalog.definitions(true, true);
-    let chat = catalog.definitions(false, false);
+    let tools = catalog.definitions(true, true, true);
+    let chat = catalog.definitions(false, false, true);
     for t in tools[1..].iter().chain(&chat[1..]) {
         assert!(t["name"].is_string() && t["description"].is_string(), "{t}");
         let p = &t["parameters"];

@@ -1,4 +1,5 @@
 mod accounts;
+mod archive;
 mod automation;
 mod chat;
 mod claude;
@@ -30,8 +31,7 @@ use sqlx::PgPool;
 use std::{env, time::Duration};
 use twilight_gateway::{ConfigBuilder, Intents, Message, Shard, ShardId};
 
-// Keep the group owner's numeric ID out of this public repository.
-fn owner_digest(id: &str) -> String {
+fn sha256_hex(id: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(id.as_bytes()))
 }
@@ -53,6 +53,9 @@ fn clip(t: &str, limit: usize) -> String {
 enum EventKind {
     Ready,
     MessageCreate,
+    MessageUpdate,
+    MessageDelete,
+    MessageDeleteBulk,
     MessageReactionAdd,
     InteractionCreate,
     CodingLinked,
@@ -79,6 +82,7 @@ struct Bot {
     db: PgPool,
     channels: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, input::Channel>>>,
     queued: std::sync::Arc<tokio::sync::Notify>,
+    reconnected: std::sync::Arc<tokio::sync::Notify>,
     model: model::Model,
     subjects: media::Subjects,
     scrapbook_state: std::sync::Arc<std::sync::Mutex<scrapbook::Activity>>,
@@ -88,10 +92,18 @@ struct Bot {
     guild: String,
     emoji_guild: String,
     home: String,
+    archive: std::sync::Arc<Vec<String>>,
+    snapshot_transfer: std::sync::Arc<tokio::sync::Mutex<()>>,
     test: bool,
 }
 
 impl Bot {
+    // Ordinary Fakecord can run live chat alone. Only the opt-in history
+    // trial also uses the provider for embeddings and hosted sessions.
+    fn simulate_hosted(&self) -> bool {
+        self.test && env_or("FAKECORD_HOSTED", "0") != "1"
+    }
+
     async fn process(mut self, id: &str, channel: &str, kind: &str, v: Value) -> Result<()> {
         let kind = serde_json::from_value::<EventKind>(kind.into())?;
         if matches!(kind, EventKind::Wake | EventKind::Schedule) {
@@ -109,6 +121,14 @@ impl Bot {
             }
             EventKind::Schedule => {
                 self.scheduled(id, channel, serde_json::from_value(v)?)
+                    .await?;
+            }
+            EventKind::MessageDelete | EventKind::MessageDeleteBulk => {
+                let ids: Vec<String> = serde_json::from_value(v)?;
+                self.erase_messages(channel, &ids).await?;
+            }
+            EventKind::MessageUpdate => {
+                self.refresh_message(channel, &String::deserialize(v)?)
                     .await?;
             }
             EventKind::MessageCreate => {
@@ -247,7 +267,7 @@ impl Bot {
                         announcer.announce_deploy().await;
                     });
                     tokio::spawn(self.clone().jobs());
-                    if !self.test || self.fake_now.is_some() {
+                    if !self.test || self.fake_now.is_some() || !self.archive.is_empty() {
                         tokio::spawn(self.clone().schedule());
                     }
                     let bot = self.clone();
@@ -258,8 +278,14 @@ impl Bot {
                         bot.dispatch().await;
                     });
                 }
+                // A second READY means the previous gateway session couldn't
+                // resume. Its missing events will not be replayed by Discord.
+                Some(EventKind::Ready) => self.reconnected.notify_one(),
                 Some(
                     kind @ (EventKind::MessageCreate
+                    | EventKind::MessageUpdate
+                    | EventKind::MessageDelete
+                    | EventKind::MessageDeleteBulk
                     | EventKind::InteractionCreate
                     | EventKind::MessageReactionAdd),
                 ) => {
@@ -291,7 +317,7 @@ async fn main() -> Result<()> {
         .replace("postgresql+psycopg://", "postgresql://")
         .parse::<sqlx::postgres::PgConnectOptions>()?
         .statement_cache_capacity(0);
-    let db = if test {
+    let db = if test && env_or("FAKECORD_POSTGRES", "") != "docker" {
         sqlx::postgres::PgPoolOptions::new()
             .max_connections(1)
             .connect_with(options)
@@ -311,7 +337,20 @@ async fn main() -> Result<()> {
     if test && env::var("CODING_ORIGIN").is_ok() {
         tokio::spawn(accounts::serve(db.clone(), true));
     }
+    let mut archive = Vec::new();
+    for ch in env_or("HISTORY_CHANNELS", "")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        history::id(ch)?;
+        archive.push(ch.to_owned());
+    }
+    archive.sort();
+    archive.dedup();
     let bot = Bot {
+        archive: archive.into(),
+        snapshot_transfer: Default::default(),
         origin: Origin::Chat,
         tools: contract::Tools::new()?.into(),
         fake_now: env::var("FAKECORD_NOW")
@@ -326,13 +365,15 @@ async fn main() -> Result<()> {
         model: model::Model::new(http.clone(), test)?,
         db: db.clone(),
         queued: Default::default(),
+        reconnected: Default::default(),
         discord: discord::Discord::new(http.clone(), test)?,
         http,
         test,
+        // Keep the group owner's numeric ID out of the public repository.
         owner_digest: if test {
-            owner_digest(&required("SAMEBOT_OWNER_ID")?)
+            sha256_hex(&required("SAMEBOT_OWNER_ID")?)
         } else {
-            "e18aa08cf51e3af6b1ecb0627b1d99e86daebf97dd66b25b10acafa4099bf76c".into()
+            include_str!("owner.sha256").trim().into()
         },
         emoji_guild: env_or("EMOJI_GUILD_ID", &required("MAIN_GUILD_ID")?),
         guild: required("MAIN_GUILD_ID")?,

@@ -1,10 +1,13 @@
 //! One socket reader, one result per active stream. Only completed responses
 //! leave the adapter, so partial tool arguments can never trigger a side effect.
 use super::*;
-use async_openai::types::responses::websocket::ResponsesClientEvent;
+use async_openai::types::responses::websocket::{
+    ResponsesClientEvent, ResponsesClientEventResponseCreate,
+};
+use contract::LanguageModel;
 use futures_util::SinkExt;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
 
@@ -49,7 +52,17 @@ struct ResponseStatus {
     error: Option<ProviderError>,
 }
 type Answer = oneshot::Sender<Result<Event>>;
-type Pending = (String, ResponsesClientEvent, Answer);
+type Pending = (String, Box<ResponsesClientEventResponseCreate>, Answer);
+
+// A connection accepts 32 distinct stream IDs over its entire lifetime.
+// Reuse wire IDs, keeping the last response for each active tool loop warm.
+// https://developers.openai.com/api/docs/guides/websocket-mode
+struct Stream {
+    id: String,
+    lane: String,
+    used: Instant,
+    pending: Option<Answer>,
+}
 
 // Provider messages can quote private input. Keep only paths from our request schema.
 pub fn parameter(path: &str) -> Option<&str> {
@@ -117,6 +130,9 @@ fn omit_cache_hints(request: &mut Value) {
 
 #[derive(Clone)]
 pub struct Model {
+    pub chat: LanguageModel,
+    pub background: LanguageModel,
+    pub reader: LanguageModel,
     tx: mpsc::Sender<Pending>,
     base: String,
     key: String,
@@ -127,7 +143,20 @@ pub struct Completion {
     pub id: String,
     pub output: Vec<Value>,
     // Keep the entire provider record, including fields that don't affect this price.
-    usage: Value,
+    pub usage: Value,
+    status: Option<Status>,
+}
+
+impl Completion {
+    pub fn completed_text(&self) -> Result<String> {
+        ensure!(
+            matches!(self.status, Some(Status::Completed)),
+            "incomplete response"
+        );
+        let result = text(&self.output)?;
+        ensure!(!result.is_empty(), "missing model output");
+        Ok(result)
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -149,23 +178,70 @@ struct CacheWrites {
     ttl_12h_tokens: Option<u64>,
 }
 
-fn dollars(u: &Value) -> Result<f64> {
-    let usage = Usage::deserialize(u)?;
-    let d = usage.input_tokens_details;
-    let long = d
-        .cache_write_tokens_details
-        .and_then(|v| v.ttl_12h_tokens)
-        .unwrap_or(0);
-    let fresh = usage
-        .input_tokens
-        .saturating_sub(d.cached_tokens)
-        .saturating_sub(d.cache_write_tokens);
-    Ok((fresh as f64 * 8.
-        + d.cached_tokens as f64 * 0.4
-        + d.cache_write_tokens as f64 * 10.
-        + long as f64 * 10.
-        + usage.output_tokens as f64 * 40.)
-        / 1e6)
+impl LanguageModel {
+    fn configured(key: &str, default: Self) -> Result<Self> {
+        let Some(value) = env::var_os(key) else {
+            return Ok(default);
+        };
+        let value = value.to_str().context("invalid model setting")?;
+        serde_json::from_value(json!(value))
+            .map_err(|_| anyhow::anyhow!("invalid {key}, expected astra, sol or terra"))
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Astra => "gpt-6.3-astra",
+            Self::Sol => "gpt-6.2-sol",
+            Self::Terra => "gpt-6.1-terra",
+        }
+    }
+
+    pub fn named_in(self, request: &str) -> bool {
+        let name = self.id().rsplit('-').next().unwrap_or_default();
+        request
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|part| part.eq_ignore_ascii_case(name))
+    }
+
+    // Standard USD per million tokens. Pricing and the reservation must
+    // use the same rates, including the full-request long-context uplift.
+    fn rates(self, tokens: u64) -> (f64, f64) {
+        let (input, output) = match self {
+            Self::Astra => (8., 40.),
+            Self::Sol => (2., 10.),
+            Self::Terra => (1., 5.),
+        };
+        if tokens > 272_000 {
+            (input * 2., output * 1.5)
+        } else {
+            (input, output)
+        }
+    }
+
+    pub fn ceiling(self, tokens: u64, max_output: u32) -> f64 {
+        let (input, output) = self.rates(tokens);
+        (tokens as f64 * input * 1.25 + max_output as f64 * output) / 1e6
+    }
+
+    pub fn price(self, u: &Value) -> Result<f64> {
+        let usage = Usage::deserialize(u)?;
+        let (input, output) = self.rates(usage.input_tokens);
+        let d = usage.input_tokens_details;
+        let long = d
+            .cache_write_tokens_details
+            .and_then(|v| v.ttl_12h_tokens)
+            .unwrap_or(0);
+        let fresh = usage
+            .input_tokens
+            .saturating_sub(d.cached_tokens)
+            .saturating_sub(d.cache_write_tokens);
+        Ok(((fresh as f64
+            + d.cached_tokens as f64 * 0.05
+            + (d.cache_write_tokens as f64 + long as f64) * 1.25)
+            * input
+            + usage.output_tokens as f64 * output)
+            / 1e6)
+    }
 }
 impl Model {
     pub fn new(http: reqwest::Client, test: bool) -> Result<Self> {
@@ -186,6 +262,9 @@ impl Model {
             }
         });
         Ok(Self {
+            chat: LanguageModel::configured("CHAT_MODEL", LanguageModel::Astra)?,
+            background: LanguageModel::configured("BACKGROUND_MODEL", LanguageModel::Sol)?,
+            reader: LanguageModel::configured("READER_MODEL", LanguageModel::Terra)?,
             tx,
             base,
             key,
@@ -204,34 +283,63 @@ impl Model {
         req.headers_mut().insert("Authorization", header);
         let (mut ws, _) =
             tokio::time::timeout(Duration::from_secs(10), connect_async(req)).await??;
-        let mut pending = HashMap::<String, Answer>::new();
+        let mut streams: [Stream; 32] = std::array::from_fn(|i| Stream {
+            id: i.to_string(),
+            lane: String::new(),
+            used: Instant::now(),
+            pending: None,
+        });
         let mut send = Some(first);
         loop {
-            if let Some((lane, body, reply)) = send.take() {
-                if pending.contains_key(&lane) {
+            if let Some((lane, mut body, reply)) = send.take() {
+                // Prefer the same lane, otherwise the least recently used idle
+                // stream. Never evict a request still waiting for its result.
+                let stream = streams
+                    .iter_mut()
+                    .min_by_key(|s| (s.lane != lane, s.pending.is_some(), s.used))
+                    .context("missing stream")?;
+                if stream.pending.is_some() {
                     let _ = reply.send(Err(anyhow::anyhow!("busy lane")));
                     continue;
                 }
-                pending.insert(lane, reply);
+                body.stream_id = Some(stream.id.clone());
+                stream.lane = lane;
+                stream.used = Instant::now();
+                stream.pending = Some(reply);
+                let event = ResponsesClientEvent::Create(body);
                 tokio::time::timeout(
                     Duration::from_secs(10),
-                    ws.send(serde_json::to_string(&body)?.into()),
+                    ws.send(serde_json::to_string(&event)?.into()),
                 )
                 .await??;
             }
             tokio::select! {
-                message=rx.recv()=>send=Some(message.context("shutdown")?),
-                frame=ws.next()=>{
-                    let frame=frame.context("socket ended")??;
-                    if frame.is_close(){return Ok(())}
-                    if !frame.is_text(){continue}
-                    let v:Event=serde_json::from_str(frame.to_text()?)?;
-                    if v.kind != FrameKind::Other {
-                            let reply=v.stream_id.as_ref().and_then(|id|pending.remove(id)).context("unroutable terminal event")?;
-                            let _=reply.send(Ok(v));
-                    }
+                message = rx.recv(), if streams.iter().any(|s| s.pending.is_none()) => {
+                    send = Some(message.context("shutdown")?);
                 }
-                _=tokio::time::sleep(Duration::from_secs(100))=>return Ok(())
+                frame = ws.next() => {
+                    let frame = frame.context("socket ended")??;
+                    if frame.is_close() { return Ok(()) }
+                    if !frame.is_text() { continue }
+                    let v: Event = serde_json::from_str(frame.to_text()?)?;
+                    if v.kind == FrameKind::Other { continue }
+                    if v.kind == FrameKind::Error && v.stream_id.is_none()
+                        && v.error.as_ref().and_then(|e| e.code.as_deref()) == Some("websocket_connection_limit_reached")
+                    {
+                        // Normal one-hour expiry. Outstanding calls use the
+                        // existing full-input recovery when this socket drops.
+                        return Ok(());
+                    }
+                    let Some(reply) = streams.iter_mut()
+                        .find(|s| Some(&s.id) == v.stream_id.as_ref())
+                        .and_then(|s| s.pending.take())
+                    else {
+                        if let Some(error) = &v.error { rejection(error, None); }
+                        anyhow::bail!("unroutable terminal event");
+                    };
+                    let _ = reply.send(Ok(v));
+                }
+                _ = tokio::time::sleep(Duration::from_secs(100)) => return Ok(())
             }
         }
     }
@@ -252,16 +360,14 @@ impl Model {
         continuation: Option<(&str, &[Value])>,
     ) -> Result<Value> {
         let mut body = request.clone();
-        body["type"] = json!("response.create");
-        body["stream_id"] = json!(lane);
         if let Some((prev, items)) = continuation {
             body["previous_response_id"] = json!(prev);
             body["input"] = json!(items);
         }
-        let typed: ResponsesClientEvent = serde_json::from_value(body)?;
+        let typed = serde_json::from_value(body)?;
         let (tx, rx) = oneshot::channel();
         self.tx
-            .send((lane.to_string(), typed, tx))
+            .send((lane.to_owned(), typed, tx))
             .await
             .map_err(|_| anyhow::anyhow!("reader stopped"))?;
         match tokio::time::timeout(Duration::from_secs(90), rx).await {
@@ -338,12 +444,16 @@ impl Bot {
         Ok(serde_json::from_str(&text(&result.output)?)?)
     }
     pub async fn spending(&self) -> Result<(f64, f64)> {
+        Self::ledger(&mut *self.db.acquire().await?).await
+    }
+    pub(crate) async fn ledger(db: &mut sqlx::PgConnection) -> Result<(f64, f64)> {
         let row = sqlx::query!(r#"select coalesce(sum(usd),0) as "spent!",coalesce(sum(usd) filter(where scheduled),0) as "automatic!"
-            from samebot.usage where created>=date_trunc('month',now())"#).fetch_one(&self.db).await?;
+            from samebot.usage where created>=date_trunc('month',now()) or
+              (model='hosted reservation' and exists(select from samebot.jobs
+                where id=research_job and status in ('starting','running')))"#).fetch_one(db).await?;
         Ok((row.spent, row.automatic))
     }
-    pub async fn check_budget(&self, scheduled: bool) -> Result<f64> {
-        let (spent, automatic) = self.spending().await?;
+    pub(crate) fn remaining((spent, automatic): (f64, f64), scheduled: bool) -> Result<f64> {
         let mut remaining = env_or("MONTHLY_USD", "180").parse::<f64>()? - spent;
         ensure!(remaining > 0., "monthly model limit reached");
         if scheduled {
@@ -352,6 +462,9 @@ impl Bot {
         }
         Ok(remaining)
     }
+    pub async fn check_budget(&self, scheduled: bool) -> Result<f64> {
+        Self::remaining(self.spending().await?, scheduled)
+    }
     pub async fn response(
         &self,
         channel: &str,
@@ -359,7 +472,7 @@ impl Bot {
         mut body: Value,
         prev: Option<(&str, &[Value])>,
     ) -> Result<Completion> {
-        let model = "gpt-6.3-astra";
+        let model = self.model.chat.id();
         body["model"] = json!(model);
         body["store"] = json!(false);
         body["prompt_cache_options"] = json!({"mode":"explicit","ttl":"30m"});
@@ -369,11 +482,11 @@ impl Bot {
         let r: Completion = serde_json::from_value(self.model.generate(lane, body, prev).await?)?;
         ensure!(!r.id.is_empty(), "empty response id");
         let received = std::time::Instant::now();
-        let cost = dollars(&r.usage)?;
+        let cost = self.model.chat.price(&r.usage)?;
         sqlx::query!("insert into samebot.usage(id,channel,model,tokens,usd,scheduled) values($1,$2,$3,$4,$5,$6) on conflict do nothing",r.id,channel,model,&r.usage,cost,self.origin==Origin::Scheduled).execute(&self.db).await?;
         log(
             Log::ModelUsage,
-            json!({"channel":channel,"cost":cost,"usage":r.usage,"id":lane,
+            json!({"channel":channel,"model":model,"cost":cost,"usage":r.usage,"id":lane,
                 "budget_ms":(request-start).as_millis(),"model_ms":(received-request).as_millis(),
                 "usage_write_ms":received.elapsed().as_millis()}),
         );
@@ -536,13 +649,21 @@ fn reads_rejection_paths_without_logging_provider_prose() {
 #[test]
 fn cache_prices_are_not_additive() {
     let u = json!({"input_tokens":10000,"output_tokens":500,"input_tokens_details":{"cached_tokens":6000,"cache_write_tokens":3000,"cache_write_tokens_details":{"ttl_12h_tokens":1000}}});
-    assert!((dollars(&u).unwrap() - 0.0704).abs() < 1e-8);
+    assert!((LanguageModel::Astra.price(&u).unwrap() - 0.0704).abs() < 1e-8);
 }
 
 #[test]
 fn incomplete_accounting_is_not_free() {
-    assert!(dollars(&json!({"input_tokens":200})).is_err());
-    assert!(dollars(&json!({"input_tokens":"200","output_tokens":10})).is_err());
+    assert!(
+        LanguageModel::Astra
+            .price(&json!({"input_tokens":200}))
+            .is_err()
+    );
+    assert!(
+        LanguageModel::Astra
+            .price(&json!({"input_tokens":"200","output_tokens":10}))
+            .is_err()
+    );
     assert!(serde_json::from_value::<Completion>(json!({"output":[],"usage":{}})).is_err());
 }
 

@@ -337,7 +337,8 @@ it("reads older Discord messages without indexing them and rechecks access on ea
   const channel = server.discord.addChannel("archive");
   const old = server.discord.createMessage(channel.id, server.discord.user("bob"), { content: "Orchard plan" });
   for (let i = 0; i < 120; i++) server.discord.createMessage(channel.id, old.author, { content: "later " + i });
-  const child = startBot(server, { brain: "scripted" });
+  const launch = () => startBot(server, { brain: "scripted", env: { RENDER_INSTANCE_ID: channel.id } });
+  let child = launch();
   try {
     await server.gateway.ready;
     const says = (name: string, text: string) => server.read(name).some(m => m.author.bot && m.content === text);
@@ -377,14 +378,6 @@ it("reads older Discord messages without indexing them and rechecks access on ea
     expect(hits).toContain(`https://discord.com/channels/${channel.guild_id}/${channel.id}/${old.id}`);
     expect(nearby).toContain("later 0");
     expect(nearby).not.toContain("later 54");
-    const db = new Client({ connectionString: server.db!.url });
-    await db.connect();
-    try {
-      expect((await db.query("select id from samebot.chat where id=$1", [old.id])).rows).toEqual([]);
-    } finally {
-      await db.end();
-    }
-
     // Remove Administrator from the synthetic @everyone role so member denies apply.
     const original = server.discord.guildPayload.bind(server.discord);
     server.discord.guildPayload = () => {
@@ -394,12 +387,75 @@ it("reads older Discord messages without indexing them and rechecks access on ea
     };
     channel.permission_overwrites = [{ id: user.id, type: 1, allow: "0", deny: "65536" }];
     server.brain.setScript({ replies: [{ steps: [search, context, { say: "checked access" }] }] });
+    const beforeDenial = server.brain.toolResults.length;
     server.say("archive", "alice", "@samebot try again");
-    await until(() => says("archive", "checked access"));
+    await until(() => server.read("archive").filter(m => m.author.bot).length === 2);
+    expect(says("archive", "checked access")).toBe(false);
     expect(queries).toHaveLength(3);
-    for (const result of server.brain.toolResults.slice(-2)) {
-      expect(result).toContain("unavailable");
-      expect(result).not.toContain("Orchard");
+    expect(server.brain.toolResults).toHaveLength(beforeDenial);
+
+    const denied = channel.permission_overwrites;
+    channel.permission_overwrites = [];
+    const handlePost = server.rest.handle.bind(server.rest);
+    // Also lose access while a previously authorized read is in flight.
+    server.rest.handle = async (req, match) => {
+      const result = await handlePost(req, match);
+      if (req.query.has("around")) channel.permission_overwrites = denied;
+      return result;
+    };
+    const sent = server.brain.toolResults.length;
+    server.brain.setScript({ replies: [{ steps: [context, { say: "stale lookup" }] }] });
+    server.say("archive", "alice", "samebot fetch nearby");
+    await until(() => server.read("archive").filter(m => m.author.bot).length === 3);
+    expect(server.brain.toolResults.slice(sent).join(" ")).not.toContain(old.content);
+    expect(says("archive", "stale lookup")).toBe(false);
+
+    // Interrupt the second read with the first result already journaled.
+    // Losing access while down must prevent resending the journal to the model.
+    channel.permission_overwrites = [];
+    const db = new Client({ connectionString: server.db!.url });
+    await db.connect();
+    try {
+      let reads = 0;
+      server.rest.handle = async (req, match) => {
+        if (req.query.has("around") && ++reads === 2) child.kill("SIGKILL");
+        return handlePost(req, match);
+      };
+      server.brain.setScript({ replies: [{ steps: [context, context, { say: "old result" }] }] });
+      const interrupted = server.say("archive", "alice", "samebot double check");
+      await until(() => child.signalCode === "SIGKILL");
+      const saved = await db.query("select items from samebot.turns where id=$1", [interrupted.id]);
+      expect(JSON.stringify(saved.rows)).toContain(old.content);
+      const requests = () => server.trace.events.filter(e => e.kind === "brain.request").length;
+      const prior = requests();
+      channel.permission_overwrites = denied;
+      child = launch();
+      await until(async () =>
+        !!(await db.query("select 1 from samebot.events where id=$1 and state='done'", [interrupted.id])).rowCount);
+      expect(requests()).toBe(prior);
+      expect(says("archive", "old result")).toBe(false);
+
+      // Revoke again just after the first part of a long Discord reply.
+      channel.permission_overwrites = [];
+      server.rest.handle = async (req, match) => {
+        const result = await handlePost(req, match);
+        if (req.method === "POST" && req.path === `/channels/${channel.id}/messages`) {
+          channel.permission_overwrites = denied;
+        }
+        return result;
+      };
+      const first = "a".repeat(2000);
+      server.brain.setScript({ replies: [{ steps: [context, { say: first + "\nprivate continuation" }] }] });
+      const request = server.say("archive", "alice", "samebot find the earlier plan");
+      await until(async () => {
+        const state = await db.query("select state from samebot.events where id=$1", [request.id]);
+        return ["done", "failed"].includes(state.rows[0]?.state);
+      });
+      expect((await db.query("select id from samebot.chat where id=$1", [old.id])).rows).toEqual([]);
+      expect(says("archive", first)).toBe(true);
+      expect(says("archive", "private continuation")).toBe(false);
+    } finally {
+      await db.end();
     }
   } finally {
     await stopBot(child);
@@ -453,15 +509,32 @@ it("paginates native thread hits and fails closed on foreign rows and exhausted 
       } };
       return { status: attempts <= 5 ? 202 : 429, body: { retry_after: 0.01 } };
     };
-    server.brain.setScript({ replies: [{ steps: [search(null), search(null), search(null), { say: "checked" }] }] });
+    const reply = server.brain.reply.bind(server.brain);
+    let offered: (string | undefined)[] = [];
+    server.brain.reply = (req, http) => {
+      offered = req.tools?.map(t => t.name) ?? [];
+      return reply(req, http);
+    };
+    server.brain.setScript({ replies: [{ steps: [
+      search(null), search(null), search(null),
+      { tool: "history_context", input: { message_id: rows[0]!.id } },
+      { say: "checked" },
+    ] }] });
     server.say(thread.id, "alice", "samebot check again");
     await until(() => server.read(thread.id).some(m => m.content === "checked"));
     expect(attempts).toBe(9);
-    const [foreign, indexing, limited] = server.brain.toolResults.slice(-3);
+    const [foreign, indexing, limited, last] = server.brain.toolResults.slice(-4);
     expect(foreign).toContain("unavailable");
     expect(foreign).not.toContain("parent");
     expect(indexing).toContain("indexing");
     expect(limited).toContain("rate limited");
+    expect(last).toContain(rows[0]!.id);
+    expect(offered).toContain("background_task");
+    expect(offered).not.toContain("search_history");
+    expect(offered).not.toContain("history_context");
+    const gaps = server.trace.events.filter(e => e.msg === "history coverage limited").map(e => e.data);
+    expect(gaps).toEqual([expect.objectContaining({ status: 202 }), expect.objectContaining({ status: 429 })]);
+    expect(JSON.stringify(gaps)).not.toContain("pear");
     expect(server.unknownRoutes).toEqual([]);
   } finally {
     await stopBot(child);

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update samebot.usage set usd=usd-$2 where id=$1 and usd>=$2 returning id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "af2ee4a9d7a69be663f7824715eead543827832c37a6aad5b22ad0b8f1475974"
+}
