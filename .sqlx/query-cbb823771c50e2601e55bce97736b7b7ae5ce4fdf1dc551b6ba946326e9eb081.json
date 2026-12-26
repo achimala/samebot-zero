@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "select seq,id,author,body,reply,images as \"images!: _\",extract(epoch from now()-created)::float8 as \"seconds!\", (created at time zone 'America/Los_Angeles')::date::text as \"day!\"\n             from samebot.chat where channel=$1 and origin='live' order by created desc,seq desc limit 51",
+  "query": "select seq,id,author,body,reply,images as \"images!: _\",\n             coalesce((select jsonb_agg(jsonb_build_object('emoji',r.emoji,'author',r.author) order by r.created,r.emoji,r.author)\n               from samebot.reactions r where r.channel=samebot.chat.channel and r.message_id=samebot.chat.id),'[]'::jsonb) as \"reactions!: _\",\n             extract(epoch from now()-created)::float8 as \"seconds!\", (created at time zone 'America/Los_Angeles')::date::text as \"day!\"\n             from samebot.chat where channel=$1 and origin='live' order by created desc,seq desc limit 51",
   "describe": {
     "columns": [
       {
@@ -35,11 +35,16 @@
       },
       {
         "ordinal": 6,
+        "name": "reactions!: _",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 7,
         "name": "seconds!",
         "type_info": "Float8"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "day!",
         "type_info": "Text"
       }
@@ -57,8 +62,9 @@
       false,
       false,
       null,
+      null,
       null
     ]
   },
-  "hash": "9ec0504cba57aa03918c0ffeefa40849a6a1f0235a1bc659916c5a19977257a5"
+  "hash": "cbb823771c50e2601e55bce97736b7b7ae5ce4fdf1dc551b6ba946326e9eb081"
 }

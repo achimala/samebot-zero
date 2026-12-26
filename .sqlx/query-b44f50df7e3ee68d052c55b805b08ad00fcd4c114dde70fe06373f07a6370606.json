@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select author from samebot.chat where channel=$1 and author_id=$2 and origin='live' order by seq desc limit 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "author",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b44f50df7e3ee68d052c55b805b08ad00fcd4c114dde70fe06373f07a6370606"
+}

@@ -263,12 +263,13 @@ export class FakeDiscord extends EventEmitter {
       }
     }
     const reference = body.reply_to ? this.findMessage(channel.id, body.reply_to) : undefined;
+    const dm = channel.type === 1;
     const message: FakeMessage = {
       id: snowflake(now),
       channel_id: channel.id,
-      guild_id: this.guildId,
+      guild_id: channel.guild_id,
       author,
-      member: this.member(author),
+      ...(dm ? {} : { member: this.member(author) }),
       content,
       timestamp: new Date(now).toISOString(),
       edited_timestamp: null,
@@ -283,7 +284,7 @@ export class FakeDiscord extends EventEmitter {
       type: reference ? 19 : body.interaction_metadata ? 20 : 0,
       flags: body.flags ?? 0,
       ...(reference && {
-        message_reference: { message_id: reference.id, channel_id: channel.id, guild_id: this.guildId },
+        message_reference: { message_id: reference.id, channel_id: channel.id, guild_id: channel.guild_id },
         referenced_message: reference,
       }),
       ...(body.interaction_metadata && { interaction_metadata: body.interaction_metadata }),
@@ -295,7 +296,10 @@ export class FakeDiscord extends EventEmitter {
     this.stopTyping(channel.id, author.id, "message");
     this.trace.record("message.create", { message: this.forTrace(message) });
     if (!message.ephemeral_to) {
-      this.emit("dispatch", "MESSAGE_CREATE", { ...this.publicMessage(message), member: this.member(author) });
+      this.emit("dispatch", "MESSAGE_CREATE", {
+        ...this.publicMessage(message),
+        ...(dm ? {} : { member: this.member(author) }),
+      });
     }
     return message;
   }
@@ -410,13 +414,13 @@ export class FakeDiscord extends EventEmitter {
       reaction.users.push(user.id);
       reaction.count = reaction.users.length;
     }
+    const dm = this.channels.get(channelId)?.type === 1;
     this.trace.record("reaction.add", { channelId, messageId, userId: user.id, user: user.username, emoji });
     this.emit("dispatch", "MESSAGE_REACTION_ADD", {
       user_id: user.id,
       channel_id: channelId,
       message_id: messageId,
-      guild_id: this.guildId,
-      member: this.member(user),
+      ...(dm ? {} : { guild_id: this.guildId, member: this.member(user) }),
       emoji: parsed,
       burst: false,
       type: 0,
@@ -437,12 +441,13 @@ export class FakeDiscord extends EventEmitter {
     reaction.users = reaction.users.filter((id) => id !== user.id);
     reaction.count = reaction.users.length;
     message.reactions = (message.reactions ?? []).filter((candidate) => candidate.count > 0);
+    const dm = this.channels.get(channelId)?.type === 1;
     this.trace.record("reaction.remove", { channelId, messageId, userId: user.id, user: user.username, emoji });
     this.emit("dispatch", "MESSAGE_REACTION_REMOVE", {
       user_id: user.id,
       channel_id: channelId,
       message_id: messageId,
-      guild_id: this.guildId,
+      ...(dm ? {} : { guild_id: this.guildId }),
       emoji: parsed,
       burst: false,
       type: 0,

@@ -57,6 +57,9 @@ enum EventKind {
     MessageDelete,
     MessageDeleteBulk,
     MessageReactionAdd,
+    MessageReactionRemove,
+    MessageReactionRemoveAll,
+    MessageReactionRemoveEmoji,
     InteractionCreate,
     CodingLinked,
     Wake,
@@ -110,7 +113,11 @@ impl Bot {
             self.origin = Origin::Scheduled;
         }
         match kind {
-            EventKind::Ready | EventKind::Ignored => anyhow::bail!("invalid queued event"),
+            EventKind::Ready
+            | EventKind::Ignored
+            | EventKind::MessageReactionRemove
+            | EventKind::MessageReactionRemoveAll
+            | EventKind::MessageReactionRemoveEmoji => anyhow::bail!("invalid queued event"),
             EventKind::CodingLinked => {
                 let linked = funding::Linked::deserialize(v)?;
                 self.post_proposal(channel, &linked.actor, &linked.request)
@@ -215,7 +222,8 @@ impl Bot {
             | Intents::GUILD_MESSAGES
             | Intents::GUILD_MESSAGE_REACTIONS
             | Intents::MESSAGE_CONTENT
-            | Intents::DIRECT_MESSAGES;
+            | Intents::DIRECT_MESSAGES
+            | Intents::DIRECT_MESSAGE_REACTIONS;
         let mut config = ConfigBuilder::new(required("DISCORD_TOKEN")?, intents);
         if self.test {
             config = config.proxy_url(format!(
@@ -287,7 +295,10 @@ impl Bot {
                     | EventKind::MessageDelete
                     | EventKind::MessageDeleteBulk
                     | EventKind::InteractionCreate
-                    | EventKind::MessageReactionAdd),
+                    | EventKind::MessageReactionAdd
+                    | EventKind::MessageReactionRemove
+                    | EventKind::MessageReactionRemoveAll
+                    | EventKind::MessageReactionRemoveEmoji),
                 ) => {
                     tx.send((kind, event.d)).await?;
                 }

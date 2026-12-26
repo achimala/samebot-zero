@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "delete from samebot.reactions where channel=$1 and message_id=$2 and emoji=$3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "80e3195e3e08cc95fee819e377d1108d71dbdff2d5108148a597d9264e51e8b6"
+}

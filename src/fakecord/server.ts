@@ -209,6 +209,17 @@ export class Fakecord {
     );
   }
 
+  unreact(channelRef: string, userRef: string, messageId: string, emoji: string) {
+    const channel = this.discord.channelOrCreate(channelRef);
+    this.touch();
+    return this.discord.removeReaction(
+      channel.id,
+      this.resolveMessageId(channel.id, messageId),
+      this.discord.user(userRef),
+      emoji,
+    );
+  }
+
   /** A fake user clicks a button (or picks from a select) on a message. */
   click(channelRef: string, userRef: string, messageRef: string, customId: string, values?: string[]) {
     const channel = this.discord.channelOrCreate(channelRef);
