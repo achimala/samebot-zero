@@ -57,10 +57,16 @@ impl Bot {
             EventKind::MessageReactionAdd if !sensitive => {
                 let m = wire::Reaction::deserialize(&data)?;
                 if !allowed(&m.guild_id)
+                    || !tools::snowflake(&m.channel_id)
+                    || !tools::snowflake(&m.message_id)
+                    || !tools::snowflake(&m.user_id)
                     || m.user_id == self.discord.id
-                    || m.emoji.name.as_deref() != Some("🤖")
-                    || m.member.is_some_and(|m| m.user.bot)
+                    || m.member.as_ref().is_some_and(|mem| mem.user.bot)
                 {
+                    return Ok(());
+                }
+                self.record_reaction(&m).await?;
+                if m.emoji.name.as_deref() != Some("🤖") {
                     return Ok(());
                 }
                 // Only in-flight duplicates share a preview. Later reactions get a new action key.
@@ -68,6 +74,37 @@ impl Bot {
                     .fetch_one(&self.db)
                     .await?;
                 (m.channel_id, id)
+            }
+            EventKind::MessageReactionRemove => {
+                let m = wire::Reaction::deserialize(&data)?;
+                if allowed(&m.guild_id)
+                    && tools::snowflake(&m.channel_id)
+                    && tools::snowflake(&m.message_id)
+                    && tools::snowflake(&m.user_id)
+                {
+                    self.remove_reaction(&m).await?;
+                }
+                return Ok(());
+            }
+            EventKind::MessageReactionRemoveEmoji => {
+                let m = wire::ReactionRemoveEmoji::deserialize(&data)?;
+                if allowed(&m.guild_id)
+                    && tools::snowflake(&m.channel_id)
+                    && tools::snowflake(&m.message_id)
+                {
+                    self.remove_reaction_emoji(&m).await?;
+                }
+                return Ok(());
+            }
+            EventKind::MessageReactionRemoveAll => {
+                let m = wire::ReactionRemoveAll::deserialize(&data)?;
+                if allowed(&m.guild_id)
+                    && tools::snowflake(&m.channel_id)
+                    && tools::snowflake(&m.message_id)
+                {
+                    self.remove_all_reactions(&m).await?;
+                }
+                return Ok(());
             }
             EventKind::InteractionCreate if !sensitive => {
                 let v = wire::Interaction::deserialize(&data)?;

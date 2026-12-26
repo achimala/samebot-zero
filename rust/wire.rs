@@ -165,7 +165,33 @@ pub struct Reaction {
 }
 #[derive(Deserialize)]
 pub struct ReactionEmoji {
+    pub id: Option<String>,
     pub name: Option<String>,
+}
+impl ReactionEmoji {
+    pub fn label(&self) -> Option<String> {
+        let name = self.name.as_deref().filter(|s| !s.is_empty())?;
+        Some(if self.id.is_some() {
+            format!(":{name}:")
+        } else {
+            name.to_owned()
+        })
+    }
+}
+#[derive(Deserialize)]
+pub struct ReactionRemoveAll {
+    pub channel_id: String,
+    #[serde(default)]
+    pub guild_id: String,
+    pub message_id: String,
+}
+#[derive(Deserialize)]
+pub struct ReactionRemoveEmoji {
+    pub channel_id: String,
+    #[serde(default)]
+    pub guild_id: String,
+    pub message_id: String,
+    pub emoji: ReactionEmoji,
 }
 #[derive(Deserialize)]
 pub struct Id {
@@ -198,5 +224,19 @@ mod tests {
             [OptionValue::Frames(18)]
         ));
         assert!(Command::deserialize(option(json!("18"))).is_err());
+    }
+
+    #[test]
+    fn reaction_emoji_labels_unicode_and_custom() {
+        let unicode: ReactionEmoji =
+            serde_json::from_value(json!({"id": null, "name": "👍"})).unwrap();
+        assert_eq!(unicode.label().as_deref(), Some("👍"));
+        let custom: ReactionEmoji =
+            serde_json::from_value(json!({"id": "123", "name": "hat"})).unwrap();
+        assert_eq!(custom.label().as_deref(), Some(":hat:"));
+        let empty: ReactionEmoji = serde_json::from_value(json!({"id": null, "name": ""})).unwrap();
+        assert_eq!(empty.label(), None);
+        let missing: ReactionEmoji = serde_json::from_value(json!({"id": null})).unwrap();
+        assert_eq!(missing.label(), None);
     }
 }

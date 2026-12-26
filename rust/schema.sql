@@ -178,3 +178,13 @@ update samebot.jobs set environment='private' where environment is null and stat
 alter table samebot.usage add column if not exists research_job text;
 alter table samebot.usage add column if not exists replay text;
 create index if not exists pending_answers on samebot.usage(research_job) where replay is not null;
+
+create table if not exists samebot.reactions (
+ channel text not null,
+ message_id text not null,
+ emoji text not null,
+ user_id text not null,
+ author text not null,
+ created timestamptz not null default now(),
+ primary key (channel, message_id, emoji, user_id)
+);

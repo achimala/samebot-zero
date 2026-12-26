@@ -69,7 +69,39 @@ fn age(seconds: f64) -> String {
         _ => format!("{}d ago", (n + 43200) / 86400),
     }
 }
-fn line(id: &str, who: &str, body: &str, seconds: f64, reply: &str, images: &[String]) -> String {
+#[derive(Deserialize)]
+pub struct ReactionEntry {
+    pub emoji: String,
+    pub author: String,
+}
+
+fn format_reactions(reactions: &[ReactionEntry]) -> String {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for entry in reactions {
+        if let Some((_, authors)) = groups.iter_mut().find(|(emoji, _)| *emoji == entry.emoji) {
+            if !authors.contains(&entry.author.as_str()) {
+                authors.push(&entry.author);
+            }
+        } else {
+            groups.push((&entry.emoji, vec![&entry.author]));
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(emoji, authors)| format!("{emoji} {}", authors.join(", ")))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn line(
+    id: &str,
+    who: &str,
+    body: &str,
+    seconds: f64,
+    reply: &str,
+    images: &[String],
+    reactions: &[ReactionEntry],
+) -> String {
     let author = if who == "samebot" {
         "samebot (you)"
     } else {
@@ -81,6 +113,9 @@ fn line(id: &str, who: &str, body: &str, seconds: f64, reply: &str, images: &[St
     }
     for url in images {
         text.push_str(&format!("\n  (image: {url})"));
+    }
+    if !reactions.is_empty() {
+        text.push_str(&format!("\n  (reactions: {})", format_reactions(reactions)));
     }
     text
 }
@@ -127,12 +162,21 @@ pub struct HistoryRow {
     pub author: String,
     pub body: String,
     pub images: sqlx::types::Json<Vec<String>>,
+    pub reactions: sqlx::types::Json<Vec<ReactionEntry>>,
     pub reply: String,
     pub seconds: f64,
     pub day: String,
 }
 pub fn history_line(r: &HistoryRow) -> String {
-    line(&r.id, &r.author, &r.body, r.seconds, &r.reply, &r.images)
+    line(
+        &r.id,
+        &r.author,
+        &r.body,
+        r.seconds,
+        &r.reply,
+        &r.images,
+        &r.reactions,
+    )
 }
 fn enriched(v: &Message) -> String {
     let mut text = v.content.trim().to_string();
@@ -298,8 +342,101 @@ impl Bot {
               edited=null,images='[]',reply_id=null,reply=''
             where c.channel=excluded.channel and c.origin<>'deleted'",ch,ids)
             .execute(&mut *db).await?;
+        sqlx::query!(
+            "delete from samebot.reactions where channel=$1 and message_id=any($2)",
+            ch,
+            ids
+        )
+        .execute(&mut *db)
+        .await?;
         Self::forget_previews(db, ch, ids).await?;
 
+        Ok(())
+    }
+
+    pub async fn record_reaction(&self, v: &wire::Reaction) -> Result<()> {
+        let Some(emoji) = v.emoji.label() else {
+            return Ok(());
+        };
+        let author = if let Some(member) = &v.member {
+            member.user.display().to_owned()
+        } else if let Some(author) = sqlx::query_scalar!(
+            "select author from samebot.chat where channel=$1 and author_id=$2 and origin='live' order by seq desc limit 1",
+            &v.channel_id,
+            &v.user_id
+        )
+        .fetch_optional(&self.db)
+        .await?
+        {
+            author
+        } else if let Some(user) = optional(
+            Log::ChannelLookupFailed,
+            self.discord
+                .get::<wire::User>(&format!("/users/{}", v.user_id))
+                .await,
+        ) {
+            if user.bot {
+                return Ok(());
+            }
+            user.display().to_owned()
+        } else {
+            return Ok(());
+        };
+        sqlx::query!(
+            "insert into samebot.reactions(channel,message_id,emoji,user_id,author)
+             select $1,$2,$3,$4,$5
+             where not exists (select from samebot.chat where channel=$1 and id=$2 and origin='deleted')
+             on conflict(channel,message_id,emoji,user_id) do update set author=excluded.author",
+            &v.channel_id,
+            &v.message_id,
+            &emoji,
+            &v.user_id,
+            &author
+        )
+        .execute(&self.db)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn remove_reaction(&self, v: &wire::Reaction) -> Result<()> {
+        let Some(emoji) = v.emoji.label() else {
+            return Ok(());
+        };
+        sqlx::query!(
+            "delete from samebot.reactions where channel=$1 and message_id=$2 and emoji=$3 and user_id=$4",
+            &v.channel_id,
+            &v.message_id,
+            &emoji,
+            &v.user_id
+        )
+        .execute(&self.db)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn remove_reaction_emoji(&self, v: &wire::ReactionRemoveEmoji) -> Result<()> {
+        let Some(emoji) = v.emoji.label() else {
+            return Ok(());
+        };
+        sqlx::query!(
+            "delete from samebot.reactions where channel=$1 and message_id=$2 and emoji=$3",
+            &v.channel_id,
+            &v.message_id,
+            &emoji
+        )
+        .execute(&self.db)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn remove_all_reactions(&self, v: &wire::ReactionRemoveAll) -> Result<()> {
+        sqlx::query!(
+            "delete from samebot.reactions where channel=$1 and message_id=$2",
+            &v.channel_id,
+            &v.message_id
+        )
+        .execute(&self.db)
+        .await?;
         Ok(())
     }
 
@@ -354,7 +491,7 @@ impl Bot {
     pub async fn record_message(&self, ch: &str, v: &Message) -> Result<String> {
         let m = self.message_row(v).await;
         self.write_messages(ch, std::slice::from_ref(&m)).await?;
-        Ok(line(m.id, m.author, &m.body, 0., &m.reply, &m.images))
+        Ok(line(m.id, m.author, &m.body, 0., &m.reply, &m.images, &[]))
     }
 
     pub async fn channel_info(&self, ch: &str) -> Channel {
@@ -437,6 +574,7 @@ impl Bot {
                             &enriched(m),
                             age,
                             &reply_to(m, &self.discord.id),
+                            &[],
                             &[],
                         )
                     })
@@ -527,13 +665,35 @@ pub(crate) mod tests {
                 "look at this",
                 120.,
                 "",
-                &["https://cdn/x.png".into()]
+                &["https://cdn/x.png".into()],
+                &[],
             ),
             "[msg 1] [2m ago] alice: look at this\n  (image: https://cdn/x.png)"
         );
         assert_eq!(
-            line("2", "samebot", "nice", 60., "", &[]),
-            "[msg 2] [1m ago] samebot (you): nice"
+            line(
+                "2",
+                "samebot",
+                "nice",
+                60.,
+                "",
+                &[],
+                &[
+                    ReactionEntry {
+                        emoji: "👍".into(),
+                        author: "alice".into(),
+                    },
+                    ReactionEntry {
+                        emoji: "👎".into(),
+                        author: "carol".into(),
+                    },
+                    ReactionEntry {
+                        emoji: "👍".into(),
+                        author: "bob".into(),
+                    },
+                ],
+            ),
+            "[msg 2] [1m ago] samebot (you): nice\n  (reactions: 👍 alice, bob; 👎 carol)"
         );
         assert_eq!(age(2.), "just now");
     }

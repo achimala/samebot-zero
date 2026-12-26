@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into samebot.reactions(channel,message_id,emoji,user_id,author)\n             select $1,$2,$3,$4,$5\n             where not exists (select from samebot.chat where channel=$1 and id=$2 and origin='deleted')\n             on conflict(channel,message_id,emoji,user_id) do update set author=excluded.author",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bac589e059510104a241ee589ba1dc1b76570134e976f9dbdd182888f29007c1"
+}

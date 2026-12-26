@@ -156,7 +156,10 @@ impl Bot {
 
     async fn recent(&self, ch: &str) -> Result<Vec<input::HistoryRow>> {
         // Recall includes the trigger. History excludes it, so read one extra row.
-        Ok(sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,reply,images as "images!: _",extract(epoch from now()-created)::float8 as "seconds!", (created at time zone 'America/Los_Angeles')::date::text as "day!"
+        Ok(sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,reply,images as "images!: _",
+             coalesce((select jsonb_agg(jsonb_build_object('emoji',r.emoji,'author',r.author) order by r.created,r.emoji,r.author)
+               from samebot.reactions r where r.channel=samebot.chat.channel and r.message_id=samebot.chat.id),'[]'::jsonb) as "reactions!: _",
+             extract(epoch from now()-created)::float8 as "seconds!", (created at time zone 'America/Los_Angeles')::date::text as "day!"
              from samebot.chat where channel=$1 and origin='live' order by created desc,seq desc limit 51"#,ch)
         .fetch_all(&self.db)
         .await?)
@@ -271,7 +274,10 @@ impl Bot {
         limit: i64,
         previous: &str,
     ) -> Result<(i64, String)> {
-        let rows=sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,images as "images!: _",reply,extract(epoch from now()-created)::float8 as "seconds!",
+        let rows=sqlx::query_as!(input::HistoryRow,r#"select seq,id,author,body,images as "images!: _",
+            coalesce((select jsonb_agg(jsonb_build_object('emoji',r.emoji,'author',r.author) order by r.created,r.emoji,r.author)
+              from samebot.reactions r where r.channel=samebot.chat.channel and r.message_id=samebot.chat.id),'[]'::jsonb) as "reactions!: _",
+            reply,extract(epoch from now()-created)::float8 as "seconds!",
             (created at time zone 'America/Los_Angeles')::date::text as "day!" from samebot.chat
             where channel=$1 and origin='live' and seq>$2 and seq<=$3 order by seq limit 1500"#,ch,cursor,limit).fetch_all(&self.db).await?;
         let mut through = cursor;
