@@ -1,3 +1,4 @@
+import { inflateRawSync } from "node:zlib";
 import { Client } from "pg";
 import { expect, it } from "vitest";
 import { startBot, stopBot } from "./bot";
@@ -62,9 +63,23 @@ it("restores backfill, thread context, directed reactions, debug, and both speci
     expect(replies.some((m) => m.content === "dankstable")).toBe(true);
     expect(replies.find((m) => m.message_reference)?.content).toContain("    /\\\n    ||");
     server.slash("general", "alice", "debug");
-    const debug = () => posts().find((m) => m.content.includes("=== EMOJI ===\nhat"));
+    const debug = () => posts().find((m) => m.attachments?.some((a) => a.filename === "samebot-debug.zip"));
     await until(() => !!debug());
-    for (const reply of replies) expect(debug()?.content).toContain(reply.content);
+    const zipAttachment = debug()!.attachments!.find((a) => a.filename === "samebot-debug.zip")!;
+    const zipBytes = server.discord.files.get(`${channel}/${zipAttachment.id}/${zipAttachment.filename}`)!.data;
+    const files = new Map<string, string>();
+    let offset = 0;
+    while (offset + 30 <= zipBytes.length && zipBytes.readUInt32LE(offset) === 0x04034b50) {
+      const compLen = zipBytes.readUInt32LE(offset + 18);
+      const nameLen = zipBytes.readUInt16LE(offset + 26);
+      const extraLen = zipBytes.readUInt16LE(offset + 28);
+      const name = zipBytes.subarray(offset + 30, offset + 30 + nameLen).toString("utf8");
+      const dataStart = offset + 30 + nameLen + extraLen;
+      files.set(name, inflateRawSync(zipBytes.subarray(dataStart, dataStart + compLen)).toString("utf8"));
+      offset = dataStart + compLen;
+    }
+    expect(files.get("emojis.txt")).toContain("hat");
+    for (const reply of replies) expect(files.get("context.txt")).toContain(reply.content);
     const thread = server.discord.startThread(channel, "trail", server.discord.user("bob").id, usa.id);
     server.say(thread.id, "alice", "samebot go");
     await until(() => server.read(thread.id).some((m) => m.content === "giddy up"));

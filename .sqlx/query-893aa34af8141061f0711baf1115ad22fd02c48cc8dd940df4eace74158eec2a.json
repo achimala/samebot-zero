@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select model, count(*) as \"calls!\", coalesce(sum(usd), 0) as \"usd!\"\n               from samebot.usage\n               where created >= now() - interval '24 hours'\n               group by model\n               order by 3 desc, model",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "model",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "calls!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "usd!",
+        "type_info": "Float8"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "893aa34af8141061f0711baf1115ad22fd02c48cc8dd940df4eace74158eec2a"
+}
