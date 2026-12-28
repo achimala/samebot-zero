@@ -125,12 +125,40 @@ pub fn reason(e: &anyhow::Error) -> String {
         "could not confirm the result".into()
     }
 }
+const RECENT_LOG_LIMIT: usize = 200;
+static RECENT_LOGS: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<String>>> =
+    std::sync::OnceLock::new();
+
+pub fn recent_lines() -> String {
+    let ring = RECENT_LOGS.get_or_init(Default::default);
+    let guard = ring.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_empty() {
+        "no live log lines recorded yet".into()
+    } else {
+        guard.iter().cloned().collect::<Vec<_>>().join("\n")
+    }
+}
+
 pub fn log(event: Log, fields: Value) {
     let (level, msg) = event.fields();
     let mut data = fields;
     data["level"] = json!(level);
     data["msg"] = json!(msg);
-    println!("{data}");
+    let line = data.to_string();
+    println!("{line}");
+    let row = Row {
+        timestamp: Utc::now().to_rfc3339(),
+        message: line,
+    };
+    if let Some(diag) = diagnostic(&row) {
+        let formatted = format_line(&diag);
+        let ring = RECENT_LOGS.get_or_init(Default::default);
+        let mut guard = ring.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= RECENT_LOG_LIMIT {
+            guard.pop_front();
+        }
+        guard.push_back(formatted);
+    }
 }
 
 #[derive(Deserialize)]
@@ -150,6 +178,7 @@ struct Record {
     level: Option<u64>,
     error: Option<String>,
     err: Option<Detail>,
+    status: Option<u16>,
     code: Option<String>,
     param: Option<String>,
     reason: Option<accounts::Failure>,
@@ -191,15 +220,29 @@ fn diagnostic(row: &Row) -> Option<Diagnostic<'_>> {
         .or_else(|| record.err.as_ref()?.message.as_deref())
         .unwrap_or_default();
     let reason = match error {
-        _ if record.msg == Log::ModelRequestRejected
-            && record.code.as_deref() == Some("unsupported_parameter") =>
-        {
-            let param = record
-                .param
+        _ if record.msg == Log::ModelRequestRejected => {
+            let code = record
+                .code
                 .as_deref()
-                .and_then(model::parameter)
+                .filter(|c| {
+                    !c.is_empty()
+                        && c.len() <= 64
+                        && c.bytes()
+                            .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
+                })
                 .unwrap_or("unknown");
-            Some(format!("unsupported_parameter {param}"))
+            if code == "unsupported_parameter" {
+                let param = record
+                    .param
+                    .as_deref()
+                    .and_then(model::parameter)
+                    .unwrap_or("unknown");
+                Some(format!("unsupported_parameter {param}"))
+            } else if let Some(status) = record.status {
+                Some(format!("status {status} {code}"))
+            } else {
+                Some(code.to_owned())
+            }
         }
         "" => None,
         "Missing Access"
@@ -341,7 +384,7 @@ impl Bot {
             }
             #[derive(Deserialize)]
             struct Details {
-                status: Option<String>,
+                status: Option<Value>,
             }
             let data: Vec<Entry> = self
                 .render_data(LogKind::Events, &[("limit", &limit)])
@@ -351,12 +394,14 @@ impl Bot {
                 .rev()
                 .map(|entry| {
                     let e = entry.event;
-                    format!(
-                        "{} {} {}",
-                        e.timestamp,
-                        e.r#type,
-                        e.details.and_then(|d| d.status).unwrap_or_default()
-                    )
+                    let status = match e.details.and_then(|d| d.status) {
+                        Some(Value::String(s)) => s,
+                        Some(Value::Number(n)) => n.to_string(),
+                        _ => String::new(),
+                    };
+                    format!("{} {} {}", e.timestamp, e.r#type, status)
+                        .trim_end()
+                        .to_owned()
                 })
                 .collect::<Vec<_>>();
             return Ok(if lines.is_empty() {
@@ -449,16 +494,38 @@ fn excludes_private_data_and_arbitrary_errors() {
     );
     let entry = diagnostic(&source).unwrap();
     assert_eq!(format_line(&entry), "t ERROR event failed");
-    let rejected = |param: &str| {
-        Row::deserialize(json!({"timestamp":"t","message":json!({"msg":"model request rejected","level":40,"code":"unsupported_parameter","param":param,"message":"private"}).to_string()})).unwrap()
+    let rejected = |code: &str, param: Option<&str>, status: Option<u16>| {
+        Row::deserialize(json!({"timestamp":"t","message":json!({"msg":"model request rejected","level":40,"code":code,"param":param,"status":status,"message":"private"}).to_string()})).unwrap()
     };
     assert_eq!(
-        format_line(&diagnostic(&rejected("tools[0].type")).unwrap()),
+        format_line(
+            &diagnostic(&rejected(
+                "unsupported_parameter",
+                Some("tools[0].type"),
+                None
+            ))
+            .unwrap()
+        ),
         "t WARN model request rejected — unsupported_parameter tools[0].type"
     );
     assert_eq!(
-        format_line(&diagnostic(&rejected("input.secret")).unwrap()),
+        format_line(
+            &diagnostic(&rejected(
+                "unsupported_parameter",
+                Some("input.secret"),
+                None
+            ))
+            .unwrap()
+        ),
         "t WARN model request rejected — unsupported_parameter unknown"
+    );
+    assert_eq!(
+        format_line(&diagnostic(&rejected("insufficient_quota", None, Some(429))).unwrap()),
+        "t WARN model request rejected — status 429 insufficient_quota"
+    );
+    assert_eq!(
+        format_line(&diagnostic(&rejected("private prose", None, None)).unwrap()),
+        "t WARN model request rejected — unknown"
     );
     assert_eq!(
         format_line(&diagnostic(&row("job failed", "Missing Access")).unwrap()),

@@ -135,6 +135,7 @@ it("delivers a /debug zip with redacted logs, budget status, and full context ev
     expect([...files.keys()]).toEqual([
       "README.txt",
       "status.json",
+      "logs-live.txt",
       "logs-worker.txt",
       "logs-accounts.txt",
       "events-render.txt",
@@ -150,6 +151,7 @@ it("delivers a /debug zip with redacted logs, budget status, and full context ev
     expect(status.budget.remaining_usd).toBe(0);
     expect(status.db.failed_events_24h).toBe(1);
 
+    expect(files.get("logs-live.txt")).toContain("ERROR event failed — monthly model limit reached");
     expect(files.get("logs-worker.txt")).toContain("ERROR event failed — monthly model limit reached");
     expect(files.get("logs-worker.txt")).not.toMatch(/private contents|secret/);
     expect(files.get("events-render.txt")).toContain("deploy_ended");
