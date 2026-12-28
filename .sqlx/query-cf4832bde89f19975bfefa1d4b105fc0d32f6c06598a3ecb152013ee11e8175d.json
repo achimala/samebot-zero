@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select\n                count(*) filter (where state = 'queued') as \"queued!\",\n                count(*) filter (where state = 'running') as \"running!\"\n               from samebot.events\n               where state in ('queued', 'running')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "queued!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "running!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "cf4832bde89f19975bfefa1d4b105fc0d32f6c06598a3ecb152013ee11e8175d"
+}

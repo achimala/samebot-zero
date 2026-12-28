@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select id, status, pr, environment, background_model, scheduled,\n                created::text as \"created!\", updated::text as \"updated!\"\n               from samebot.jobs\n               order by updated desc\n               limit 20",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "pr",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "environment",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "background_model",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "scheduled",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 6,
+        "name": "created!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "updated!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "0ef72e6aa8d5aca8a9e5bf6a4399a5da74c4394cbf1614ea374a3431bed819e4"
+}

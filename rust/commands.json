@@ -16,7 +16,7 @@
   {
     "options": [],
     "name": "debug",
-    "description": "Dump the active Samebot context for this channel",
+    "description": "Download a debug .zip bundle with logs, status, and channel context",
     "type": 1
   },
   {

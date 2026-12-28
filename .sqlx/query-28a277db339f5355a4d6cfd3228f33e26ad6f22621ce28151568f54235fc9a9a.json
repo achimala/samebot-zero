@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select scanned, excluded, completed::text as \"completed?\", last_page::text as \"last_page?\"\n               from samebot.history_sync\n               where channel = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scanned",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "excluded",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "completed?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "last_page?",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "28a277db339f5355a4d6cfd3228f33e26ad6f22621ce28151568f54235fc9a9a"
+}

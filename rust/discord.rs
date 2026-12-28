@@ -242,6 +242,7 @@ impl Discord {
                 Some("png") => part.mime_str("image/png")?,
                 Some("jpg") => part.mime_str("image/jpeg")?,
                 Some("gif") => part.mime_str("image/gif")?,
+                Some("zip") => part.mime_str("application/zip")?,
                 _ => part,
             };
             form = form.part(format!("files[{id}]"), part);

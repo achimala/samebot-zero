@@ -5,6 +5,7 @@ mod chat;
 mod claude;
 mod computer;
 mod contract;
+mod debug;
 mod decisions;
 mod discord;
 mod funding;
@@ -195,25 +196,8 @@ impl Bot {
             return self.ship(ch, v).await.map(Some);
         }
         if data.name == Some(wire::CommandName::Debug) {
-            let (count, context) = self.recent_context(ch, false).await?;
-            if count == 0 {
-                return Ok(Some("no context yet".into()));
-            }
-            let emojis = self.emoji_names().await?.join(", ");
-            let text = format!(
-                "=== CONTEXT ({count} messages) ===\n{context}\n\n=== EMOJI ===\n{}",
-                if emojis.is_empty() { "(none)" } else { &emojis }
-            );
-            let mut units = 0;
-            let tail = text
-                .char_indices()
-                .rev()
-                .find_map(|(i, c)| {
-                    units += c.len_utf16();
-                    (units > 1900).then_some(&text[i + c.len_utf8()..])
-                })
-                .unwrap_or(&text);
-            return Ok(Some(format!("```\n{tail}\n```")));
+            self.debug_bundle(ch, v).await?;
+            return Ok(None);
         }
         self.media(ch, v).await
     }
