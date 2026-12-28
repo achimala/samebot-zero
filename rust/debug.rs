@@ -159,10 +159,16 @@ impl Bot {
         })
     }
 
-    async fn read_logs_text(&self, kind: LogKind, minutes: Option<i32>, limit: i32) -> String {
+    async fn read_logs_text(
+        &self,
+        kind: LogKind,
+        level: Level,
+        minutes: Option<i32>,
+        limit: i32,
+    ) -> String {
         let args = Logs {
             kind,
-            level: Level::All,
+            level,
             minutes,
             start: None,
             end: None,
@@ -189,12 +195,13 @@ impl Bot {
         ) = tokio::join!(
             self.recent_context(ch, false),
             self.emoji_names(),
-            self.read_logs_text(LogKind::Logs, Some(60), 100),
-            self.read_logs_text(LogKind::Accounts, Some(60), 100),
-            self.read_logs_text(LogKind::Events, None, 20),
+            self.read_logs_text(LogKind::Logs, Level::Warn, Some(60), 100),
+            self.read_logs_text(LogKind::Accounts, Level::All, Some(60), 100),
+            self.read_logs_text(LogKind::Events, Level::All, None, 20),
             self.spending(),
             self.debug_db_status(ch),
         );
+        let live_logs = logs::recent_lines();
 
         let monthly_limit = env_or("MONTHLY_USD", "180").parse::<f64>().ok();
         let auto_limit = automation::monthly_pool().ok();
@@ -250,7 +257,8 @@ impl Bot {
              \n\
              Files:\n\
              - status.json: model config, monthly budget, queue/event counts, recent jobs, 24h usage, and channel archive sync.\n\
-             - logs-worker.txt: redacted Render worker logs (last 60 minutes, up to 100 lines).\n\
+             - logs-live.txt: in-memory redacted log ring buffer from the running worker process (last 200 lines).\n\
+             - logs-worker.txt: redacted Render worker warnings and errors (last 60 minutes, up to 100 lines).\n\
              - logs-accounts.txt: redacted Render accounts service logs (last 60 minutes, up to 100 lines).\n\
              - events-render.txt: recent Render deploys, crashes, and restarts.\n\
              - context.txt: up to 50 recent live messages from the invoking channel.\n\
@@ -260,6 +268,7 @@ impl Bot {
         let entries: Vec<(&str, Vec<u8>)> = vec![
             ("README.txt", readme.into_bytes()),
             ("status.json", format!("{status_json}\n").into_bytes()),
+            ("logs-live.txt", format!("{live_logs}\n").into_bytes()),
             ("logs-worker.txt", format!("{worker_logs}\n").into_bytes()),
             (
                 "logs-accounts.txt",
