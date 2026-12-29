@@ -18,11 +18,11 @@ mod logs;
 mod media;
 mod memory;
 mod model;
+mod reader;
 mod schedule;
 mod scrapbook;
 mod store;
 mod tools;
-mod tweets;
 mod wire;
 use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
@@ -92,7 +92,7 @@ struct Bot {
     subjects: media::Subjects,
     scrapbook_state: std::sync::Arc<std::sync::Mutex<scrapbook::Activity>>,
     http: reqwest::Client,
-    tweets: tweets::Tweets,
+    reader: reader::Reader,
     discord: discord::Discord,
     owner_digest: String,
     guild: String,
@@ -364,7 +364,7 @@ async fn main() -> Result<()> {
         queued: Default::default(),
         reconnected: Default::default(),
         discord: discord::Discord::new(http.clone(), test)?,
-        tweets: tweets::Tweets::new(test)?,
+        reader: reader::Reader::new(test)?,
         http,
         test,
         // Keep the group owner's numeric ID out of the public repository.

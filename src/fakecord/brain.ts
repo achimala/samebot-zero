@@ -10,7 +10,8 @@ type Step =
   | { delay: number }
   | { say: string; attachments?: string[] }
   | Tool
-  // Scripted history calls are checked against the worker's strict schema below.
+  // These scripted calls are checked against the worker's strict schema below.
+  | { tool: "read_url"; input: { url: string } }
   | {
       tool: "search_history";
       input: {

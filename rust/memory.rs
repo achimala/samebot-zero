@@ -237,11 +237,6 @@ impl Bot {
         {
             content.extend(self.vision_inputs(message).await);
         }
-        if let Some(message) = v
-            && let Some(posts) = self.tweets.context(message).await
-        {
-            content.push(posts);
-        }
         items.push(json!({"role":"user","content":content}));
         Ok(items)
     }

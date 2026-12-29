@@ -353,6 +353,7 @@ impl Bot {
                         }
                     }
                     Tool::ReadImages { .. }
+                    | Tool::ReadUrl { .. }
                     | Tool::ReadLogs(_)
                     | Tool::SearchMemory { .. }
                     | Tool::JobStatus {}
