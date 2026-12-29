@@ -26,7 +26,7 @@ type Step =
   | { error: { code: string; param?: string; message?: string } }
   | { disconnect: true };
 export interface BrainScript {
-  replies?: Array<{ match?: string; instructions?: string; steps: Step[]; once?: boolean }>;
+  replies?: Array<{ match?: string; inputMatch?: string; instructions?: string; steps: Step[]; once?: boolean }>;
 }
 interface Request {
   stream_id: string;
@@ -112,6 +112,7 @@ export class ScriptedBrain {
         const reply = this.script.replies?.find(
           (r) =>
             (!r.instructions || new RegExp(r.instructions, "i").test(req.instructions ?? "")) &&
+            (!r.inputMatch || new RegExp(r.inputMatch, "i").test(text)) &&
             (!r.match || new RegExp(r.match, "i").test(trigger.content)),
         );
         if (reply?.once) this.script.replies = this.script.replies?.filter((r) => r !== reply) ?? [];

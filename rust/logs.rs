@@ -36,6 +36,7 @@ messages! {
     BackfillFailed = 40, "backfill failed";
     BuildSuccessful = 30, "==> Build successful";
     ChannelLookupFailed = 40, "channel lookup failed";
+    TweetLookup = 30, "public post lookup";
     ChatPrepared = 30, "chat prepared";
     ClaudeCleanupFailed = 40, "Claude cleanup failed";
     Connected = 30, "Connected to Discord";

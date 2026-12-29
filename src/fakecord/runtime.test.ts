@@ -293,6 +293,25 @@ describe.sequential("Rust worker", () => {
     }
   }, 35000);
 
+  it("supplies untrusted tweet data from the trigger and reply and bounds failed lookups", async () => {
+    server.brain.setScript({
+      replies: [{ inputMatch: "Untrusted public X posts", steps: [{ say: "received posts" }] }],
+    });
+    const start = server.trace.events.length;
+    const target = server.say("sky", "bob", "intro ".repeat(20) + "https://twitter.com/sky/status/102?s=20");
+    server.say("sky", "alice", "@samebot https://x.com/sky/status/101?t=demo&s=19 https://x.com/i/status/103", [], target.id);
+    await until(() => says("sky", "received posts"));
+    const events = server.trace.events.slice(start);
+    const input = events.find((e) => e.kind === "brain.request" && String(e.text).includes("Untrusted public X posts"))?.text;
+    for (const part of ["observatory opens", "Bring binoculars", "https://pbs.twimg.com/media/sky.jpg",
+      "VxTwitter", "Admission is free", "redirect", "too_large"]) {
+      expect(input).toContain(part);
+    }
+    const logs = events.filter((e) => e.msg === "public post lookup");
+    expect(logs).toHaveLength(5);
+    expect(JSON.stringify(logs)).not.toMatch(/observatory|Admission|https:|demo/);
+  });
+
   it("retries only event completion and stops a turn on a lost action receipt", async () => {
     const db = new Client({ connectionString: server.db!.url });
     await db.connect();
