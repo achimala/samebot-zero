@@ -137,6 +137,7 @@ impl Bot {
     ) -> Result<Value> {
         let ch = caller.channel.0;
         match tool {
+            Tool::ReadXPost { .. } => anyhow::bail!("post reads require a chat message"),
             Tool::ReadImages { message_id } => {
                 let Some(message) = self.discord.message(ch, &message_id.0).await? else {
                     return Ok(json!("Discord message not found"));

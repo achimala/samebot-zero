@@ -18,6 +18,7 @@ mod logs;
 mod media;
 mod memory;
 mod model;
+mod posts;
 mod schedule;
 mod scrapbook;
 mod store;
@@ -91,6 +92,7 @@ struct Bot {
     subjects: media::Subjects,
     scrapbook_state: std::sync::Arc<std::sync::Mutex<scrapbook::Activity>>,
     http: reqwest::Client,
+    posts: posts::FxTwitter,
     discord: discord::Discord,
     owner_digest: String,
     guild: String,
@@ -362,6 +364,7 @@ async fn main() -> Result<()> {
         queued: Default::default(),
         reconnected: Default::default(),
         discord: discord::Discord::new(http.clone(), test)?,
+        posts: posts::FxTwitter::new(test)?,
         http,
         test,
         // Keep the group owner's numeric ID out of the public repository.

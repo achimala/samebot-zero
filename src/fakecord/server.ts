@@ -440,6 +440,22 @@ export class Fakecord {
     this.inFlight += 1;
     this.touch();
     try {
+      const post = /^\/fxtwitter\/status\/(\d+)$/.exec(path);
+      if (request.method === "GET" && post) {
+        const id = post[1];
+        this.trace.record("fxtwitter", { target: url.pathname + url.search });
+        if (id === "102") return json(response, 503, { message: "private provider detail" });
+        if (id === "103") {
+          response.writeHead(302, { location: "/fxtwitter/status/101" });
+          return response.end();
+        }
+        if (id === "104") {
+          response.writeHead(200, { "content-type": "application/json" });
+          response.write(" ".repeat(600_000));
+          return response.end("{}");
+        }
+        return json(response, 200, { code: 200, tweet: { id, text: "The observatory opens at dusk." } });
+      }
       if (path === "/identity/oauth2/authorize") {
         // Only for a local browser rehearsal. Never redirect to an external application.
         const redirect = url.searchParams.get("redirect_uri") ?? "";

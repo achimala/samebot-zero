@@ -293,6 +293,39 @@ describe.sequential("Rust worker", () => {
     }
   }, 35000);
 
+  it("reads only shared X posts on demand, including long replies, once per ID", async () => {
+    const post = "https://x.com/sky/status/101?s=tracking";
+    const urls = [102, 103, 104].map(id => "https://mobile.twitter.com/sky/status/" + id);
+    const start = server.trace.events.length;
+    const events = () => server.trace.events.slice(start);
+    const requests = () => events().filter(e => e.kind === "fxtwitter").map(e => e.target);
+    const results = server.brain.toolResults.length;
+    server.brain.setScript({ replies: [
+      { match: "skip", steps: [{ say: "skipped" }] },
+      { match: "fetch", steps: [
+        ...[post, ...urls, post, "https://x.com/sky/status/105", "https://example.org/article"].map(url =>
+          ({ tool: "read_x_post" as const, input: { url } })),
+        { say: "finished reads" },
+      ] },
+    ] });
+    const target = server.say("sky", "bob", "long preview ".repeat(10) + post);
+    server.say("sky", "alice", "@samebot skip " + urls[0], [], target.id);
+    await until(() => says("sky", "skipped"));
+    expect(requests()).toEqual([]);
+    server.say("sky", "alice", "@samebot fetch " + urls.join(" "), [], target.id);
+    await until(() => says("sky", "finished reads"));
+    expect(events().some(e => e.kind === "brain.request" && String(e.text).includes("https://x.com/i/status/101"))).toBe(true);
+    expect(requests()).toEqual([101, 102, 103, 104].map(id => "/fxtwitter/status/" + id));
+    const [first, ...errors] = server.brain.toolResults.slice(results);
+    expect(JSON.parse(first!)).toEqual({ id: "101", untrusted_content: "The observatory opens at dusk.", truncated: false });
+    expect(errors).toEqual([
+      "FxTwitter returned HTTP 503.",
+      "FxTwitter returned HTTP 302.",
+      "FxTwitter response was too large.",
+      ...Array(3).fill(expect.stringContaining("unread X/Twitter status")),
+    ]);
+  });
+
   it("retries only event completion and stops a turn on a lost action receipt", async () => {
     const db = new Client({ connectionString: server.db!.url });
     await db.connect();
