@@ -65,7 +65,7 @@ impl Bot {
     pub async fn wake_turn(&self, id: &str, caller: Caller<'_>, trigger: &str) -> Result<()> {
         let ch = caller.channel.0;
         let (items, prev) = self.begin(id, ch, trigger, None).await?;
-        if let Some((msg, requester)) = self.turn(id, caller, items, prev, None).await? {
+        if let Some((msg, requester)) = self.turn(id, caller, items, prev, None, vec![]).await? {
             self.deliver(id, ch, &msg.content, &msg.attachments, requester)
                 .await?;
         }
@@ -90,11 +90,18 @@ impl Bot {
         let period = Duration::from_secs(8);
         let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut prompt = trigger.to_owned();
+        let posts = posts::shared(v);
+        // The ordinary reply preview may end before a link.
+        for id in &posts {
+            prompt.push_str(&format!("\nShared X post: https://x.com/i/status/{id}"));
+        }
         let future = async {
             // Finish typing before any tool or reply can clear the indicator.
-            let (initial, _) = tokio::join!(self.begin(id, ch, trigger, Some(v)), typing());
+            let (initial, _) = tokio::join!(self.begin(id, ch, &prompt, Some(v)), typing());
             let (items, prev) = initial?;
-            self.turn(id, caller, items, prev, Some(&v.content)).await
+            self.turn(id, caller, items, prev, Some(&v.content), posts)
+                .await
         };
         tokio::pin!(future);
         let result = loop {
@@ -243,6 +250,7 @@ impl Bot {
         mut items: Vec<Value>,
         mut prev: Option<String>,
         request: Option<&str>,
+        mut posts: Vec<u64>,
     ) -> Result<Option<(Reply, Option<Caller<'a>>)>> {
         let ch = caller.channel.0;
         let used = usize::from(prev.is_some());
@@ -260,9 +268,26 @@ impl Bot {
             use model::Item;
             let output = model::turn_items(&items)?;
             // Count calls already answered, including a persisted turn after restart.
-            let mut history_reads = output.iter().rev().skip_while(|item|
-                !matches!(item, Item::FunctionCallOutput)).filter(|item|
-                matches!(item, Item::FunctionCall {name, ..} if contract::history_tool(name))).count();
+            let mut history_reads = 0;
+            for item in output
+                .iter()
+                .rev()
+                .skip_while(|item| !matches!(item, Item::FunctionCallOutput))
+            {
+                if let Item::FunctionCall {
+                    name, arguments, ..
+                } = item
+                {
+                    if contract::history_tool(name) {
+                        history_reads += 1;
+                    } else if name == "read_x_post"
+                        && !posts.is_empty()
+                        && let Ok(Tool::ReadXPost { url }) = Tool::decode(name, arguments)
+                    {
+                        posts::take_id(&mut posts, &url);
+                    }
+                }
+            }
             let turn = model::next_turn(&output)?;
             // A recovered turn replays the full journal, including earlier
             // tool outputs. Check before executing or resending any of it.
@@ -352,8 +377,13 @@ impl Bot {
                             action.await
                         }
                     }
+                    Tool::ReadXPost { url } => match posts::take_id(&mut posts, url) {
+                        Some(id) => Ok(self.posts.read(id).await),
+                        None => Ok(json!(
+                            "Expected an unread X/Twitter status link shared in this message or its reply."
+                        )),
+                    },
                     Tool::ReadImages { .. }
-                    | Tool::ReadUrl { .. }
                     | Tool::ReadLogs(_)
                     | Tool::SearchMemory { .. }
                     | Tool::JobStatus {}

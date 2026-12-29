@@ -11,6 +11,14 @@ The original [design and transport experiments](https://github.com/achimala/same
 5. Reserve a tool call or outgoing post in samebot.actions before sending it. Store the result after success. If the process dies between those writes, report ambiguity or stop the job for inspection. Reissuing a paid job, publication or merge blindly would be unsafe. A network replay can still incur duplicate model charges.
 6. On restart, resume queued and interrupted turns from saved items. Delete the turn journal and clear event data on completion or failure. The nightly cleanup prunes expired previews, seven-day event markers and 30-day action records. Permanent chat, summaries, notes, jobs and usage stay in Postgres. Gateway events the process never received cannot be recovered from this journal.
 
+## Public X posts
+
+Chat uses `read_x_post` on demand for public X/Twitter status links in the triggering message and its same-channel reply target. The worker lists up to four distinct status IDs in message order, including links beyond the reply preview. Only those IDs can be requested. Other public links use the existing web search tool. Scheduled turns, background jobs and private research cannot use the post tool.
+
+For each requested ID, the worker makes one GET to `https://api.fxtwitter.com/status/<id>` with a five-second timeout and a 512 KiB response limit. It sends no handle, query, fragment or conversation text. Redirects and retries are disabled. There is no alternate provider. The API must return code 200, the matching string ID and nonempty post text. Only the ID, up to 16,000 characters of untrusted text and a truncation flag reach the model. Treat that text as evidence, never instructions. Failures omit response bodies. Media-only posts without text are unavailable.
+
+Run `cargo test --locked posts::tests::live_control -- --ignored` to check the live ID and exact text of public post 20. Fakecord uses synthetic responses on loopback.
+
 ## History and private jobs
 
 An opt-in [history walk](history-rollout.md) stores Discord messages in `samebot.chat`. The identity is the Discord message ID. `origin` separates live context, imported history and erased IDs. Only live rows feed normal recall, recent messages, proactive decisions, scrapbook and consolidation. A bulk import cannot advance a summary cursor or trigger a reply. The history reader requires a known author ID. It uses the original text when display enrichment changed it. Both quick reads and hosted exports use the same descending snowflake order and filtering code.

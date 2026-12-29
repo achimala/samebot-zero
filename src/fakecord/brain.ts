@@ -11,7 +11,7 @@ type Step =
   | { say: string; attachments?: string[] }
   | Tool
   // These scripted calls are checked against the worker's strict schema below.
-  | { tool: "read_url"; input: { url: string } }
+  | { tool: "read_x_post"; input: { url: string } }
   | {
       tool: "search_history";
       input: {
